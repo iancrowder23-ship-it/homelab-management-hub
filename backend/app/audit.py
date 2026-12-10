@@ -47,9 +47,12 @@ def audit(
     detail: dict | None = None,
     request: Request | None = None,
     commit: bool = True,
+    service_id: int | None = None,
 ) -> None:
+    """Record an action. ``service_id`` puts it on that service's Activity tab."""
     ip = request.client.host if request and request.client else None
-    db.add(AuditLog(user_id=user.id if user else None, action=action, target=target, detail=detail or {}, ip=ip))
+    db.add(AuditLog(user_id=user.id if user else None, action=action, target=target, detail=detail or {}, ip=ip,
+                    service_id=service_id))
     if commit:
         db.commit()
     event = _event_for(user, action, target, detail or {}, ip)

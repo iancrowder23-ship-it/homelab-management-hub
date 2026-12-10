@@ -6,22 +6,7 @@ import { timeAgo } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Empty, usePoll } from "../components/common";
 import MonitorEditor from "../components/MonitorEditor";
-
-interface ResultRow { checked_at: string; status: string; latency_ms: number | null }
-
-function History({ id }: { id: number }) {
-  const [rows, setRows] = useState<ResultRow[]>([]);
-  usePoll(() => { api.get<ResultRow[]>(`/monitors/${id}/results?limit=40`).then(setRows).catch(() => {}); }, 60000, [id]);
-  const max = Math.max(1, ...rows.map((r) => r.latency_ms ?? 0));
-  return (
-    <div className="sparkline" style={{ width: 160 }} title="Last 40 checks">
-      {rows.map((r, i) => (
-        <span key={i} className={r.status} style={{ height: `${r.status === "up" ? Math.max(15, ((r.latency_ms ?? 0) / max) * 100) : 100}%` }}
-          title={`${new Date(r.checked_at).toLocaleString()} · ${r.status}${r.latency_ms != null ? ` · ${r.latency_ms} ms` : ""}`} />
-      ))}
-    </div>
-  );
-}
+import MonitorHistory from "../components/MonitorHistory";
 
 /** Works on phones too: status at a glance is one of the mobile use cases. */
 export default function StatusPage() {
@@ -78,7 +63,7 @@ export default function StatusPage() {
                       {m.last_message}
                       <div className="faint">{timeAgo(m.last_checked)}</div>
                     </td>
-                    <td className="desktop-only"><History id={m.id} /></td>
+                    <td className="desktop-only"><MonitorHistory id={m.id} /></td>
                     <td className="num">{m.last_latency_ms != null ? `${m.last_latency_ms} ms` : ""}</td>
                     <td style={{ whiteSpace: "nowrap", textAlign: "right" }} className="desktop-only">
                       {editor && <button className="ghost icon" title="Check now" onClick={() => api.post(`/monitors/${m.id}/run`).then(load)}><Play /></button>}

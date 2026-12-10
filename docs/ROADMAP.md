@@ -57,7 +57,7 @@ shown.
 | `service_groups.icon` and `collapsed` are stored but never used in the UI. | `models.py`, `Dashboard.tsx` | 1 ✓ |
 | "Dashboard" holds nothing but services, so the name doesn't fit. | everywhere | 1 ✓ |
 | Search sends a Proxmox guest to the general `/proxmox` page, not to that guest. | `QuickSearch.tsx` | 1 ✓ |
-| A service page is one long column: widgets, notes, monitors, guest and backups are stacked on Overview. | `ServicePage.tsx` | 2 |
+| A service page is one long column: widgets, notes, monitors, guest and backups are stacked on Overview. | `ServicePage.tsx` | 2 ✓ |
 | Vault items can exist without a service in the database, but no page shows them. | `models.py`, vault UI | 4 |
 | Settings is a row of buttons with Proxmox connections tucked inside. | `SettingsPage.tsx` | 4 |
 | Shortcut hints always say `⌘K` and `⌘S`, even on Windows and Linux. | `Shell.tsx`, `DocsPanel.tsx` | 6 |
@@ -151,6 +151,12 @@ you · role · sign out
 
 **Goal:** a service page is the one place to look after that service.
 
+**Shipped:** everything in this phase, with two notes. Guest **snapshots** on the
+Infrastructure tab arrive with the snapshot API in Phase 4 (backups are there now). Links are
+a JSONB `links` column, and monitor outages reach Activity because the scheduler records every
+`alert_state` change in the audit log (with a new `audit_log.service_id`), so they outlive the
+31-day result history.
+
 ### Tabs
 
 `/services/:slug/<tab>`: **Overview · Docs · Vault · Monitors · Infrastructure · Activity ·
@@ -202,8 +208,8 @@ Settings**. The Vault and Settings tabs are only shown to editors and above. Pha
   HTTP monitor on the usual port and a runbook doc. Templates live next to the widget registry,
   so adding one is a few lines.
 
-**Schema:** one migration.
-- `service_links` table, or a JSONB `links` column on `services`
+**Schema:** one migration (`0003_service_sites`).
+- a JSONB `links` column on `services` (plus `host`, `ports`, `commands` for connection info)
 - `services.maintenance_until`, `maintenance_reason`
 - `services.owner_id`, `version`
 - `service_dependencies (service_id, depends_on_id, kind)`
@@ -217,10 +223,10 @@ Settings**. The Vault and Settings tabs are only shown to editors and above. Pha
 - the template list
 
 **Done when:**
-- every tab works for viewers, editors and admins with the right visibility
-- maintenance mode silences alerts (covered by the smoke test)
-- the Activity tab shows events from at least audit, monitors and Proxmox tasks
-- CHANGELOG and ARCHITECTURE are updated
+- [x] every tab works for viewers, editors and admins with the right visibility
+- [x] maintenance mode silences alerts (covered by the smoke test)
+- [x] the Activity tab shows events from at least audit, monitors and Proxmox tasks
+- [x] CHANGELOG and ARCHITECTURE are updated
 
 ---
 

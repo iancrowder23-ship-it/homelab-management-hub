@@ -3,7 +3,8 @@
     pip install pyotp && python scripts/smoke_test.py [base_url]
 
 Walks the first-visit flow (recovery key, admin, 2FA) and touches every major API:
-services, preferences, app routes, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
+services, preferences, app routes, docs, vault, monitors, widgets, search, Proxmox, CSRF guard,
+and service sites (links, dependencies, maintenance, uptime, activity, templates, viewer access).
 """
 
 import base64
@@ -25,14 +26,15 @@ jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
 
-def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200):
+def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200, via=None):
+    """``via`` is another signed-in opener (e.g. a viewer's); the admin's by default."""
     data = json.dumps(body).encode() if body is not None else (b"{}" if method != "GET" else None)
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
     if csrf:
         req.add_header("X-Requested-With", "homelab-hub")
     try:
-        with opener.open(req, timeout=30) as r:
+        with (via or opener).open(req, timeout=30) as r:
             status, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
@@ -42,7 +44,7 @@ def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200
 
 
 PASSWORD = "correct-horse-battery"
-_last_step = [0]
+_last_step: dict[str, int] = {}
 
 
 def fresh_code(secret: str) -> str:
@@ -50,8 +52,8 @@ def fresh_code(secret: str) -> str:
     while True:
         now = time.time()
         for s in (int(now // 30), int(now // 30) + 1):  # the hub allows one step of clock drift
-            if s > _last_step[0]:
-                _last_step[0] = s
+            if s > _last_step.get(secret, 0):
+                _last_step[secret] = s
                 return pyotp.TOTP(secret).at(s * 30)
         time.sleep(30 - now % 30 + 0.5)
 
@@ -225,12 +227,119 @@ def main() -> None:
     assert any(a["action"] == "backup.restore" for a in call("GET", "/api/audit"))
     step("restore from a backup made with the old recovery key re-encrypts its secrets")
 
+    service_sites()
+
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
     assert call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD})["next"] == "totp"
     step("logout, password step asks for TOTP")
 
     print("Smoke test passed")
+
+
+def activity_actions(service_id: int, via=None) -> list[str]:
+    return [e["action"] for e in call("GET", f"/api/services/{service_id}/activity", via=via)["entries"]]
+
+
+def service_sites() -> None:
+    """Phase 2: services as full sites."""
+    svc = call("GET", "/api/services/smoke-test")
+    assert svc["links"] == [{"label": "Web UI", "url": "http://web", "icon": None}], svc["links"]
+    call("POST", "/api/services", {"name": "Bad", "url": "javascript:alert(1)"}, expect=422)
+
+    nas = call("POST", "/api/services", {"name": "Smoke NAS", "host": "nas.lan"}, expect=201)
+    body = {
+        "name": "Smoke Test", "group_id": svc["group_id"], "host": "smoke.lan", "ip": "127.0.0.1",
+        "links": [{"label": "Web UI", "url": "http://web/"}, {"label": "API docs", "url": "http://web/api/docs"}],
+        "ports": [{"port": 80, "protocol": "tcp", "label": "Web UI"}],
+        "commands": [{"label": "Logs", "command": "docker compose logs -f web"}],
+        "owner_id": call("GET", "/api/auth/me")["id"], "version": "1.2.3", "last_updated_on": "2026-12-01",
+        "update_notes": "docker compose pull", "dependencies": [{"id": nas["id"], "kind": "runs_on"}],
+    }
+    svc = call("PUT", f"/api/services/{svc['id']}", body)
+    assert svc["url"] == "http://web/" and len(svc["links"]) == 2, svc
+    assert svc["ports"][0]["port"] == 80 and svc["commands"][0]["label"] == "Logs" and svc["version"] == "1.2.3", svc
+    assert svc["last_updated_on"] == "2026-12-01" and svc["owner"]["name"] == "admin", svc
+    assert svc["dependencies"] == [{"id": nas["id"], "kind": "runs_on", "name": "Smoke NAS", "slug": "smoke-nas"}], svc
+    assert call("GET", "/api/services/smoke-nas")["dependents"][0]["id"] == svc["id"]
+    call("PUT", f"/api/services/{svc['id']}", {**body, "dependencies": [{"id": svc["id"]}]}, expect=400)
+    assert call("PUT", f"/api/services/{svc['id']}", body)["dependencies"][0]["id"] == nas["id"]  # unchanged rows survive a re-save
+    step("service links, connection info, owner, version and dependencies saved")
+
+    # A dependency that is down makes its dependants "degraded".
+    nas_mon = call("POST", "/api/monitors", {"name": "nas", "type": "tcp", "target": "127.0.0.1:1", "timeout_seconds": 2,
+                                             "interval_seconds": 3600, "service_id": nas["id"]}, expect=201)
+    call("POST", f"/api/monitors/{nas_mon['id']}/run")
+    dash = {s["slug"]: s for s in call("GET", "/api/dashboard")["services"]}
+    assert dash["smoke-nas"]["status"] == "down" and dash["smoke-test"]["degraded_by"] == ["Smoke NAS"], dash["smoke-test"]
+    step("a service whose dependency is down is reported as degraded by it")
+
+    # Maintenance silences alerts: the alert state doesn't move while it's on.
+    dead = call("POST", "/api/monitors", {"name": "maint-dead", "type": "tcp", "target": "127.0.0.1:1", "timeout_seconds": 2,
+                                          "interval_seconds": 3600, "service_id": svc["id"], "config": {"alert_after": 1}}, expect=201)
+    call("POST", f"/api/services/{svc['id']}/maintenance", {"enabled": True, "until": "2020-01-01T00:00:00Z"}, expect=400)
+    on = call("POST", f"/api/services/{svc['id']}/maintenance", {"enabled": True, "reason": "smoke", "until": "2099-01-01T00:00:00Z"})
+    assert on["maintenance"]["reason"] == "smoke" and on["maintenance"]["until"].startswith("2099"), on["maintenance"]
+    assert next(s for s in call("GET", "/api/dashboard")["services"] if s["id"] == svc["id"])["maintenance"]["reason"] == "smoke"
+    for _ in range(2):
+        assert call("POST", f"/api/monitors/{dead['id']}/run")["status"] == "down"
+    assert next(m for m in call("GET", f"/api/monitors?service_id={svc['id']}") if m["id"] == dead["id"])["alert_state"] is None
+    off = call("POST", f"/api/services/{svc['id']}/maintenance", {"enabled": False})
+    assert off["maintenance"] is None
+    call("POST", f"/api/monitors/{dead['id']}/run")
+    assert next(m for m in call("GET", f"/api/monitors?service_id={svc['id']}") if m["id"] == dead["id"])["alert_state"] == "down"
+    actions = activity_actions(svc["id"])
+    assert {"service.maintenance_start", "service.maintenance_end", "monitor.down"} <= set(actions), actions
+    assert actions.index("monitor.down") < actions.index("service.maintenance_end"), actions  # newest first
+    step("maintenance mode silences alerts; it alerts once maintenance ends; start, end and outage are in Activity")
+
+    checked = call("POST", f"/api/services/{svc['id']}/check")
+    assert {c["id"] for c in checked} >= {dead["id"]}, checked
+    up = call("GET", f"/api/services/{svc['id']}/uptime")
+    web = next(m for m in up["monitors"] if m["name"] == "web")
+    assert web["24h"] == 100 and web["30d"] == 100, up
+    assert 0 < up["service"]["24h"] < 100, up
+    step("check all monitors now; uptime over 24 h / 7 d / 30 d")
+
+    items = call("GET", f"/api/services/{svc['id']}/vault")
+    pinned = call("PATCH", f"/api/vault/{items[0]['id']}/pin", {"pinned": True})
+    assert pinned["pinned"] is True
+    assert [i["id"] for i in call("GET", f"/api/services/{svc['id']}/vault?pinned=true")] == [items[0]["id"]]
+    call("POST", f"/api/vault/{items[0]['id']}/reveal?copy=true")
+    call("POST", f"/api/services/{svc['id']}/docs", {"title": "Upgrade notes", "content": "x"}, expect=201)
+    actions = activity_actions(svc["id"])
+    assert {"vault.pin", "vault.copy", "doc.create", "service.update"} <= set(actions), actions
+    step("vault items pin to Overview; copying is audited; vault and doc changes are in Activity")
+
+    templates = call("GET", "/api/service-templates")
+    assert {"sonarr", "jellyfin", "pihole", "homeassistant"} <= {t["key"] for t in templates}, templates
+    son = call("POST", "/api/services/from-template", {"template": "sonarr", "host": "127.0.0.1"}, expect=201)
+    assert son["url"] == "http://127.0.0.1:8989" and son["icon"] == "sonarr", son
+    assert [w["type"] for w in son["widgets"]] == ["sonarr"] and son["monitors"][0]["name"] == "Sonarr web", son
+    assert call("GET", f"/api/services/{son['id']}/docs")[0]["title"] == "Runbook"
+    call("POST", "/api/services/from-template", {"template": "nope"}, expect=404)
+    step(f"{len(templates)} service templates; a template adds the icon, widget, monitor and runbook")
+
+    for tab in ("monitors", "infrastructure", "activity", "settings"):
+        assert b'<div id="root">' in call("GET", f"/services/smoke-test/{tab}", csrf=False), tab
+
+    # A viewer sees every tab's data except the vault, and can't change anything.
+    call("POST", "/api/users", {"username": "viewer", "password": PASSWORD, "role": "viewer"}, expect=201)
+    viewer = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    assert call("POST", "/api/auth/login", {"username": "viewer", "password": PASSWORD}, via=viewer)["next"] == "enroll"
+    vsecret = call("POST", "/api/auth/totp/setup", via=viewer)["secret"]
+    call("POST", "/api/auth/totp/enable", {"code": fresh_code(vsecret)}, via=viewer)
+    assert call("GET", "/api/services/smoke-test", via=viewer)["links"]
+    call("GET", f"/api/services/{svc['id']}/uptime", via=viewer)
+    call("GET", f"/api/services/{svc['id']}/docs", via=viewer)
+    vactions = activity_actions(svc["id"], via=viewer)
+    assert vactions and not any(a.startswith("vault.") for a in vactions), vactions
+    call("GET", f"/api/services/{svc['id']}/vault", via=viewer, expect=403)
+    call("POST", f"/api/services/{svc['id']}/maintenance", {"enabled": True}, via=viewer, expect=403)
+    call("POST", f"/api/services/{svc['id']}/check", via=viewer, expect=403)
+    call("POST", "/api/services/from-template", {"template": "sonarr"}, via=viewer, expect=403)
+    call("PUT", f"/api/services/{svc['id']}", body, via=viewer, expect=403)
+    step("viewer: overview, docs, monitors, activity readable; vault hidden; no changes allowed")
 
 
 if __name__ == "__main__":

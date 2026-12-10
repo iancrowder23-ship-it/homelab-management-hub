@@ -1,19 +1,37 @@
 import type { HTMLAttributes } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, GripVertical, Pencil, Star } from "lucide-react";
+import { ArrowUpRight, GripVertical, Pencil, Star, Wrench } from "lucide-react";
 import { servicePath, type Service } from "../lib/api";
-import { worstStatus } from "../lib/services";
+import { isDegraded, worstStatus } from "../lib/services";
 import { useAuth } from "../auth";
 import { Dot, ServiceIcon } from "./common";
 import { StatsWidget } from "./WidgetView";
 import { useTheme } from "../theme";
 
+/** "degraded, because the NAS is down" */
+export function degradedText(s: Service): string {
+  const names = s.degraded_by ?? [];
+  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+  return `Degraded, because ${list} ${names.length === 1 ? "is" : "are"} down`;
+}
+
+/** Status dot for a service: its worst monitor, or "degraded" when a dependency is down. */
 export function serviceStatus(s: Service): { status: string; title: string } | null {
   const status = worstStatus(s);
-  if (!status) return null;
-  const worst = s.monitors.find((m) => m.status === status)!;
+  const extra = s.maintenance ? "\nIn maintenance: alerts are paused" : "";
+  if (isDegraded(s)) return { status: "degraded", title: degradedText(s) + extra };
+  if (!status) return s.maintenance ? { status: "unknown", title: extra.trim() } : null;
+  const worst = s.monitors.find((m) => m.status === status) ?? s.monitors[0];
+  if (!worst) return { status, title: status + extra };
   const latency = worst.last_latency_ms != null ? ` · ${worst.last_latency_ms} ms` : "";
-  return { status, title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${worst.last_message}` : ""}` };
+  return { status, title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${worst.last_message}` : ""}${extra}` };
+}
+
+/** Small "Maintenance" badge for cards, rows and the site header. */
+export function MaintenanceBadge({ service }: { service: Service }) {
+  if (!service.maintenance) return null;
+  const until = service.maintenance.until ? ` until ${new Date(service.maintenance.until).toLocaleString()}` : "";
+  return <span className="pill maint" title={`${service.maintenance.reason ?? "Maintenance"}${until}`}><Wrench /> Maintenance</span>;
 }
 
 /** Star button that pins or unpins a service in the sidebar (stored per user). */
@@ -92,7 +110,8 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
     <div className="card glass clickable">
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>{body}</Link>
       <div className="status-corner">
-        {latency != null && <span>{latency} ms</span>}
+        <MaintenanceBadge service={s} />
+        {latency != null && !s.maintenance && <span>{latency} ms</span>}
         {st && <Dot status={st.status} title={st.title} />}
       </div>
       <div className="card-actions">
@@ -112,7 +131,7 @@ export function ServiceRow({ service: s }: { service: Service }) {
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name} />
       <Dot status={st?.status} title={st?.title ?? "No monitors"} />
       <ServiceIcon icon={s.icon} name={s.name} />
-      <div className="svc-row-name">{s.name}</div>
+      <div className="svc-row-name">{s.name} <MaintenanceBadge service={s} /></div>
       <div className="svc-row-desc faint">{s.description || s.url?.replace(/^https?:\/\//, "") || ""}</div>
       <div className="svc-row-meta faint desktop-only">{s.ip}</div>
       <div className="svc-row-meta faint">{latency != null ? `${latency} ms` : ""}</div>

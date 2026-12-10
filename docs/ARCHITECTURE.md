@@ -250,9 +250,11 @@ Three roles, ranked `viewer < editor < admin`, enforced with
 | Capability | viewer | editor | admin |
 |---|:-:|:-:|:-:|
 | Services page, service sites, docs (read), Status page (read), search | ✓ | ✓ | ✓ |
+| Service Activity (without vault events), uptime | ✓ | ✓ | ✓ |
 | Proxmox inventory and guest status | ✓ | ✓ | ✓ |
 | Create/edit services, groups, layout, docs, widgets, monitors | | ✓ | ✓ |
-| Vault: list, add, edit, reveal, TOTP codes | | ✓ | ✓ |
+| Site Settings and Vault tabs, maintenance mode, "check all monitors", templates | | ✓ | ✓ |
+| Vault: list, add, edit, reveal, copy, pin to Overview, TOTP codes | | ✓ | ✓ |
 | Proxmox power actions | | ✓ | ✓ |
 | Console (LXC, VM serial, node shell) | | | ✓ |
 | Proxmox connections, users, appearance, audit log, recovery key | | | ✓ |
@@ -318,14 +320,16 @@ the `VAULT_KEY` environment variable, since the hub can't rewrite that.
 ## 7. Data model
 
 Code: [`app/models.py`](../backend/app/models.py); migration
-[`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py) and
-[`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py).
+[`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py),
+[`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py) and
+[`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py).
 
 ```
 users ─┐
-       ├─< audit_log
+       ├─< audit_log >── services (service_id, for Activity)
        │
 service_groups ─< services ─┬─< docs
+                    │       ├─< service_dependencies >── services (depends_on_id)
                     │       ├─< vault_items
 proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard header widget)
  (optional link)            └─< monitors ─< monitor_results
@@ -338,16 +342,17 @@ notification_channels
 |---|---|---|
 | `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, role, is_active, session_version, preferences (JSONB) | |
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
-| `services` | name, slug (unique), icon, url, description, ip, notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, created_by | deleting a group sets `group_id` NULL |
+| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
+| `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
-| `vault_items` | service_id, type (password/totp/note), name, encrypted_value | everything but name/type is inside the ciphertext |
+| `vault_items` | service_id, type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
 | `widgets` | service_id?, type, title, area (card/header), config (JSONB), secret_config_enc, position | |
 | `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message, consecutive, alert_state | latest result denormalised for fast dashboards; `consecutive`/`alert_state` drive alerting (§12) |
-| `monitor_results` | monitor_id, checked_at, status, latency_ms, message | 7-day history, indexed on (monitor_id, checked_at) |
+| `monitor_results` | monitor_id, checked_at, status, latency_ms, message | 31-day history (for 30-day uptime), indexed on (monitor_id, checked_at) |
 | `proxmox_connections` | name, base_url, auth_mode, token_id, username, secret_enc, verify_tls | |
 | `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL) |
 | `notification_channels` | name, type, config (JSONB), secret_config_enc, events (JSONB list), enabled, last_sent_at, last_error | |
-| `audit_log` | user_id, action, target, detail (JSONB), ip, created_at | |
+| `audit_log` | user_id, action, target, service_id, detail (JSONB), ip, created_at | `service_id` puts an entry on that service's Activity tab |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
 type and grow over time. Storing them as JSONB avoids a migration for every new
@@ -400,6 +405,58 @@ Code: [`routers/services.py`](../backend/app/routers/services.py).
 - **Header widgets** (no service) are an optional strip at the top of the Services page; each
   user can hide it.
 
+### Service sites
+
+Code: [`routers/services.py`](../backend/app/routers/services.py),
+[`routers/sites.py`](../backend/app/routers/sites.py),
+[`widgets/templates.py`](../backend/app/widgets/templates.py),
+[`pages/ServicePage.tsx`](../frontend/src/pages/ServicePage.tsx) and
+[`components/site/`](../frontend/src/components/site/).
+
+A site has tabs at `/services/<slug>/<tab>`: **Overview · Docs · Vault · Monitors ·
+Infrastructure · Activity · Settings**. Vault and Settings are only shown to editors and
+admins (a viewer typing their address is sent to Overview, and the API refuses them anyway).
+
+- **Overview:** status, uptime (24 h / 7 d / 30 d), quick actions (open the app, check all
+  monitors, start/change maintenance, the guest's power buttons), widgets, notes, links,
+  pinned credentials (editors) and details (host, owner, version, last updated, how to update).
+- **Monitors:** the service's checks with their history bars, last result and per-monitor
+  uptime. **Infrastructure:** the linked guest panel and its backups, connection info with
+  copy buttons (host, IP, ports, commands) and dependencies both ways ("Runs on", "Depends
+  on", "Hosts", "Used by"). **Settings:** the service form (the same `ServiceForm` the
+  Services page's dialog uses) and a danger zone.
+- **Links** are `[{label, url, icon}]` in `services.links`; the first one is the card's ↗
+  target and is copied into `services.url`, so widgets (which default to the service URL),
+  search and older code keep working. Link URLs must have a `scheme://`, which rules out
+  `javascript:` links. Older clients that send only `url` get a single "Web UI" link.
+- **Status and dependencies.** The API works out each service's `status` (worst enabled
+  monitor) and `degraded_by`: the names of services it depends on, directly or further
+  down, whose own status is down (breadth-first, cycles ignored). The UI shows a hollow amber
+  dot and "Degraded, because the NAS is down" instead of a plain dot; "Needs attention"
+  includes degraded services.
+- **Maintenance mode** (`POST /services/{id}/maintenance`, editor): on while
+  `maintenance_since` is set, with an optional end time and reason. Monitors keep running
+  but don't alert (see §12); the card shows a badge and the site a banner. The monitor
+  scheduler switches it off at `maintenance_until`. Start, change and end are audited with
+  the service id, so they show in Activity.
+- **Uptime** (`GET /services/{id}/uptime`) is the share of checks that were up or warn,
+  counted in SQL from `monitor_results` (kept 31 days), per monitor and for the whole service
+  (enabled monitors). There's no separate storage; detailed graphs are Grafana's job (Phase 3).
+- **Activity** (`GET /services/{id}/activity`) merges, newest first, the audit entries with
+  this `service_id` (service edits, vault changes, reveals and copies, doc edits, Proxmox
+  power actions, backups and consoles on the linked guest, maintenance, and monitor outages
+  and recoveries, which the scheduler writes when `alert_state` changes) with the linked
+  guest's tasks from Proxmox's `/cluster/tasks`. Vault entries are left out for viewers. If
+  Proxmox can't be reached the hub entries still load and `proxmox_error` says why.
+- **Owner and lifecycle:** optional owner (a hub user, picked from `GET /users/directory`,
+  which returns names only), version, last-updated date and free-text "how to update".
+- **Templates** (`GET /service-templates`, `POST /services/from-template`) live next to the
+  widget registry. A template fills in the icon, description, tags, a link and a port (from
+  a host plus the usual port, or a URL), a widget of the right type with an empty config (the
+  user adds the API key), an HTTP monitor on a health path that answers without signing in,
+  a "Runbook" doc and the "how to update" note. Adding one is a `ServiceTemplate(...)` line;
+  a template naming an unknown widget type fails at startup.
+
 ---
 
 ## 9. Docs
@@ -437,6 +494,10 @@ ciphertext; only `name` and `type` are plaintext (so lists and search work).
   TOTP seeds.
 - `POST /vault/{id}/reveal` returns the secret and writes `vault.reveal` to the audit log.
   It's a POST so it goes through the CSRF guard and can't be triggered by a link or image.
+- `POST /vault/{id}/reveal?copy=true` is the same reveal, audited as `vault.copy`; the
+  Overview's copy button uses it.
+- `PATCH /vault/{id}/pin` shows an item (name and username only) on the service's Overview
+  with a copy button. `GET /services/{id}/vault?pinned=true` lists just those.
 - `GET /vault/{id}/totp` returns only the current code and seconds remaining, computed
   server-side; the seed never leaves the server. Not audited, because the UI refreshes it
   every 30 s.
@@ -581,8 +642,11 @@ so the scheduler never crashes on one bad target.
    in-flight set prevents a slow check from being started twice; tasks are kept in a set so
    they aren't garbage-collected mid-run.
 3. The result updates the monitor's `status/last_*` columns and appends a
-   `monitor_results` row. Roughly 1 in 50 saves prunes history older than 7 days.
+   `monitor_results` row. Roughly 1 in 50 saves prunes history older than 31 days (30-day
+   uptime needs it).
 4. DB work runs in threads (`asyncio.to_thread`) because the ORM is synchronous.
+5. Each tick also ends maintenance on services whose `maintenance_until` has passed
+   (`end_expired_maintenance`), recording `service.maintenance_end` in their Activity.
 
 *Why in-process instead of a separate worker:* one less container to run and monitor.
 The trade-off is that you should run a single `api` replica (which is the default).
@@ -601,6 +665,12 @@ Code: [`app/notify.py`](../backend/app/notify.py),
   `alert_state`, a `monitor.down`/`monitor.warn` event fires and `alert_state` records it.
   Coming back up only notifies (`monitor.up`) if an alert was sent, so flapping single
   failures stay quiet. `notify: false` on a monitor silences it.
+- **Maintenance:** while a monitor's service is in maintenance, `alert_for` counts results
+  but leaves `alert_state` alone and sends nothing. So a service that's still down when
+  maintenance ends alerts on its next check, and one that recovered stays quiet.
+- Every `alert_state` change (except a new monitor settling into "up") is also written to
+  `audit_log` as `monitor.down`/`monitor.warn`/`monitor.up` with the service id, which is
+  how outages reach the service's Activity tab.
 - `audit()` also turns selected actions into events: `security` (lockouts after repeated
   failed sign-ins, password/2FA/recovery-key changes, user and Proxmox-connection changes,
   backup download/restore) and `proxmox` (power actions, backups, console sessions).
@@ -738,7 +808,9 @@ noVNC does the VNC handshake with the one-off password.
 
 A service can store `{connection_id, node, kind, vmid}`. Its page then shows a live guest
 panel (status, CPU/RAM/disk meters, uptime) with the same power buttons and a console link,
-followed by that guest's backups and a **Back up now** button.
+followed by that guest's backups and a **Back up now** button (Infrastructure tab). Power
+actions, backups and consoles on a linked guest are audited with the service id, and the
+guest's Proxmox tasks appear in the service's Activity.
 
 ---
 
@@ -808,10 +880,14 @@ src/
                     pinned sidebar items, breadcrumbs and search; worst-status helpers
   lib/format.ts     bytes, durations, percentages, "time ago"
   components/       Shell (sidebar, pinned services, phone tab bar, ⌘K), QuickSearch, ServiceCard
-                    (card, list row, pin and ↗ buttons), ServiceEditor, GroupEditor,
+                    (card, list row, pin and ↗ buttons, maintenance badge, degraded status),
+                    ServiceForm (the service settings form), ServiceEditor (add/edit dialog,
+                    blank or from a template), MonitorHistory, GroupEditor,
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
                     ProxmoxViews (storage, backups, tasks), NotificationSettings, BackupSettings,
                     DocsPanel, VaultPanel, common (Modal, ConfirmDialog, Breadcrumbs, …)
+  components/site/  service site tabs: OverviewTab, MonitorsTab, InfrastructureTab, ActivityTab,
+                    SettingsTab, MaintenanceDialog
   pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage (placeholder),
                     ProxmoxPage, ConsolePage, SettingsPage
   styles.css        theme variables, glass surfaces, layout
@@ -820,7 +896,7 @@ src/
 | Route | Page |
 |---|---|
 | `/services` (`?q=&tag=&group=&status=`) | Services page (the landing page) |
-| `/services/:slug`, `/services/:slug/docs` (`?doc=<id>`), `/services/:slug/vault` | Service site |
+| `/services/:slug` and `/services/:slug/{docs,vault,monitors,infrastructure,activity,settings}` (`docs?doc=<id>`) | Service site (vault and settings: editors+) |
 | `/status` | All monitors with history sparkline |
 | `/vault` | Placeholder (editors+) until the full vault page is built |
 | `/proxmox` (`?view=storage\|backups\|tasks`, `&q=`, `&vmid=<conn>:<vmid>`) | Nodes and guests; state is in the URL via the router |
@@ -924,6 +1000,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/users` | admin | create (user enrols 2FA at first sign-in) |
 | PATCH | `/users/{id}` | admin | name, role, active, password, `reset_totp` |
 | DELETE | `/users/{id}` | admin | delete |
+| GET | `/users/directory` | viewer | active users' ids and names (owner picker) |
 | PUT | `/me/preferences` | viewer | merge own preferences (`pinned`, `collapsed_groups`, `services_view`, `services_sort`, `hide_header_widgets`) |
 
 ### Dashboard, groups, services
@@ -940,6 +1017,12 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/services` | editor | create |
 | PUT | `/services/{id}` | editor | update (slug follows the name) |
 | DELETE | `/services/{id}` | editor | delete with its docs, vault, widgets, monitors |
+| GET | `/services/{id}/uptime` | viewer | uptime % over 24 h / 7 d / 30 d, per monitor and overall |
+| GET | `/services/{id}/activity` (`?limit=`) | viewer | timeline (vault entries for editors+ only) |
+| POST | `/services/{id}/maintenance` | editor | `{enabled, until?, reason?}` (audited) |
+| POST | `/services/{id}/check` | editor | run all its enabled monitors now |
+| GET | `/service-templates` | viewer | template list |
+| POST | `/services/from-template` | editor | `{template, name?, host?, url?, group_id?, proxmox?}` |
 
 ### Docs and vault
 
@@ -949,11 +1032,12 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/services/{id}/docs` | editor | create page |
 | PUT | `/docs/{id}` | editor | update page |
 | DELETE | `/docs/{id}` | editor | delete page |
-| GET | `/services/{id}/vault` | editor | list items (no secrets) |
+| GET | `/services/{id}/vault` (`?pinned=true`) | editor | list items (no secrets) |
 | POST | `/services/{id}/vault` | editor | add item |
 | PUT | `/vault/{id}` | editor | update (`secret: null` keeps it) |
 | DELETE | `/vault/{id}` | editor | delete |
-| POST | `/vault/{id}/reveal` | editor | secret value (audited) |
+| POST | `/vault/{id}/reveal` (`?copy=true`) | editor | secret value (audited as `vault.reveal` or `vault.copy`) |
+| PATCH | `/vault/{id}/pin` | editor | `{pinned}`: show on the service's Overview (audited) |
 | GET | `/vault/{id}/totp` | editor | current code + seconds left |
 
 ### Widgets and monitors
@@ -1015,7 +1099,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 |---|---|---|---|
 | GET | `/settings` | viewer | appearance |
 | PUT | `/settings/appearance` | admin | update appearance |
-| GET | `/search?q=` | viewer | services, docs, vault names (editor+) |
+| GET | `/search?q=` | viewer | services (name, description, IP, host, URL), docs, vault names (editor+) |
 | GET | `/audit` (`?limit=`) | admin | latest audit entries |
 | GET | `/health` | — | liveness (used by healthchecks and CI) |
 

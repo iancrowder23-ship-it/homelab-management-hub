@@ -17,6 +17,7 @@ from .routers import (
     proxmox,
     services,
     settings as settings_router,
+    sites,
     users,
     vault,
     widgets,
@@ -54,5 +55,5 @@ def health():
     return {"ok": True}
 
 
-for module in (auth, backup, users, services, docs, vault, widgets, monitors, notifications, proxmox, settings_router):
+for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router):
     app.include_router(module.router, prefix="/api")

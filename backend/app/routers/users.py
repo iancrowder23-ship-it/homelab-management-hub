@@ -42,6 +42,13 @@ def list_users(db: Session = Depends(get_db), _: User = Depends(require_role("ad
     return [user_out(u) for u in db.scalars(select(User).order_by(User.username))]
 
 
+@router.get("/users/directory")
+def user_directory(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """Names only, for pickers such as a service's owner. No roles or sign-in details."""
+    users = db.scalars(select(User).where(User.is_active).order_by(User.username))
+    return [{"id": u.id, "username": u.username, "display_name": u.display_name} for u in users]
+
+
 @router.post("/users", status_code=201)
 def create_user(body: UserCreate, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
     _check_role(body.role)
