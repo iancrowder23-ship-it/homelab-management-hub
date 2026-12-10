@@ -19,6 +19,14 @@ How the hub works today: [ARCHITECTURE.md](ARCHITECTURE.md). Rules every change 
 
 [Open decisions](#open-decisions) · [Out of scope](#out-of-scope)
 
+### For the session that builds this
+
+- Read [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](ARCHITECTURE.md) and this file first.
+- Work through the phases in order. Settle the open decisions for a phase before starting it.
+- Tick items off here as they ship (`- [x]`, or "**Shipped:**" on a paragraph), and keep the
+  CHANGELOG and ARCHITECTURE in step with each change.
+- Every route and feature added needs a check in `scripts/smoke_test.py`, so CI covers it.
+
 ---
 
 ## What we're building
@@ -33,7 +41,8 @@ day-to-day Proxmox control, alerting and the hub's own backups.
 - **Devices:** the desktop is for control. A phone is for checking status and opening links.
 - **Feel:** a clean macOS-style app with liquid-glass accents. It should feel built on purpose,
   not assembled.
-- **Graphs:** Grafana draws them (Phase 3). The hub doesn't grow its own charting system.
+- **Graphs:** Grafana draws them, from Prometheus (Phase 3). The hub doesn't grow its own
+  charting system. Hub monitors stay, because they decide up/down and send the alerts.
 
 ## What's wrong today
 
@@ -278,10 +287,20 @@ hub supports both, and you choose per connection.
 | Works over plain HTTP | yes (same origin) | yes, but if you sign into Grafana yourself, its cookie won't follow into the iframe on another address unless it's HTTPS and `cookie_samesite = none` |
 | Effort | more code (a streaming proxy for HTTP and Grafana Live's websocket in `api`, like the console relay) | almost none |
 
-**Plan:** ship B first, because it gets panels on screen quickly. Then build A and make it the
-recommended mode. The `whitelist` setting matters: Grafana must only trust the auth-proxy
-header from the hub's IP, or anyone could claim to be any user. Before building A, a short
-spike confirms auth proxy and sub-path behaviour on the current Grafana version.
+**Decided:** **A (through the hub) is the default and recommended mode.** It keeps one login
+with 2FA and needs no anonymous access to Grafana. B stays as a simple fallback for people who
+don't want to configure auth proxy.
+
+Build order inside the phase:
+1. B first, because it's almost free and gets panels on screen while A is being built.
+2. A short spike against the current Grafana release to confirm auth proxy, `serve_from_sub_path`
+   and the Grafana Live websocket all work through the hub's proxy.
+3. A, then make it the default for new connections.
+
+The `whitelist` setting is essential in mode A. Grafana must only trust the auth-proxy header
+from the hub's IP, otherwise anyone who can reach Grafana could claim to be any user. The hub
+sends a hub user's Grafana role as Viewer by default; mapping hub admins to Grafana Editor is a
+per-connection option, off by default.
 
 ### Setting up your side (for when you build the Grafana LXC)
 
@@ -476,14 +495,15 @@ the next feature is easy to add.
 
 ## Open decisions
 
-Decide these before or during the phase shown. Record the answer here.
+Decide these before or during the phase shown. Record the answer here, marked **Decided**.
+Where a row only has a suggestion, check with the owner before building it.
 
 | # | Question | Options | Suggested | Phase |
 |---|---|---|---|---|
 | 1 | What does clicking a service card do? | open the site / open the app / a setting | open the site, with ↗ for the app | 1 |
 | 2 | Where do header widgets (clock, search…) live? | strip on Services / a separate Home page | strip on Services, hideable | 1 |
-| 3 | How are Grafana panels signed in? | through the hub (auth proxy) / direct anonymous | ship direct first, then make auth proxy the default | 3 |
-| 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | pve-exporter (keeps everything in Prometheus) | 3 |
+| 3 | How are Grafana panels signed in? | through the hub (auth proxy) / direct anonymous | **Decided:** through the hub is the default; direct anonymous is a fallback and is built first | 3 |
+| 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | **Decided:** prometheus-pve-exporter, so everything stays in Prometheus | 3 |
 | 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | both, volume by default | 4 |
 
 ## Out of scope
