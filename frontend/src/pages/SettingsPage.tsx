@@ -8,6 +8,7 @@ import { WALLPAPERS, useTheme } from "../theme";
 import { Modal, errMsg } from "../components/common";
 import { downloadRecoveryKey } from "./AuthScreen";
 import NotificationSettings from "../components/NotificationSettings";
+import BackupSettings from "../components/BackupSettings";
 
 // --- appearance ----------------------------------------------------------------
 
@@ -322,27 +323,34 @@ function AccountSettings() {
 
 function RecoveryKeySection() {
   const [f, setF] = useState({ password: "", code: "" });
-  const [key, setKey] = useState<string | null>(null);
+  const [key, setKey] = useState<{ value: string; rotated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const show = async () => {
+  const [busy, setBusy] = useState(false);
+  const run = async (rotate: boolean) => {
+    if (rotate && !confirm("Rotate the recovery key? Every secret is re-encrypted with a new key and the old key stops working for this hub. Backups made before now still need the old key.")) return;
     setError(null);
+    setBusy(true);
     try {
-      const r = await api.post<{ recovery_key: string }>("/auth/recovery-key", f);
-      setKey(r.recovery_key);
+      const r = await api.post<{ recovery_key: string }>(rotate ? "/auth/recovery-key/rotate" : "/auth/recovery-key", f);
+      setKey({ value: r.recovery_key, rotated: rotate });
       setF({ password: "", code: "" });
     } catch (e) {
       setError(errMsg(e));
+    } finally {
+      setBusy(false);
     }
   };
+  const ok = !!f.password && f.code.length === 6 && !busy;
   return (
     <div className="stack" style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid var(--hairline)" }}>
       <h3>Recovery key</h3>
-      <div className="subtle" style={{ fontSize: 13 }}>Decrypts the vault, 2FA secrets, API keys and Proxmox credentials. Showing it is recorded in the audit log.</div>
+      <div className="subtle" style={{ fontSize: 13 }}>Decrypts the vault, 2FA secrets, API keys and Proxmox credentials. Showing or rotating it is recorded in the audit log.</div>
       {key ? (
         <div className="stack">
-          <code style={{ display: "block", padding: 12, borderRadius: 10, background: "var(--fill)", wordBreak: "break-all" }}>{key}</code>
+          {key.rotated && <div style={{ fontWeight: 600 }}>New recovery key. Save it now; the previous key no longer works for this hub.</div>}
+          <code style={{ display: "block", padding: 12, borderRadius: 10, background: "var(--fill)", wordBreak: "break-all" }}>{key.value}</code>
           <div className="row">
-            <button onClick={() => downloadRecoveryKey(key)}>Download .txt</button>
+            <button onClick={() => downloadRecoveryKey(key.value)}>Download .txt</button>
             <button onClick={() => setKey(null)}>Hide</button>
           </div>
         </div>
@@ -350,7 +358,10 @@ function RecoveryKeySection() {
         <div className="form-grid">
           <label className="field">Password<input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
           <label className="field">Current 2FA code<input inputMode="numeric" maxLength={6} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.replace(/\D/g, "") })} /></label>
-          <div><button onClick={show} disabled={!f.password || f.code.length !== 6}>Show recovery key</button></div>
+          <div className="row full">
+            <button onClick={() => run(false)} disabled={!ok}>Show recovery key</button>
+            <button onClick={() => run(true)} disabled={!ok}>Rotate key…</button>
+          </div>
         </div>
       )}
       {error && <div className="error-text">{error}</div>}
@@ -401,6 +412,7 @@ export default function SettingsPage() {
         {admin && tab("proxmox", "Proxmox")}
         {admin && tab("notifications", "Notifications")}
         {admin && tab("users", "Users")}
+        {admin && tab("backup", "Backup")}
         {admin && tab("audit", "Audit log")}
       </div>
       <Routes>
@@ -410,6 +422,7 @@ export default function SettingsPage() {
         {admin && <Route path="proxmox" element={<ProxmoxSettings />} />}
         {admin && <Route path="notifications" element={<NotificationSettings />} />}
         {admin && <Route path="users" element={<UsersSettings />} />}
+        {admin && <Route path="backup" element={<BackupSettings />} />}
         {admin && <Route path="audit" element={<AuditSettings />} />}
       </Routes>
     </div>

@@ -25,6 +25,10 @@ _CACHE: dict[int, tuple[float, dict]] = {}
 CACHE_SECONDS = 15
 
 
+def clear_widget_cache() -> None:
+    _CACHE.clear()
+
+
 def widget_out(w: Widget) -> dict:
     secrets = decrypt_json(w.secret_config_enc, PURPOSE, {}) or {}
     return {

@@ -50,7 +50,8 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - secrets:/secrets:ro
+      # Read-write so an admin can rotate the vault (recovery) key from Settings.
+      - secrets:/secrets
     # Lets the non-root API send ICMP echo for ping monitors (Docker's default, made explicit).
     sysctls:
       net.ipv4.ping_group_range: "0 2147483647"

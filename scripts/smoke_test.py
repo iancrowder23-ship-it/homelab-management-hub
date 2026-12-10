@@ -6,6 +6,7 @@ Walks the first-visit flow (recovery key, admin, 2FA) and touches every major AP
 services, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
 """
 
+import base64
 import http.cookiejar
 import json
 import os
@@ -38,6 +39,21 @@ def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200
     if status != expect:
         raise AssertionError(f"{method} {path}: expected {expect}, got {status}: {raw[:500]!r}")
     return json.loads(raw) if raw and raw[:1] in (b"{", b"[") else raw
+
+
+PASSWORD = "correct-horse-battery"
+_last_step = [0]
+
+
+def fresh_code(secret: str) -> str:
+    """A TOTP code from a newer time step than the last one used (the hub rejects replays)."""
+    while True:
+        now = time.time()
+        for s in (int(now // 30), int(now // 30) + 1):  # the hub allows one step of clock drift
+            if s > _last_step[0]:
+                _last_step[0] = s
+                return pyotp.TOTP(secret).at(s * 30)
+        time.sleep(30 - now % 30 + 0.5)
 
 
 def step(msg: str) -> None:
@@ -75,12 +91,12 @@ def main() -> None:
     call("POST", "/api/auth/setup", {"username": "admin"}, csrf=False, expect=403)
     step("CSRF guard rejects calls without the header")
 
-    assert call("POST", "/api/auth/setup", {"username": "admin", "password": "correct-horse-battery"})["next"] == "enroll"
+    assert call("POST", "/api/auth/setup", {"username": "admin", "password": PASSWORD})["next"] == "enroll"
     call("GET", "/api/dashboard", expect=401)
     step("admin created; enrolment-only session cannot reach the dashboard")
 
     secret = call("POST", "/api/auth/totp/setup")["secret"]
-    call("POST", "/api/auth/totp/enable", {"code": pyotp.TOTP(secret).now()})
+    call("POST", "/api/auth/totp/enable", {"code": fresh_code(secret)})
     me = call("GET", "/api/auth/me")
     assert me["role"] == "admin" and me["totp_enabled"], me
     call("GET", "/api/auth/setup/recovery-key", expect=409)
@@ -169,9 +185,31 @@ def main() -> None:
     assert any(a["action"] == "vault.reveal" for a in call("GET", "/api/audit"))
     step("search, Proxmox inventory, appearance settings, audit log")
 
+    backup = call("POST", "/api/backup", {"password": PASSWORD, "code": fresh_code(secret)})
+    assert backup[:2] == b"\x1f\x8b", backup[:20]
+    b64 = base64.b64encode(backup).decode()
+    call("POST", "/api/services", {"name": "After Backup"}, expect=201)
+    new_key = call("POST", "/api/auth/recovery-key/rotate", {"password": PASSWORD, "code": fresh_code(secret)})["recovery_key"]
+    assert new_key != key and len(new_key) == 44
+    assert call("POST", f"/api/vault/{item['id']}/reveal")["secret"] == "s3cret!"
+    step("backup downloaded; recovery key rotated, secrets still decrypt")
+
+    info = call("POST", "/api/backup/inspect", {"backup": b64})
+    assert info["needs_recovery_key"] and info["services"] == 1, info
+    call("POST", "/api/backup/restore", {"password": PASSWORD, "code": "000000", "backup": b64}, expect=400)
+    call("POST", "/api/backup/restore", {"password": PASSWORD, "code": "000000", "backup": b64, "recovery_key": new_key}, expect=400)
+    r = call("POST", "/api/backup/restore", {"password": PASSWORD, "code": fresh_code(secret), "backup": b64, "recovery_key": key})
+    assert r["signed_in"] and r["restored"]["services"] == 1, r
+    assert [x["name"] for x in call("GET", "/api/services")] == ["Smoke Test"]
+    assert call("POST", f"/api/vault/{item['id']}/reveal")["secret"] == "s3cret!"
+    assert len(call("GET", f"/api/vault/{totp_item['id']}/totp")["code"]) == 6
+    assert any(c["secrets_set"] == ["headers"] for c in call("GET", "/api/notifications/channels"))
+    assert any(a["action"] == "backup.restore" for a in call("GET", "/api/audit"))
+    step("restore from a backup made with the old recovery key re-encrypts its secrets")
+
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
-    assert call("POST", "/api/auth/login", {"username": "admin", "password": "correct-horse-battery"})["next"] == "totp"
+    assert call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD})["next"] == "totp"
     step("logout, password step asks for TOTP")
 
     print("Smoke test passed")

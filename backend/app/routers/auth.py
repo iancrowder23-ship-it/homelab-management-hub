@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..config import settings
-from ..crypto import decrypt_str, encrypt_str
+from ..crypto import decrypt_str, encrypt_str, recovery_key
 from ..db import get_db
 from ..deps import client_ip, get_current_user, get_session
+from ..keys import rotate_vault_key
 from ..models import ServiceGroup, User, Widget
 from ..notify import Event, dispatch
 from ..security import (
@@ -273,7 +274,7 @@ def setup_recovery_key(db: Session = Depends(get_db)):
     """Only while no account exists (nothing is encrypted yet)."""
     if db.scalar(select(func.count(User.id))) > 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "setup already completed")
-    return {"recovery_key": settings.vault_key}
+    return {"recovery_key": recovery_key()}
 
 
 class ReauthIn(BaseModel):
@@ -281,11 +282,11 @@ class ReauthIn(BaseModel):
     code: str
 
 
-@router.post("/recovery-key")
-def show_recovery_key(body: ReauthIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def reauthenticate(db: Session, user: User, body: ReauthIn, scope: str) -> None:
+    """Admin-only step-up check for sensitive actions: password plus a fresh TOTP code."""
     if user.role != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "admin role required")
-    _throttle(f"recovery:{user.id}")
+    _throttle(f"{scope}:{user.id}")
     if not verify_password(user.password_hash, body.password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "wrong password")
     counter = verify_totp(decrypt_str(user.totp_secret_enc, TOTP_PURPOSE), body.code, user.totp_last_counter)
@@ -293,5 +294,23 @@ def show_recovery_key(body: ReauthIn, request: Request, db: Session = Depends(ge
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid code")
     user.totp_last_counter = counter
     db.commit()
+
+
+@router.post("/recovery-key")
+def show_recovery_key(body: ReauthIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    reauthenticate(db, user, body, "recovery")
     audit(db, user, "auth.recovery_key_shown", request=request)
-    return {"recovery_key": settings.vault_key}
+    return {"recovery_key": recovery_key()}
+
+
+@router.post("/recovery-key/rotate")
+def rotate_recovery_key(body: ReauthIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Replace the vault key and re-encrypt every secret. The old recovery key stops working
+    for this database (older backups still need it)."""
+    reauthenticate(db, user, body, "recovery")
+    try:
+        new_key = rotate_vault_key()
+    except RuntimeError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    audit(db, user, "auth.recovery_key_rotated", request=request)
+    return {"recovery_key": new_key}
