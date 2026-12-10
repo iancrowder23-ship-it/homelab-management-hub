@@ -2,6 +2,10 @@
 
 These are standing requirements. Read README.md for setup and docs/ARCHITECTURE.md for how everything works; keep ARCHITECTURE.md accurate when you change behaviour, and add user-visible changes (and any upgrade steps) to CHANGELOG.md.
 
+## Workflow
+- The owner allows agents to commit and push directly to `main`; no pull request or extra confirmation is needed. Every push to `main` publishes new `latest` images, so make sure the frontend typecheck passes and the docs are up to date before pushing.
+- Planned work lives in docs/ROADMAP.md. Follow its phase order, ask the owner about any open decision that isn't marked **Decided**, and tick items off as they ship.
+
 ## Product
 - Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must work on its own with `docker compose up -d` (prebuilt GHCR images, no `.env`, no source checkout). `docker-compose.build.yml` builds from source; CI (`.github/workflows/ci.yml`) must stay green.
 - Strictly local / Tailscale access. Never add public exposure, tunnels or third-party auth.
