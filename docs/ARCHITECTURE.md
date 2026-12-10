@@ -28,6 +28,7 @@ the [CHANGELOG](../CHANGELOG.md); for the rules agents must follow, see
 18. [Design decisions and trade-offs](#18-design-decisions-and-trade-offs)
 19. [Known limitations](#19-known-limitations)
 20. [Extending the hub](#20-extending-the-hub)
+21. [Grafana and Prometheus](#21-grafana-and-prometheus)
 
 ---
 
@@ -109,6 +110,7 @@ is about to create.
 for the console, and adds security headers. It forwards `Host` as `$http_host` (with the
 port), which the console's origin check relies on, and passes an upstream
 `X-Forwarded-Proto` through so HTTPS set by `tailscale serve` is visible to the API.
+It also routes `/grafana/` to the API, which serves Grafana through the hub (§21).
 
 ---
 
@@ -285,6 +287,7 @@ Code: [`app/crypto.py`](../backend/app/crypto.py).
 | `widget` | widget API keys / passwords | `widgets.secret_config_enc` |
 | `proxmox` | Proxmox token secret / password | `proxmox_connections.secret_enc` |
 | `notification` | notification channel secrets (tokens, webhook URLs, SMTP password) | `notification_channels.secret_config_enc` |
+| `integration` | the Grafana service-account token; the `/api/metrics` scrape token and Grafana webhook token | `integrations.secret_config_enc` |
 
   The list of encrypted columns lives in `ENCRYPTED_COLUMNS` in
   [`app/keys.py`](../backend/app/keys.py); rotation and restore both walk it, so a new
@@ -321,8 +324,9 @@ the `VAULT_KEY` environment variable, since the hub can't rewrite that.
 
 Code: [`app/models.py`](../backend/app/models.py); migration
 [`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py),
-[`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py) and
-[`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py).
+[`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py),
+[`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py) and
+[`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py).
 
 ```
 users ─┐
@@ -336,13 +340,15 @@ proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard 
                                  (service_id NULL = standalone monitor)
 app_settings (key → JSONB)
 notification_channels
+integrations       (one row per type: grafana, hub_metrics)
+grafana_alerts >── services (firing alerts from the Grafana webhook)
 ```
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, role, is_active, session_version, preferences (JSONB) | |
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
-| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
+| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
 | `vault_items` | service_id, type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
@@ -353,6 +359,8 @@ notification_channels
 | `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL) |
 | `notification_channels` | name, type, config (JSONB), secret_config_enc, events (JSONB list), enabled, last_sent_at, last_error | |
 | `audit_log` | user_id, action, target, service_id, detail (JSONB), ip, created_at | `service_id` puts an entry on that service's Activity tab |
+| `integrations` | type (unique), url, config (JSONB), secret_config_enc | `grafana`: the connection and the Metrics page's dashboards; `hub_metrics`: generated tokens (§21) |
+| `grafana_alerts` | fingerprint (unique), service_id?, name, summary, severity, labels (JSONB), url, starts_at | firing alerts only; resolved ones are deleted (their history is in the audit log) |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
 type and grow over time. Storing them as JSONB avoids a migration for every new
@@ -523,11 +531,12 @@ Code: [`widgets/registry.py`](../backend/app/widgets/registry.py),
 | Kind | Where it runs | Examples |
 |---|---|---|
 | `api` | backend fetches the app's API | Sonarr, Jellyfin, Pi-hole, custom API |
-| `internal` | backend computes from hub data | Proxmox summary, monitor summary |
-| `frontend` | browser only | clock & greeting, web search, markdown, iframe |
+| `internal` | backend computes from hub data | Proxmox summary, monitor summary, PromQL value |
+| `frontend` | browser only | clock & greeting, web search, markdown, iframe, Grafana panel |
 
 Widgets attached to a service show on its card (first one) and its page (all);
 widgets with no service are **header widgets** in a strip at the top of the Services page.
+Cards skip Grafana panels (an iframe per card would be slow); use a PromQL widget there.
 
 ### Declarative integrations
 
@@ -616,9 +625,10 @@ Code: [`app/monitoring.py`](../backend/app/monitoring.py),
 | `tls` | `host[:port]` (443) | certificate valid | expires in < `warn_days` (14) | days to expiry |
 | `domain` | domain | DNS resolves and registration not expired (RDAP via rdap.org) | expires in < `warn_days` (30) | DNS + days to expiry |
 | `ping` | host or IP | at least one ICMP echo reply | some packets lost, or average > `warn_ms` | loss and average RTT |
+| `promql` | PromQL query (`{{ip}}`, `{{slug}}`… filled from the service) | every returned series is above `above` (0) | — | the values; "no data" when the query returns nothing |
 
 Options live in `monitors.config`: `method`, `keyword`, `verify_tls` (http);
-`warn_days` (tls/domain); `count` (1–10, default 3) and `warn_ms` (ping); `alert_after` and
+`warn_days` (tls/domain); `count` (1–10, default 3) and `warn_ms` (ping); `above` (promql); `alert_after` and
 `notify` (all types, see Alerting).
 
 **Ping without root:** the API runs as uid 10001. It opens an unprivileged ICMP socket
@@ -879,39 +889,44 @@ src/
   lib/services.tsx  ServicesProvider: one shared, polled GET /dashboard for the Services page,
                     pinned sidebar items, breadcrumbs and search; worst-status helpers
   lib/format.ts     bytes, durations, percentages, "time ago"
+  lib/grafana.tsx   GrafanaProvider (is Grafana connected, where panels load from), embed URLs,
+                    {{ip}}-style service values
   components/       Shell (sidebar, pinned services, phone tab bar, ⌘K), QuickSearch, ServiceCard
                     (card, list row, pin and ↗ buttons, maintenance badge, degraded status),
                     ServiceForm (the service settings form), ServiceEditor (add/edit dialog,
                     blank or from a template), MonitorHistory, GroupEditor,
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
                     ProxmoxViews (storage, backups, tasks), NotificationSettings, BackupSettings,
-                    DocsPanel, VaultPanel, common (Modal, ConfirmDialog, Breadcrumbs, …)
-  components/site/  service site tabs: OverviewTab, MonitorsTab, InfrastructureTab, ActivityTab,
-                    SettingsTab, MaintenanceDialog
+                    DocsPanel, VaultPanel, IntegrationsSettings, Grafana (GrafanaFrame, dashboard
+                    and panel pickers, variables editor), common (Modal, ConfirmDialog, Breadcrumbs, …)
+  components/site/  service site tabs: OverviewTab, MonitorsTab, MetricsTab, InfrastructureTab,
+                    ActivityTab, SettingsTab, MaintenanceDialog
   pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage (placeholder),
-                    ProxmoxPage, ConsolePage, SettingsPage
+                    ProxmoxPage, ConsolePage, MetricsPage, SettingsPage
   styles.css        theme variables, glass surfaces, layout
 ```
 
 | Route | Page |
 |---|---|
 | `/services` (`?q=&tag=&group=&status=`) | Services page (the landing page) |
-| `/services/:slug` and `/services/:slug/{docs,vault,monitors,infrastructure,activity,settings}` (`docs?doc=<id>`) | Service site (vault and settings: editors+) |
+| `/services/:slug` and `/services/:slug/{docs,vault,monitors,metrics,infrastructure,activity,settings}` (`docs?doc=<id>`) | Service site (vault and settings: editors+; metrics once Grafana is connected) |
 | `/status` | All monitors with history sparkline |
 | `/vault` | Placeholder (editors+) until the full vault page is built |
 | `/proxmox` (`?view=storage\|backups\|tasks`, `&q=`, `&vmid=<conn>:<vmid>`) | Nodes and guests; state is in the URL via the router |
 | `/console/:conn/:node/:kind/:vmid` | Full-page console |
+| `/metrics` (`?d=<dashboard uid>`) | Grafana dashboards picked by an admin, one per tab |
 
 Old addresses still work: `/` → `/services`, `/s/:slug?tab=docs&doc=3` →
 `/services/:slug/docs?doc=3`, `/monitors` → `/status` (redirects in the router, so query
 strings are kept). Notifications link to `/services/<slug>` or `/status`.
 
-**Navigation.** The sidebar lists Search, Services, Status, Vault (editors+), Proxmox, then
+**Navigation.** The sidebar lists Search, Services, Status, Vault (editors+), Proxmox, Metrics
+(once Grafana is connected), then
 the user's **Pinned** services with their status dots, then Settings. Pages below the top
 level show breadcrumbs (`Services › Media › Sonarr › Docs`; consoles go back through the
 linked service or Proxmox). In-app dialogs (`Modal`, `ConfirmDialog`) replace `prompt()` and
 `confirm()` on the Services page; Escape only closes the topmost dialog.
-| `/settings/{appearance,account,proxmox,notifications,users,backup,audit}` | Settings (all but appearance and account are admin-only) |
+| `/settings/{appearance,account,proxmox,integrations,notifications,users,backup,audit}` | Settings (all but appearance and account are admin-only) |
 
 **Look and feel.** The "liquid glass" style is one `.glass` class:
 `rgba(var(--glass-rgb), var(--glass-opacity))` background + `backdrop-filter: blur(var(--glass-blur)) saturate(180%)`
@@ -959,8 +974,15 @@ TOTP enrolment (computes real codes with `pyotp`), setup endpoints closed afterw
 dashboard seed data, services by slug, per-user preferences (merge, dedupe, 422 on bad
 values), the app routes (`/services`, `/status`, `/vault`, old `/s/…` and `/monitors`), docs, vault (secret absent from list, reveal works,
 TOTP codes), HTTP and TCP monitors, widget types, a custom API widget and the monitor
-widget returning data, search, Proxmox inventory, appearance settings, the audit log, and
-logout → password → TOTP prompt.
+widget returning data, search, Proxmox inventory, appearance settings, the audit log, service
+sites, `/api/metrics` and the Grafana webhook, and logout → password → TOTP prompt.
+
+The stack job also starts Grafana and Prometheus from
+[`scripts/grafana-test/`](../scripts/grafana-test/docker-compose.yml) (a provisioned dashboard,
+auth proxy trusting only the api container's pinned address) and runs the smoke test with
+`SMOKE_GRAFANA` set: connection test, panel picker, sign-in through the hub (and spoofed headers
+ignored), direct mode, PromQL widgets and monitors. `/api/metrics` is checked with
+`promtool check metrics`.
 
 **Images:** `ghcr.io/iancrowder23-ship-it/homelab-management-hub-api` and `…-web`, tagged
 `latest` and the short commit SHA. They carry an
@@ -1103,6 +1125,23 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | GET | `/audit` (`?limit=`) | admin | latest audit entries |
 | GET | `/health` | — | liveness (used by healthchecks and CI) |
 
+### Grafana, Prometheus and integrations
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET / PUT / DELETE | `/integrations/grafana` | admin | the connection (the token is write-only: `token_set`) |
+| POST | `/integrations/grafana/test` | admin | health, token and Prometheus checks |
+| GET | `/integrations/grafana/embed` | viewer | connected?, mode, embed base, Metrics page dashboards (no secrets) |
+| GET | `/integrations/grafana/dashboards` (`?q=`) | editor | dashboard picker (Grafana `/api/search`) |
+| GET | `/integrations/grafana/dashboards/{uid}` | editor | panels (collapsed rows included) and variable names |
+| PUT | `/integrations/grafana/metrics-dashboards` | admin | the Metrics page's tabs |
+| PUT | `/services/{id}/grafana` | editor | the site's Metrics-tab dashboard and variables |
+| POST | `/integrations/hub-tokens` | admin | reveal the scrape and webhook tokens (audited) |
+| POST | `/integrations/hub-tokens/rotate` | admin | replace one of them |
+| GET | `/metrics` | scrape token | Prometheus text format |
+| POST | `/hooks/grafana/{token}` | webhook token | Grafana alert webhook (no CSRF header needed) |
+| any | `/grafana/…` (not under `/api`) | viewer | Grafana through the hub (proxy mode only), websockets included |
+
 ---
 
 ## 18. Design decisions and trade-offs
@@ -1122,6 +1161,8 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | Polling instead of push | simple, cache-friendly | updates are up to 10–30 s old |
 | Proxied consoles (text and VNC) | one login with 2FA, credentials stay server-side | depends on Proxmox's termproxy/vncproxy protocols |
 | JSON backups instead of `pg_dump` | no Postgres client tools in the image; restore can re-encrypt from an old key | only tables the hub knows about are covered |
+| Grafana through the hub (auth proxy) | one login with the hub's 2FA; no anonymous Grafana | Grafana must whitelist the hub's IP; a streaming proxy in the API |
+| Grafana draws graphs, the hub keeps up/down | Grafana is far better at charts; monitors and alerts still work without it | two places to look; PromQL monitors depend on Prometheus being up |
 | Prebuilt GHCR images | paste one file and run; CI proves each image works | public images (the code is public anyway; no secrets are baked in) |
 
 ---
@@ -1142,6 +1183,9 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 - One `api` replica is assumed (scheduler, widget cache, throttle and VNC sessions are per
   process).
 - Domain monitors call the public `rdap.org` service with the domain name being checked.
+- One Grafana connection per hub. Hub users appear in Grafana as `hub-<username>`, so they are
+  separate from Grafana's local accounts.
+- `hub_notifications_failed_total` counts since the API started (Prometheus handles the reset).
 
 ---
 
@@ -1173,3 +1217,102 @@ covers it.
 **Run the full check locally:**
 `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`, then
 `pip install pyotp && python scripts/smoke_test.py`.
+
+---
+
+## 21. Grafana and Prometheus
+
+Code: [`app/grafana.py`](../backend/app/grafana.py),
+[`routers/integrations.py`](../backend/app/routers/integrations.py),
+[`routers/grafana_proxy.py`](../backend/app/routers/grafana_proxy.py),
+[`routers/hub_metrics.py`](../backend/app/routers/hub_metrics.py),
+[`lib/grafana.tsx`](../frontend/src/lib/grafana.tsx),
+[`components/Grafana.tsx`](../frontend/src/components/Grafana.tsx).
+
+**Who does what.** Hub monitors still decide up/down, drive cards, the Status page,
+maintenance and notifications, and work without Grafana. Grafana draws every graph. Small
+numbers on cards come from a **PromQL widget** (one Prometheus query per card, cached 15 s like
+any widget) rather than Grafana iframes.
+
+**The connection** is one `integrations` row of type `grafana`, edited in Settings →
+Integrations (admins): Grafana's URL as the hub reaches it, a **Viewer** service-account token
+(encrypted, purpose `integration`, never returned), an optional Prometheus URL, TLS
+verification, the embedding mode, and whether hub admins get Grafana's Editor role. The
+token is only used server-side: the **Test** button (`/api/health`, `/api/user`, a `vector(1)`
+query), the dashboard and panel pickers (`/api/search`, `/api/dashboards/uid/<uid>`, with
+collapsed rows flattened), and PromQL when no Prometheus URL is set. Then queries go through
+Grafana's data source proxy (`/api/datasources/proxy/uid/<uid>/api/v1/query`) using the default
+Prometheus data source, found with `/api/datasources` and cached for 5 minutes. The connection
+itself is cached for 5 s, since the proxy asks for it on every request.
+
+**Embedding modes** (per connection):
+
+| | `proxy`, through the hub (default) | `direct`, anonymous viewer |
+|---|---|---|
+| Browser loads | `/grafana/…` on the hub | Grafana's own address (`browser_url` or `url`) |
+| Sign-in | hub session → Grafana auth proxy headers | none (Grafana allows anonymous viewers) |
+| Grafana config | `root_url = <hub>/grafana/`, `serve_from_sub_path`, `[auth.proxy]` with `whitelist = <hub IP>` and `headers = Name:X-WEBAUTH-NAME Role:X-WEBAUTH-ROLE` | `allow_embedding`, `[auth.anonymous]` Viewer |
+
+**The proxy** (`/grafana/{path}`, mounted outside `/api`; nginx routes `/grafana/` to the API)
+answers 404 unless the mode is `proxy`, and 401 without a fully signed-in hub session (cached
+per cookie for 10 s, because a dashboard loads dozens of files). It streams requests and
+responses with a pooled `httpx` client, using the raw (still percent-encoded) path. On the way
+in it drops hop-by-hop headers, any `X-WEBAUTH-*`, `Authorization` and `X-Forwarded-*` the
+browser sent, and the hub's session cookie (Grafana's own cookies pass), then sets:
+
+- `X-WEBAUTH-USER: hub-<username>`. The prefix keeps hub accounts apart from Grafana's local
+  ones; without it a hub user called `admin` would be signed in as Grafana's server admin.
+- `X-WEBAUTH-NAME`: the display name.
+- `X-WEBAUTH-ROLE`: `Viewer`, or `Editor` for hub admins when the connection allows it.
+
+On the way out it drops `X-Frame-Options` (Grafana sends `deny` unless embedding is allowed);
+nginx adds `SAMEORIGIN`, which is what an iframe on the hub needs. Grafana Live's websocket
+(`/grafana/api/live/ws`) is relayed the same way, after the same session check and a
+same-origin check on `Origin`. *Why the whitelist matters:* Grafana trusts whoever sends the
+header, so it must accept it only from the hub's address.
+
+**Embeds** (`GrafanaFrame`): a panel is `<base>/d-solo/<uid>/?panelId=…`, a whole dashboard
+`<base>/d/<uid>/?kiosk`, with `from=now-<range>` (1 h / 6 h / 24 h / 7 d switch), `theme` from
+the hub's light/dark mode (the iframe reloads when it changes) and `var-<name>` values. Variable
+values may use `{{ip}}`, `{{host}}`, `{{slug}}`, `{{name}}`, `{{vmid}}` and `{{node}}`, filled from
+the service, so one "Node exporter" dashboard serves every service.
+
+- **Grafana panel widget** (`grafana_panel`, kind `frontend`): config `dashboard_uid`,
+  `panel_id`, `range`, `vars`, `height`, set with pickers in the widget editor.
+- **Metrics tab:** `services.grafana` = `{dashboard_uid, dashboard_title, vars}`, set with
+  `PUT /services/{id}/grafana` (editors). Shown only once Grafana is connected.
+- **Metrics page** (`/metrics`, sidebar link once connected): `metrics_dashboards` in the
+  connection's config, `[{uid, title, vars}]`, managed by admins.
+
+**PromQL** (`prom_query`): an instant query; vectors give one value per series, scalars one
+value; ranges and strings are refused. The **PromQL widget** shows a label + query + format,
+plus optional extra `{label, query, fmt}` values; several series are added up. The **PromQL
+monitor** is up when every series is above `config.above` (default 0) and down when one isn't,
+when the query returns nothing, or when Prometheus can't be reached. Template values come from
+the monitor's service (`Snapshot.values`); on a header widget there is no service, so a
+template there is an error that says so.
+
+**`GET /api/metrics`** needs `Authorization: Bearer <scrape token>`. The scrape token and the
+webhook token live in the `hub_metrics` integration row, are generated on first use, and are
+shown (audited, `integration.tokens_shown`) and rotated in Settings → Integrations. Series, all
+passing `promtool check metrics`:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `hub_monitor_up` | gauge | monitor, service (slug), type; 1 up/warn, 0 down, unknown left out |
+| `hub_monitor_warning` | gauge | same |
+| `hub_monitor_latency_seconds` | gauge | same |
+| `hub_monitor_last_check_timestamp_seconds` | gauge | same |
+| `hub_monitor_cert_expiry_seconds` | gauge | same, tls and domain monitors (from the last result's expiry date) |
+| `hub_service_maintenance` | gauge | service |
+| `hub_grafana_alerts_firing` | gauge | service |
+| `hub_notifications_failed_total` | counter | channel (since the API started) |
+
+**Grafana alerts** (`POST /api/hooks/grafana/<webhook token>`, a Grafana webhook contact point;
+exempt from the CSRF header check because it never uses the cookie): each alert is matched to a
+service by its `service` label (the hub slug). Firing alerts are upserted into `grafana_alerts`
+by fingerprint; resolved ones are deleted. Each change writes `grafana.firing` /
+`grafana.resolved` to the audit log with the service id (so it appears in Activity, under
+Monitors) and is sent to notification channels subscribed to the `grafana` event kind. The site
+shows a red banner while alerts are firing.
+

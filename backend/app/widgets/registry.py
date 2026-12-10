@@ -485,6 +485,39 @@ DEFS: list[WidgetDef] = [
         "monitors", "Monitor summary", "infrastructure", kind="internal",
         description="Up / down / warning counts from the hub's monitors.",
     ),
+    # --- Grafana and Prometheus (Phase 3) -------------------------------------------
+    WidgetDef(
+        "promql", "PromQL value", "metrics", kind="internal", icon="prometheus",
+        description="Small numbers from Prometheus, e.g. CPU 12%. Queries go to Prometheus (or through Grafana) "
+                    "with the Grafana connection in Settings → Integrations.",
+        fields=[
+            FieldDef("label", "Label", placeholder="CPU"),
+            FieldDef(
+                "query", "PromQL query", kind="textarea",
+                placeholder='100 - avg(rate(node_cpu_seconds_total{mode="idle",instance="{{ip}}:9100"}[5m]))*100',
+                help="An instant query. {{ip}}, {{host}}, {{slug}}, {{name}}, {{vmid}} and {{node}} are filled from the service. "
+                     "Several series are added up.",
+            ),
+            FieldDef("fmt", "Format", required=False, placeholder="number",
+                     help="number, percent, bytes, bytes_per_sec, duration_s or text"),
+            FieldDef(
+                "more", "More values", kind="json", required=False,
+                placeholder='[{"label": "RAM", "query": "…", "fmt": "percent"}]',
+                help="Optional extra values on the same widget, each {label, query, fmt}.",
+            ),
+        ],
+    ),
+    WidgetDef(
+        "grafana_panel", "Grafana panel", "metrics", kind="frontend", icon="grafana",
+        description="One panel from a Grafana dashboard, picked from your dashboards.",
+        fields=[
+            FieldDef("dashboard_uid", "Dashboard"),
+            FieldDef("panel_id", "Panel", kind="number"),
+            FieldDef("range", "Time range", required=False, placeholder="6h"),
+            FieldDef("vars", "Dashboard variables", kind="json", required=False),
+            FieldDef("height", "Height (px)", kind="number", required=False),
+        ],
+    ),
     WidgetDef("clock", "Clock & greeting", "info", kind="frontend",
               fields=[FieldDef("format24", "24-hour clock", kind="bool", required=False)]),
     WidgetDef("search", "Web search", "info", kind="frontend",

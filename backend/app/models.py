@@ -111,6 +111,9 @@ class Service(Base):
     version: Mapped[str | None] = mapped_column(String(64))
     last_updated_on: Mapped[date | None] = mapped_column(Date)
     update_notes: Mapped[str | None] = mapped_column(Text)
+    # Grafana dashboard for the Metrics tab (Phase 3): {"dashboard_uid", "dashboard_title",
+    # "vars": {"instance": "{{ip}}:9100"}}. Empty when none is linked.
+    grafana: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -201,7 +204,7 @@ class Monitor(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(128))
-    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain | ping
+    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain | ping | promql
     target: Mapped[str] = mapped_column(String(1024))
     interval_seconds: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
@@ -251,6 +254,46 @@ class NotificationChannel(Base):
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Integration(Base):
+    """An outside system the hub talks to, one row per type (Phase 3):
+
+    grafana       url, config {mode, browser_url, prometheus_url, verify_tls, admin_as_editor,
+                  metrics_dashboards}, secret {token}
+    hub_metrics   no url; secret {scrape_token, webhook_token}, generated on first use
+    """
+
+    __tablename__ = "integrations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column(String(32), unique=True)
+    url: Mapped[str | None] = mapped_column(String(1024))
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Encrypted JSON (purpose "integration").
+    secret_config_enc: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class GrafanaAlert(Base):
+    """A Grafana alert that is firing now, posted to the hub's webhook. Resolved alerts are
+    deleted; their history is in the audit log (and so in the service's Activity)."""
+
+    __tablename__ = "grafana_alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(128), unique=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    summary: Mapped[str | None] = mapped_column(Text)
+    severity: Mapped[str | None] = mapped_column(String(32))
+    labels: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    url: Mapped[str | None] = mapped_column(String(1024))
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AppSetting(Base):

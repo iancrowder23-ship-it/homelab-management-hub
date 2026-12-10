@@ -12,6 +12,9 @@ from .routers import (
     auth,
     backup,
     docs,
+    grafana_proxy,
+    hub_metrics,
+    integrations,
     monitors,
     notifications,
     proxmox,
@@ -44,7 +47,8 @@ UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 async def csrf_guard(request: Request, call_next):
     """Browsers cannot send custom headers cross-site without a CORS preflight (which we never
     approve), so requiring one on state-changing calls blocks CSRF on top of SameSite cookies."""
-    if request.method in UNSAFE and request.url.path.startswith("/api/"):
+    # /api/hooks/ is authenticated by a token in the URL, never by the cookie.
+    if request.method in UNSAFE and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/hooks/"):
         if request.headers.get("x-requested-with") != "homelab-hub":
             return JSONResponse({"detail": "missing X-Requested-With header"}, status_code=403)
     return await call_next(request)
@@ -55,5 +59,8 @@ def health():
     return {"ok": True}
 
 
-for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router):
+for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
+               integrations, hub_metrics):
     app.include_router(module.router, prefix="/api")
+# Grafana through the hub, at /grafana/ (not under /api).
+app.include_router(grafana_proxy.router)

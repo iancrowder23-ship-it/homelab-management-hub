@@ -4,7 +4,12 @@
 
 Walks the first-visit flow (recovery key, admin, 2FA) and touches every major API:
 services, preferences, app routes, docs, vault, monitors, widgets, search, Proxmox, CSRF guard,
-and service sites (links, dependencies, maintenance, uptime, activity, templates, viewer access).
+service sites (links, dependencies, maintenance, uptime, activity, templates, viewer access), and
+Grafana and Prometheus (/api/metrics, the alert webhook, and with SMOKE_GRAFANA set, the Grafana
+connection, panel picker, embedding in both modes, PromQL widgets and monitors).
+
+    SMOKE_GRAFANA=http://127.0.0.1:3000   Grafana from scripts/grafana-test (admin API, to make a token)
+    SMOKE_METRICS_OUT=/tmp/hub.prom       write /api/metrics there, for `promtool check metrics`
 """
 
 import base64
@@ -21,23 +26,32 @@ import pyotp
 # Optional URL that accepts webhook POSTs (reachable from the api container). Without one,
 # deliveries are expected to fail, which still proves they were attempted and recorded.
 SINK = os.environ.get("SMOKE_WEBHOOK_SINK")
+GRAFANA = os.environ.get("SMOKE_GRAFANA", "").rstrip("/")
+METRICS_OUT = os.environ.get("SMOKE_METRICS_OUT")
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
 
-def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200, via=None):
-    """``via`` is another signed-in opener (e.g. a viewer's); the admin's by default."""
+def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200, via=None, headers=None, base=None, info=None):
+    """``via`` is another signed-in opener (e.g. a viewer's); the admin's by default. ``info``,
+    a dict, receives the response headers."""
     data = json.dumps(body).encode() if body is not None else (b"{}" if method != "GET" else None)
-    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req = urllib.request.Request((base or BASE) + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
     if csrf:
         req.add_header("X-Requested-With", "homelab-hub")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
     try:
         with (via or opener).open(req, timeout=30) as r:
             status, raw = r.status, r.read()
+            if info is not None:
+                info.update(r.headers.items())
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
+        if info is not None:
+            info.update(e.headers.items())
     if status != expect:
         raise AssertionError(f"{method} {path}: expected {expect}, got {status}: {raw[:500]!r}")
     return json.loads(raw) if raw and raw[:1] in (b"{", b"[") else raw
@@ -227,7 +241,8 @@ def main() -> None:
     assert any(a["action"] == "backup.restore" for a in call("GET", "/api/audit"))
     step("restore from a backup made with the old recovery key re-encrypts its secrets")
 
-    service_sites()
+    viewer = service_sites()
+    grafana_and_prometheus(viewer)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -340,6 +355,169 @@ def service_sites() -> None:
     call("POST", "/api/services/from-template", {"template": "sonarr"}, via=viewer, expect=403)
     call("PUT", f"/api/services/{svc['id']}", body, via=viewer, expect=403)
     step("viewer: overview, docs, monitors, activity readable; vault hidden; no changes allowed")
+    return viewer
+
+
+def grafana_token() -> str:
+    """A Viewer service-account token from the test Grafana, made with its admin account."""
+    auth = {"Authorization": "Basic " + base64.b64encode(b"admin:smoke-admin").decode()}
+    plain = urllib.request.build_opener()
+    for _ in range(60):
+        try:
+            call("GET", "/api/health", base=GRAFANA, via=plain, csrf=False)
+            break
+        except (OSError, AssertionError):
+            time.sleep(2)
+    sa = call("POST", "/api/serviceaccounts", {"name": f"hub-{int(time.time())}", "role": "Viewer"}, base=GRAFANA, via=plain,
+              csrf=False, headers=auth, expect=201)
+    return call("POST", f"/api/serviceaccounts/{sa['id']}/tokens", {"name": "hub"}, base=GRAFANA, via=plain, csrf=False,
+                headers=auth)["key"]
+
+
+def grafana_and_prometheus(viewer) -> None:
+    """Phase 3: Grafana and Prometheus."""
+    svc = call("GET", "/api/services/smoke-test")
+
+    # The hub's own metrics, behind the scrape token.
+    call("GET", "/api/metrics", expect=401)
+    call("GET", "/api/metrics", headers={"Authorization": "Bearer wrong"}, expect=401)
+    call("POST", "/api/integrations/hub-tokens", via=viewer, expect=403)
+    tokens = call("POST", "/api/integrations/hub-tokens")
+    assert call("POST", "/api/integrations/hub-tokens") == tokens  # stable until rotated
+    text = call("GET", "/api/metrics", headers={"Authorization": f"Bearer {tokens['scrape_token']}"}).decode()
+    assert 'hub_monitor_up{monitor="web",service="smoke-test",type="http"} 1' in text, text[:2000]
+    assert 'hub_service_maintenance{service="smoke-test"} 0' in text and "hub_notifications_failed_total{" in text, text[:2000]
+    if METRICS_OUT:
+        with open(METRICS_OUT, "w") as f:
+            f.write(text)
+    rotated = call("POST", "/api/integrations/hub-tokens/rotate", {"token": "scrape_token"})
+    assert rotated["scrape_token"] != tokens["scrape_token"] and rotated["webhook_token"] == tokens["webhook_token"]
+    call("GET", "/api/metrics", headers={"Authorization": f"Bearer {tokens['scrape_token']}"}, expect=401)
+    assert any(a["action"] == "integration.tokens_shown" for a in call("GET", "/api/audit"))
+    step("/api/metrics: scrape token required, monitor and maintenance series, token rotation")
+
+    # Grafana's webhook contact point: alerts with a service label land on that service.
+    hook = f"/api/hooks/grafana/{tokens['webhook_token']}"
+    alert = {"status": "firing", "fingerprint": "smoke1", "labels": {"alertname": "HighCPU", "service": "smoke-test"},
+             "annotations": {"summary": "CPU above 90%"}, "startsAt": "2026-12-10T00:00:00Z", "generatorURL": "http://grafana/alerting"}
+    call("POST", "/api/hooks/grafana/wrong", {"alerts": [alert]}, csrf=False, expect=404)
+    res = call("POST", hook, {"status": "firing", "alerts": [alert]}, csrf=False)
+    assert res == {"firing": 1, "resolved": 0, "unmatched": 0}, res
+    full = call("GET", "/api/services/smoke-test", via=viewer)
+    assert [a["name"] for a in full["grafana_alerts"]] == ["HighCPU"] and full["grafana_alerts"][0]["summary"] == "CPU above 90%", full
+    call("POST", hook, {"alerts": [{**alert, "status": "resolved"}]}, csrf=False)
+    assert call("GET", "/api/services/smoke-test")["grafana_alerts"] == []
+    actions = activity_actions(svc["id"], via=viewer)
+    assert actions.index("grafana.resolved") < actions.index("grafana.firing"), actions
+    step("Grafana webhook: a firing alert shows on its service, resolves, and both are in Activity")
+
+    # Not connected yet: no Metrics link, PromQL says why.
+    assert call("GET", "/api/integrations/grafana/embed", via=viewer) == {"connected": False}
+    assert call("GET", "/api/integrations/grafana") == {"configured": False}
+    call("GET", "/grafana/api/health", csrf=False, expect=404)
+    pm = call("POST", "/api/monitors", {"name": "prom up", "type": "promql", "target": 'up{job="prometheus"}', "service_id": svc["id"],
+                                        "interval_seconds": 3600}, expect=201)
+    res = call("POST", f"/api/monitors/{pm['id']}/run")
+    assert res["status"] == "down" and "not connected" in res["message"], res
+    call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000"}, via=viewer, expect=403)
+    call("PUT", "/api/integrations/grafana", {"url": "javascript:alert(1)"}, expect=422)
+    assert b'<div id="root">' in call("GET", "/metrics", csrf=False)
+    step("Grafana not connected: embed info says so, /grafana/ is closed, a PromQL monitor reports why")
+
+    if not GRAFANA:
+        call("DELETE", f"/api/monitors/{pm['id']}", expect=204)
+        print("  - SMOKE_GRAFANA not set: skipping the live Grafana and Prometheus checks")
+        return
+
+    token = grafana_token()
+    g = call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000", "mode": "proxy", "token": token, "admin_as_editor": True})
+    assert g["configured"] and g["token_set"] and token not in json.dumps(g), g
+    test = call("POST", "/api/integrations/grafana/test")
+    assert test["ok"], test
+    embed = call("GET", "/api/integrations/grafana/embed", via=viewer)
+    assert embed == {"connected": True, "mode": "proxy", "base": "/grafana", "metrics_dashboards": []}, embed
+    step("Grafana connected through the hub; test checks health, token and Prometheus")
+
+    dashboards = call("GET", "/api/integrations/grafana/dashboards")
+    assert any(d["uid"] == "hub-smoke" for d in dashboards), dashboards
+    detail = call("GET", "/api/integrations/grafana/dashboards/hub-smoke")
+    assert [p["id"] for p in detail["panels"]] == [1, 3] and detail["variables"] == ["instance"], detail
+    call("GET", "/api/integrations/grafana/dashboards", via=viewer, expect=403)
+    step("panel picker lists real dashboards and their panels (collapsed rows included)")
+
+    # Mode A: the hub signs users in to Grafana with the auth-proxy header.
+    me = call("GET", "/grafana/api/user", csrf=False)
+    assert me["login"] == "hub-admin" and me["name"] == "admin" and me["authLabels"] == ["Auth Proxy"], me
+    assert call("GET", "/grafana/api/user/orgs", csrf=False)[0]["role"] == "Editor"
+    spoof = call("GET", "/grafana/api/user", csrf=False, via=viewer, headers={"X-WEBAUTH-USER": "admin", "X-WEBAUTH-ROLE": "Admin"})
+    assert spoof["login"] == "hub-viewer", spoof
+    assert call("GET", "/grafana/api/user/orgs", csrf=False, via=viewer)[0]["role"] == "Viewer"
+    call("GET", "/grafana/api/user", csrf=False, via=urllib.request.build_opener(), expect=401)
+    hdrs: dict = {}
+    page = call("GET", "/grafana/d-solo/hub-smoke/?orgId=1&panelId=1", csrf=False, via=viewer, info=hdrs)
+    assert b"<html" in page.lower() and hdrs.get("X-Frame-Options") == "SAMEORIGIN", hdrs
+    step("through the hub: users signed in as themselves (admin → Editor), spoofed headers ignored, panel embeds same-origin")
+
+    dash = call("PUT", "/api/integrations/grafana/metrics-dashboards",
+                {"dashboards": [{"uid": "hub-smoke", "title": "Smoke", "vars": {"instance": "localhost:9090"}}]})
+    assert dash["metrics_dashboards"][0]["title"] == "Smoke"
+    assert call("GET", "/api/integrations/grafana/embed", via=viewer)["metrics_dashboards"][0]["uid"] == "hub-smoke"
+    s2 = call("PUT", f"/api/services/{svc['id']}/grafana", {"dashboard_uid": "hub-smoke", "dashboard_title": "Hub smoke test",
+                                                          "vars": {"instance": "{{host}}:9090"}})
+    assert s2["grafana"]["vars"] == {"instance": "{{host}}:9090"}, s2
+    call("PUT", f"/api/services/{svc['id']}/grafana", {"dashboard_uid": "hub-smoke"}, via=viewer, expect=403)
+    call("PUT", f"/api/services/{svc['id']}/grafana", {"dashboard_uid": "../etc"}, expect=422)
+    assert b'<div id="root">' in call("GET", "/services/smoke-test/metrics", csrf=False)
+    step("Metrics page dashboards and a service's Metrics-tab dashboard saved (editors only)")
+
+    # PromQL widget, through Grafana's data source proxy. The service's host is "smoke.lan", so a
+    # query templated on {{slug}} is used; {{ip}} on a header widget has no service to fill it.
+    w = call("POST", "/api/widgets", {"type": "promql", "service_id": svc["id"], "config": {
+        "label": "Up", "query": 'up{job="prometheus"}', "fmt": "number",
+        "more": [{"label": "Targets", "query": 'count(up{job=~"prometheus|{{slug}}"})', "fmt": "number"}]}}, expect=201)
+    items = call("GET", f"/api/widgets/{w['id']}/data")
+    assert items["error"] is None and [(i["label"], i["value"]) for i in items["items"]] == [("Up", 1), ("Targets", 1)], items
+    hw = call("POST", "/api/widgets", {"type": "promql", "config": {"label": "x", "query": 'up{instance="{{ip}}"}'}}, expect=201)
+    assert "no value" in (call("GET", f"/api/widgets/{hw['id']}/data")["error"] or ""), "header widget should explain {{ip}}"
+    step("PromQL widget: values from Prometheus through Grafana; service values fill the query")
+
+    # PromQL monitor drives a service's status (a service whose only check is the query).
+    prom = call("POST", "/api/services", {"name": "Prometheus"}, expect=201)
+    body = {"name": "prom up", "type": "promql", "target": 'up{job="{{slug}}"}', "service_id": prom["id"], "interval_seconds": 3600}
+    pm2 = call("POST", "/api/monitors", body, expect=201)
+    res = call("POST", f"/api/monitors/{pm2['id']}/run")
+    assert res["status"] == "up", res
+    status_of = lambda: next(s for s in call("GET", "/api/dashboard")["services"] if s["id"] == prom["id"])["status"]  # noqa: E731
+    assert status_of() == "up"
+    call("PUT", f"/api/monitors/{pm2['id']}", {**body, "config": {"above": 5}})
+    res = call("POST", f"/api/monitors/{pm2['id']}/run")
+    assert res["status"] == "down" and "above 5" in res["message"], res
+    assert status_of() == "down"
+    call("PUT", f"/api/monitors/{pm2['id']}", {**body, "target": 'up{job="nothing-here"}'})
+    res = call("POST", f"/api/monitors/{pm2['id']}/run")
+    assert res["status"] == "down" and "no data" in res["message"], res
+    assert call("POST", f"/api/monitors/{pm['id']}/run")["status"] == "up"
+    call("DELETE", f"/api/monitors/{pm['id']}", expect=204)
+    step("PromQL monitor: up when the query is above the threshold, down with no data or below it; drives the status dot")
+
+    # A Prometheus URL skips Grafana's data source proxy.
+    call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000", "mode": "proxy", "prometheus_url": "http://prometheus:9090",
+                                             "admin_as_editor": True})
+    assert call("POST", "/api/integrations/grafana/test")["checks"]["prometheus"]["ok"]
+    assert call("GET", f"/api/widgets/{w['id']}/data")["error"] is None
+    step("PromQL straight to Prometheus when a Prometheus URL is set")
+
+    # Mode B: direct, anonymous viewer. The hub stops serving /grafana/.
+    direct = "http://127.0.0.1:3000/grafana"
+    call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000", "mode": "direct", "browser_url": direct})
+    embed = call("GET", "/api/integrations/grafana/embed", via=viewer)
+    assert embed["mode"] == "direct" and embed["base"] == direct, embed
+    call("GET", "/grafana/api/user", csrf=False, expect=404)
+    page = call("GET", "/d-solo/hub-smoke/?orgId=1&panelId=1", base=direct, via=urllib.request.build_opener(), csrf=False)
+    assert b"<html" in page.lower()
+    call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000", "mode": "proxy"})
+    assert call("GET", "/grafana/api/user", csrf=False)["login"] == "hub-admin"
+    step("direct mode: embeds load from Grafana's own address; /grafana/ closes; back to through-the-hub")
 
 
 if __name__ == "__main__":

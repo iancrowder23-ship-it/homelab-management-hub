@@ -158,11 +158,15 @@ TITLES = {
     "proxmox.resume": "Guest resumed",
     "proxmox.backup": "Backup started",
     "proxmox.console": "Console opened",
+    "service.grafana": "Metrics dashboard changed",
+    "grafana.firing": "Grafana alert firing",
+    "grafana.resolved": "Grafana alert resolved",
 }
 SEVERITY = {"monitor.down": "bad", "monitor.warn": "warn", "monitor.up": "good", "service.maintenance_start": "warn",
-            "service.maintenance_end": "good"}
+            "service.maintenance_end": "good",
+            "grafana.firing": "bad", "grafana.resolved": "good"}
 # What each audit action is filed under in the timeline's filter.
-CATEGORY = {"service": "changes", "vault": "vault", "doc": "docs", "monitor": "monitors", "proxmox": "proxmox"}
+CATEGORY = {"service": "changes", "vault": "vault", "doc": "docs", "monitor": "monitors", "grafana": "monitors", "proxmox": "proxmox"}
 
 
 def _audit_entries(service_id: int, limit: int, include_vault: bool) -> list[dict]:

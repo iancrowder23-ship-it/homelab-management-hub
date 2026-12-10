@@ -157,7 +157,7 @@ export default function OverviewTab({ service, editor, onReload, onAddWidget, on
                   <span className="faint" style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{w.title || w.type}</span>
                   {editor && <button className="ghost icon" onClick={() => onEditWidget(w)} aria-label="Edit widget"><Pencil /></button>}
                 </div>
-                <WidgetView widget={w} />
+                <WidgetView widget={w} service={service} />
               </div>
             ))}
           </div>

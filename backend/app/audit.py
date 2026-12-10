@@ -16,6 +16,10 @@ SECURITY_EVENTS = {
     "proxmox.connection_create": "Proxmox connection added",
     "proxmox.connection_update": "Proxmox connection changed",
     "proxmox.connection_delete": "Proxmox connection removed",
+    "integration.grafana_create": "Grafana connected",
+    "integration.grafana_update": "Grafana connection changed",
+    "integration.grafana_delete": "Grafana disconnected",
+    "integration.token_rotated": "Metrics or webhook token rotated",
     "backup.download": "Hub backup downloaded",
     "backup.restore": "Hub restored from a backup",
 }

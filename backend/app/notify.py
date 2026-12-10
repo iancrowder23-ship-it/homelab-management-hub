@@ -8,6 +8,7 @@ Each channel subscribes to event kinds:
   monitor.up     a monitor recovered after a down/warn alert
   security       sign-in lockouts, recovery-key views, key rotation, restores, new admins
   proxmox        power actions and backups started from the hub
+  grafana        Grafana alerts posted to the hub's webhook, firing and resolved
 
 Delivery runs on a small thread pool so a slow SMTP server or webhook never blocks a
 request or the monitor scheduler. Every send records ``last_sent_at`` / ``last_error`` on
@@ -42,6 +43,7 @@ EVENT_KINDS = {
     "monitor.up": "Monitor recovered",
     "security": "Security events",
     "proxmox": "Proxmox actions",
+    "grafana": "Grafana alerts",
 }
 DEFAULT_EVENTS = ["monitor.down", "monitor.warn", "monitor.up", "security"]
 
@@ -222,19 +224,25 @@ def channel_config(ch: NotificationChannel) -> dict:
     return {**(ch.config or {}), **(decrypt_json(ch.secret_config_enc, PURPOSE, {}) or {})}
 
 
+# Failed sends per channel name since the process started, for /api/metrics
+# (hub_notifications_failed_total). Prometheus copes with counters that reset on restart.
+FAILED: dict[str, int] = {}
+
+
 def deliver(channel_id: int, event: Event) -> str | None:
     """Send to one channel and record the outcome. Returns the error, if any."""
     with SessionLocal() as db:
         ch = db.get(NotificationChannel, channel_id)
         if not ch:
             return "channel not found"
-        type_key, cfg = ch.type, channel_config(ch)
+        type_key, cfg, name = ch.type, channel_config(ch), ch.name
     error = None
     try:
         send(type_key, cfg, event, hub_base_url())
     except Exception as exc:  # noqa: BLE001 - any failure is reported on the channel
         error = f"{exc.__class__.__name__}: {exc}"[:500]
         log.warning("notification to channel %s failed: %s", channel_id, error)
+        FAILED[name] = FAILED.get(name, 0) + 1
     with SessionLocal() as db:
         ch = db.get(NotificationChannel, channel_id)
         if ch:

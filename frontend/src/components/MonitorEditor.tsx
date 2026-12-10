@@ -8,6 +8,7 @@ const HINTS: Record<string, string> = {
   tls: "host or host:port. Warns before the certificate expires.",
   domain: "Domain name. Checks DNS and registration expiry (via rdap.org).",
   ping: "Host name or IP. Sends ICMP echo requests; warns on packet loss.",
+  promql: "A PromQL query, e.g. up{job=\"{{slug}}\"}. {{ip}}, {{host}}, {{slug}} and {{name}} come from the service. Needs Grafana connected.",
 };
 
 interface Props {
@@ -35,6 +36,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     alert_after: Number(monitor?.config.alert_after ?? 2),
     count: Number(monitor?.config.count ?? 3),
     warn_ms: monitor?.config.warn_ms == null ? null : Number(monitor.config.warn_ms),
+    above: Number(monitor?.config.above ?? 0),
   });
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
@@ -50,6 +52,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
       config.count = f.count;
       if (f.warn_ms) config.warn_ms = f.warn_ms;
     }
+    if (f.type === "promql") config.above = f.above;
     if (!f.notify) config.notify = false;
     if (f.alert_after !== 2) config.alert_after = Math.max(1, f.alert_after);
     const body = {
@@ -85,6 +88,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <option value="ping">Ping (ICMP)</option>
               <option value="tls">TLS certificate</option>
               <option value="domain">Domain</option>
+              <option value="promql">Prometheus query</option>
             </select>
           </label>
           <label className="field full">
@@ -115,6 +119,12 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <label className="field">Packets per check<input type="number" min={1} max={10} value={f.count} onChange={(e) => set("count", Number(e.target.value))} /></label>
               <label className="field">Warn above (ms, optional)<input type="number" value={f.warn_ms ?? ""} onChange={(e) => set("warn_ms", e.target.value ? Number(e.target.value) : null)} /></label>
             </>
+          )}
+          {f.type === "promql" && (
+            <label className="field">
+              Up when every value is above
+              <input type="number" value={f.above} onChange={(e) => set("above", Number(e.target.value))} />
+            </label>
           )}
           {(f.type === "tls" || f.type === "domain") && (
             <label className="field">Warn when fewer days left<input type="number" value={f.warn_days} onChange={(e) => set("warn_days", Number(e.target.value))} /></label>

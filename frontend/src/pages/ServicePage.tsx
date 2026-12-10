@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, ExternalLink, Wrench } from "lucide-react";
+import { AlertTriangle, BellRing, ExternalLink, Wrench } from "lucide-react";
 import { api, canEdit, servicePath, type Group, type Monitor, type Service, type WidgetT } from "../lib/api";
 import { useServices } from "../lib/services";
 import { useAuth } from "../auth";
@@ -16,11 +16,13 @@ import InfrastructureTab from "../components/site/InfrastructureTab";
 import ActivityTab from "../components/site/ActivityTab";
 import SettingsTab from "../components/site/SettingsTab";
 import MaintenanceDialog from "../components/site/MaintenanceDialog";
+import MetricsTab from "../components/site/MetricsTab";
+import { useGrafana } from "../lib/grafana";
 
-type Tab = "overview" | "docs" | "vault" | "monitors" | "infrastructure" | "activity" | "settings";
+type Tab = "overview" | "docs" | "vault" | "monitors" | "metrics" | "infrastructure" | "activity" | "settings";
 const TABS: Record<Tab, string> = {
-  overview: "Overview", docs: "Docs", vault: "Vault", monitors: "Monitors", infrastructure: "Infrastructure", activity: "Activity",
-  settings: "Settings",
+  overview: "Overview", docs: "Docs", vault: "Vault", monitors: "Monitors", metrics: "Metrics", infrastructure: "Infrastructure",
+  activity: "Activity", settings: "Settings",
 };
 /** Tabs only editors and admins see. */
 const EDITOR_TABS: Tab[] = ["vault", "settings"];
@@ -32,6 +34,7 @@ export default function ServicePage() {
   const nav = useNavigate();
   const { user } = useAuth();
   const editor = canEdit(user);
+  const { embed } = useGrafana();
   const [service, setService] = useState<Service | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
@@ -71,7 +74,10 @@ export default function ServicePage() {
     { label: service.name, to: servicePath(service.slug) },
     ...(tab !== "overview" ? [{ label: TABS[tab] }] : []),
   ];
-  const visibleTabs = (Object.keys(TABS) as Tab[]).filter((t) => editor || !EDITOR_TABS.includes(t));
+  const visibleTabs = (Object.keys(TABS) as Tab[])
+    .filter((t) => editor || !EDITOR_TABS.includes(t))
+    .filter((t) => t !== "metrics" || embed.connected);
+  const alerts = service.grafana_alerts ?? [];
   const m = service.maintenance;
 
   return (
@@ -105,6 +111,18 @@ export default function ServicePage() {
         <div className="banner warn" role="status"><AlertTriangle /> {degradedText(service)}</div>
       )}
 
+      {alerts.length > 0 && (
+        <div className="banner bad" role="status">
+          <BellRing />
+          <div className="grow">
+            <strong>Grafana: {alerts.length === 1 ? alerts[0].name : `${alerts.length} alerts`} firing</strong>
+            {alerts.length === 1 && alerts[0].summary ? `: ${alerts[0].summary}` : ""}
+            {alerts.length > 1 && ` (${alerts.map((a) => a.name).join(", ")})`}
+          </div>
+          {alerts.length === 1 && alerts[0].url && <a className="btn ghost" href={alerts[0].url} target="_blank" rel="noopener noreferrer">Open</a>}
+        </div>
+      )}
+
       <div className="tabs" role="tablist">
         <div className="segmented">
           {visibleTabs.map((t) => (
@@ -125,6 +143,7 @@ export default function ServicePage() {
         <MonitorsTab service={service} monitors={monitors} editor={editor} onReload={reloadAll}
           onAdd={() => setMonitorModal({})} onEdit={(mon) => setMonitorModal({ monitor: mon })} />
       )}
+      {tab === "metrics" && <MetricsTab service={service} editor={editor} onSaved={setService} />}
       {tab === "infrastructure" && <InfrastructureTab service={service} editor={editor} />}
       {tab === "activity" && <ActivityTab service={service} editor={editor} />}
       {tab === "settings" && editor && (

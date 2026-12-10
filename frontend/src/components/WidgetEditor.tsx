@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type WidgetT, type WidgetType } from "../lib/api";
 import { ConfirmDialog, Modal, errMsg } from "./common";
 import ConfigFields from "./ConfigFields";
+import { DashboardPicker, PanelPicker, VarsEditor } from "./Grafana";
+import { RANGES, useGrafana } from "../lib/grafana";
 
 let typesCache: Promise<WidgetType[]> | null = null;
 export const loadWidgetTypes = () => (typesCache ??= api.get<WidgetType[]>("/widgets/types"));
@@ -26,12 +28,14 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const { embed } = useGrafana();
   useEffect(() => { loadWidgetTypes().then(setTypes); }, []);
 
-  // Service widgets: integrations. Header widgets: everything.
+  // Service widgets: integrations. Header widgets: everything. Grafana types need a connection.
   const available = useMemo(
-    () => types.filter((t) => (serviceId ? t.kind !== "frontend" || t.key === "markdown" : true)),
-    [types, serviceId],
+    () => types.filter((t) => (serviceId ? t.kind !== "frontend" || t.key === "markdown" || t.key === "grafana_panel" : true))
+      .filter((t) => t.category !== "metrics" || embed.connected || t.key === widget?.type),
+    [types, serviceId, embed.connected, widget?.type],
   );
   const def = types.find((t) => t.key === type);
   const categories = [...new Set(available.map((t) => t.category))];
@@ -90,7 +94,8 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
         {def && def.stats.length > 0 && (
           <div className="faint" style={{ fontSize: 12 }}>Shows: {def.stats.map((s) => s.label).join(" · ")}</div>
         )}
-        {def && (
+        {def?.key === "grafana_panel" && <GrafanaPanelFields config={config} setField={setField} />}
+        {def && def.key !== "grafana_panel" && (
           <div className="form-grid">
             <ConfigFields fields={def.fields} config={config} setField={setField} secretsSet={widget?.secrets_set} kindPlaceholders={{ stats: STATS_EXAMPLE }} />
           </div>
@@ -109,5 +114,38 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
         </ConfirmDialog>
       )}
     </Modal>
+  );
+}
+
+/** The Grafana panel widget's settings: pickers instead of pasted URLs. */
+function GrafanaPanelFields({ config, setField }: { config: Record<string, unknown>; setField: (name: string, value: unknown) => void }) {
+  const uid = (config.dashboard_uid as string) || null;
+  return (
+    <div className="form-grid">
+      <label className="field">
+        Dashboard
+        <DashboardPicker value={uid} onChange={(d) => { setField("dashboard_uid", d?.uid ?? null); setField("panel_id", null); }} />
+      </label>
+      <label className="field">
+        Panel
+        {uid ? <PanelPicker uid={uid} value={config.panel_id == null ? null : Number(config.panel_id)} onChange={(id) => setField("panel_id", id)} />
+          : <select disabled><option>Choose a dashboard first</option></select>}
+      </label>
+      <label className="field">
+        Default time range
+        <select value={(config.range as string) || "6h"} onChange={(e) => setField("range", e.target.value)}>
+          {RANGES.map((r) => <option key={r} value={r}>{r}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        Height (px, optional)
+        <input type="number" value={String(config.height ?? "")} placeholder="260"
+          onChange={(e) => setField("height", e.target.value === "" ? null : Number(e.target.value))} />
+      </label>
+      <div className="field full">
+        Dashboard variables (optional)
+        <VarsEditor key={uid ?? ""} uid={uid} value={(config.vars ?? {}) as Record<string, string>} onChange={(v) => setField("vars", v)} />
+      </div>
+    </div>
   );
 }
