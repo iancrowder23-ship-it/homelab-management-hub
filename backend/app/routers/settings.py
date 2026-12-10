@@ -50,10 +50,10 @@ def search(q: str, db: Session = Depends(get_db), user: User = Depends(get_curre
     out: list[dict] = []
     for s in db.scalars(
         select(Service)
-        .where(or_(Service.name.ilike(like), Service.description.ilike(like), Service.ip.ilike(like), Service.url.ilike(like)))
+        .where(or_(Service.name.ilike(like), Service.description.ilike(like), Service.ip.ilike(like), Service.host.ilike(like), Service.url.ilike(like)))
         .limit(15)
     ):
-        out.append({"kind": "service", "title": s.name, "subtitle": s.url or s.ip, "slug": s.slug, "icon": s.icon, "url": s.url})
+        out.append({"kind": "service", "title": s.name, "subtitle": s.url or s.host or s.ip, "slug": s.slug, "icon": s.icon, "url": s.url})
     for d, s in db.execute(
         select(Doc, Service).join(Service).where(or_(Doc.title.ilike(like), Doc.content.ilike(like))).limit(15)
     ):

@@ -23,7 +23,7 @@ import json
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Integer, select, text
+from sqlalchemy import Date, DateTime, Integer, select, text
 from sqlalchemy.orm import Session
 
 from . import crypto
@@ -145,6 +145,8 @@ def restore_backup(db: Session, doc: dict, backup_key: str | None = None) -> dic
                 v = row[col.name]
                 if v is not None and isinstance(col.type, DateTime):
                     v = datetime.fromisoformat(v)
+                elif v is not None and isinstance(col.type, Date):
+                    v = date.fromisoformat(v)
                 purpose = by_table.get((table.name, col.name))
                 if v is not None and purpose and reencrypt:
                     v = reencrypt[1].encrypt(reencrypt[0].decrypt(v, purpose), purpose)

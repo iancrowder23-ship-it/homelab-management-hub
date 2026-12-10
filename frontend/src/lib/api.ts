@@ -136,23 +136,111 @@ export interface ProxmoxLink {
   vmid: number;
 }
 
+export interface ServiceLink {
+  label: string;
+  url: string;
+  icon: string | null;
+}
+
+export interface ServicePort {
+  port: number;
+  protocol: "tcp" | "udp";
+  label: string | null;
+}
+
+export interface ServiceCommand {
+  label: string;
+  command: string;
+}
+
+export interface Maintenance {
+  since: string;
+  until: string | null;
+  reason: string | null;
+}
+
+export type DependencyKind = "runs_on" | "depends_on";
+
+export interface ServiceDependency {
+  id: number;
+  kind: DependencyKind;
+  name: string | null;
+  slug: string | null;
+}
+
 export interface Service {
   id: number;
   group_id: number | null;
   name: string;
   slug: string;
   icon: string | null;
+  /** The first link's URL (the card's ↗ target), or null. */
   url: string | null;
+  links: ServiceLink[];
   description: string | null;
   ip: string | null;
+  host: string | null;
   tags: string[];
   position: number;
   show_on_dashboard: boolean;
   proxmox: ProxmoxLink | null;
+  maintenance: Maintenance | null;
+  /** Worst status of the service's own enabled monitors. */
+  status: "up" | "down" | "warn" | "unknown" | null;
+  /** Dependencies (direct or further down) that are down, nearest first. */
+  degraded_by: string[];
+  dependencies: ServiceDependency[];
   monitors: MonitorBrief[];
   widgets: WidgetT[];
+  // Only from GET /services/:key (the full record):
   notes?: string | null;
+  ports?: ServicePort[];
+  commands?: ServiceCommand[];
+  owner_id?: number | null;
+  owner?: { id: number; name: string } | null;
+  version?: string | null;
+  last_updated_on?: string | null;
+  update_notes?: string | null;
+  dependents?: { id: number; name: string; slug: string; kind: DependencyKind }[];
   updated_at?: string;
+  created_at?: string;
+}
+
+export interface Uptime {
+  service: Record<UptimeWindow, number | null>;
+  monitors: ({ id: number; name: string } & Record<UptimeWindow, number | null>)[];
+}
+export type UptimeWindow = "24h" | "7d" | "30d";
+
+export interface ActivityEntry {
+  at: string;
+  source: "hub" | "proxmox";
+  category: "changes" | "vault" | "docs" | "monitors" | "proxmox" | "maintenance";
+  action: string;
+  title: string;
+  target: string | null;
+  user: string | null;
+  detail: Record<string, unknown>;
+  severity: "good" | "bad" | "warn" | "info";
+}
+
+export interface ServiceTemplate {
+  key: string;
+  name: string;
+  category: string;
+  icon: string;
+  port: number;
+  widget: string | null;
+  scheme: string;
+  health_path: string;
+  description: string;
+  tags: string[];
+}
+
+export interface DirectoryUser {
+  id: number;
+  username: string;
+  display_name: string | null;
 }
 
 export interface Dashboard {
@@ -178,6 +266,7 @@ export interface VaultItem {
   url: string | null;
   notes: string | null;
   issuer?: string | null;
+  pinned: boolean;
   updated_at: string;
 }
 

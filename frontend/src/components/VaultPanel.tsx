@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, StickyNote } from "lucide-react";
+import { Copy, Eye, EyeOff, KeyRound, Pencil, Pin, Plus, ShieldCheck, StickyNote } from "lucide-react";
 import { api, type VaultItem } from "../lib/api";
 import { Empty, Modal, errMsg } from "./common";
 
@@ -194,6 +194,9 @@ export default function VaultPanel({ serviceId }: { serviceId: number }) {
                       <button className="ghost icon" title="Copy" onClick={() => copySecret(it).catch((e) => alert(errMsg(e)))}><Copy /></button>
                     </>
                   )}
+                  <button className={`ghost icon pin ${it.pinned ? "on" : ""}`} aria-pressed={it.pinned}
+                    title={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
+                    onClick={() => api.patch(`/vault/${it.id}/pin`, { pinned: !it.pinned }).then(load).catch((e) => alert(errMsg(e)))}><Pin /></button>
                   <button className="ghost icon" title="Edit" onClick={() => setModal({ item: it })}><Pencil /></button>
                 </td>
               </tr>

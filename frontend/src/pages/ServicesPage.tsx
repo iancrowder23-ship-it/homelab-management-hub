@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   DndContext,
   DragOverlay,
@@ -29,8 +29,8 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   AlertTriangle, Check, ChevronDown, Eye, EyeOff, GripVertical, LayoutGrid, List, Pencil, Plus, Trash2,
 } from "lucide-react";
-import { api, canEdit, type Group, type Service, type WidgetT } from "../lib/api";
-import { statusRank, useServices, worstStatus } from "../lib/services";
+import { api, canEdit, servicePath, type Group, type Service, type WidgetT } from "../lib/api";
+import { isDegraded, statusRank, useServices, worstStatus } from "../lib/services";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
 import ServiceCard, { ServiceRow } from "../components/ServiceCard";
@@ -75,6 +75,7 @@ function SortableGroup({ id, children }: { id: number; children: (handle: ReactN
 }
 
 export default function ServicesPage() {
+  const nav = useNavigate();
   const { user, prefs, savePrefs } = useAuth();
   const { appearance } = useTheme();
   const { data, reload } = useServices();
@@ -209,7 +210,7 @@ export default function ServicesPage() {
     if (!editing && !s.show_on_dashboard) return false;
     if (!filtering) return true;
     const st = worstStatus(s);
-    if (statusFilter === "attention" ? st !== "down" && st !== "warn" : statusFilter && st !== statusFilter) return false;
+    if (statusFilter === "attention" ? st !== "down" && st !== "warn" && !isDegraded(s) : statusFilter && st !== statusFilter) return false;
     if (tag && !s.tags.includes(tag)) return false;
     if (groupFilter && String(s.group_id ?? UNGROUPED) !== groupFilter) return false;
     if (q) {
@@ -430,7 +431,7 @@ export default function ServicesPage() {
           groups={data.groups}
           defaultGroupId={serviceModal.groupId}
           onClose={() => setServiceModal(null)}
-          onSaved={() => { setServiceModal(null); reload(); }}
+          onSaved={(s, opts) => { setServiceModal(null); reload(); if (opts?.fromTemplate) nav(servicePath(s.slug)); }}
           onDeleted={() => { setServiceModal(null); reload(); }}
         />
       )}

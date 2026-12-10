@@ -1,16 +1,17 @@
 """Service groups, services ("sites") and the dashboard layout."""
 
 import re
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..audit import audit
 from ..db import get_db
 from ..deps import get_current_user, require_role
-from ..models import Monitor, Service, ServiceGroup, User, Widget
+from ..models import Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
 from .widgets import widget_out
 
 router = APIRouter(tags=["services"])
@@ -31,7 +32,35 @@ def monitor_brief(m: Monitor) -> dict:
     }
 
 
-def service_out(s: Service, full: bool = False) -> dict:
+STATUS_ORDER = ("down", "warn", "unknown", "up")
+
+
+def own_status(s: Service) -> str | None:
+    """Worst monitor status (down > warn > unknown > up), or None with no monitors."""
+    statuses = [m.status for m in s.monitors if m.enabled]
+    return min(statuses, key=STATUS_ORDER.index) if statuses else None
+
+
+def degraded_by(s: Service, by_id: dict[int, Service]) -> list[str]:
+    """Names of services this one depends on (directly or through others) that are down,
+    nearest first. Lets a card say "degraded, because the NAS is down"."""
+    out: list[str] = []
+    seen = {s.id}
+    queue = [d.depends_on_id for d in s.dependencies]
+    while queue:
+        dep = by_id.get(queue.pop(0))
+        if not dep or dep.id in seen:
+            continue
+        seen.add(dep.id)
+        if own_status(dep) == "down":
+            out.append(dep.name)
+        queue.extend(d.depends_on_id for d in dep.dependencies)
+    return out
+
+
+def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None = None) -> dict:
+    """``by_id`` (every service, for dependency names and status) is loaded when not given."""
+    by_id = by_id if by_id is not None else {}
     data = {
         "id": s.id,
         "group_id": s.group_id,
@@ -39,8 +68,10 @@ def service_out(s: Service, full: bool = False) -> dict:
         "slug": s.slug,
         "icon": s.icon,
         "url": s.url,
+        "links": s.links or [],
         "description": s.description,
         "ip": s.ip,
+        "host": s.host,
         "tags": s.tags or [],
         "position": s.position,
         "show_on_dashboard": s.show_on_dashboard,
@@ -54,13 +85,38 @@ def service_out(s: Service, full: bool = False) -> dict:
             if s.proxmox_connection_id and s.proxmox_vmid
             else None
         ),
+        "maintenance": (
+            {"since": s.maintenance_since, "until": s.maintenance_until, "reason": s.maintenance_reason}
+            if s.in_maintenance
+            else None
+        ),
+        "status": own_status(s),
+        "degraded_by": degraded_by(s, by_id),
+        "dependencies": [
+            {"id": d.depends_on_id, "kind": d.kind, "name": by_id[d.depends_on_id].name if d.depends_on_id in by_id else None,
+             "slug": by_id[d.depends_on_id].slug if d.depends_on_id in by_id else None}
+            for d in s.dependencies
+        ],
         "monitors": [monitor_brief(m) for m in s.monitors],
         "widgets": [widget_out(w) for w in sorted(s.widgets, key=lambda w: w.position)],
     }
     if full:
-        data["notes"] = s.notes
-        data["updated_at"] = s.updated_at
-        data["created_at"] = s.created_at
+        data.update(
+            notes=s.notes,
+            ports=s.ports or [],
+            commands=s.commands or [],
+            owner_id=s.owner_id,
+            owner=({"id": s.owner.id, "name": s.owner.display_name or s.owner.username} if s.owner else None),
+            version=s.version,
+            last_updated_on=s.last_updated_on,
+            update_notes=s.update_notes,
+            dependents=[
+                {"id": o.id, "name": o.name, "slug": o.slug, "kind": d.kind}
+                for o in by_id.values() for d in o.dependencies if d.depends_on_id == s.id
+            ],
+            updated_at=s.updated_at,
+            created_at=s.created_at,
+        )
     return data
 
 
@@ -81,7 +137,13 @@ def _slugify(db: Session, name: str, exclude_id: int | None = None) -> str:
 
 
 def _service_query():
-    return select(Service).options(selectinload(Service.monitors), selectinload(Service.widgets))
+    return select(Service).options(
+        selectinload(Service.monitors), selectinload(Service.widgets), selectinload(Service.dependencies)
+    )
+
+
+def all_services(db: Session) -> dict[int, Service]:
+    return {s.id: s for s in db.scalars(_service_query().order_by(Service.position, Service.id))}
 
 
 # --- dashboard ----------------------------------------------------------------
@@ -90,13 +152,13 @@ def _service_query():
 @router.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     groups = db.scalars(select(ServiceGroup).order_by(ServiceGroup.position, ServiceGroup.id)).all()
-    services = db.scalars(_service_query().order_by(Service.position, Service.id)).all()
+    by_id = all_services(db)
     header_widgets = db.scalars(
         select(Widget).where(Widget.service_id.is_(None)).order_by(Widget.position, Widget.id)
     ).all()
     return {
         "groups": [group_out(g) for g in groups],
-        "services": [service_out(s) for s in services],
+        "services": [service_out(s, by_id=by_id) for s in by_id.values()],
         "header_widgets": [widget_out(w) for w in header_widgets],
     }
 
@@ -180,28 +242,99 @@ class ProxmoxLink(BaseModel):
     vmid: int
 
 
+# Any scheme with "//" (http, https, smb, ssh, vnc…), which rules out javascript: and data: links.
+LINK_URL = r"^[A-Za-z][A-Za-z0-9+.-]*://\S+$"
+
+
+class LinkIn(BaseModel):
+    label: str = Field(min_length=1, max_length=64)
+    url: str = Field(pattern=LINK_URL, max_length=1024)
+    icon: str | None = Field(default=None, max_length=255)
+
+
+class PortIn(BaseModel):
+    port: int = Field(ge=1, le=65535)
+    protocol: str = Field(default="tcp", pattern=r"^(tcp|udp)$")
+    label: str | None = Field(default=None, max_length=64)
+
+
+class CommandIn(BaseModel):
+    label: str = Field(min_length=1, max_length=64)
+    command: str = Field(min_length=1, max_length=2000)
+
+
+class DependencyIn(BaseModel):
+    id: int
+    kind: str = Field(default="depends_on", pattern=r"^(runs_on|depends_on)$")
+
+
 class ServiceIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     group_id: int | None = None
     icon: str | None = None
+    # Older clients send one URL; it becomes the only link. With links, url is ignored and set
+    # to the first link's URL.
     url: str | None = None
+    links: list[LinkIn] | None = Field(default=None, max_length=20)
     description: str | None = None
     ip: str | None = None
+    host: str | None = Field(default=None, max_length=255)
+    ports: list[PortIn] = Field(default=[], max_length=50)
+    commands: list[CommandIn] = Field(default=[], max_length=20)
     notes: str | None = None
     tags: list[str] = []
     show_on_dashboard: bool = True
     proxmox: ProxmoxLink | None = None
+    owner_id: int | None = None
+    version: str | None = Field(default=None, max_length=64)
+    last_updated_on: date | None = None
+    update_notes: str | None = None
+    dependencies: list[DependencyIn] = Field(default=[], max_length=50)
 
 
-def _apply(s: Service, body: ServiceIn) -> None:
-    data = body.model_dump(exclude={"proxmox"})
+def _apply(db: Session, s: Service, body: ServiceIn) -> None:
+    data = body.model_dump(exclude={"proxmox", "links", "url", "ports", "commands", "dependencies"})
     for k, v in data.items():
         setattr(s, k, v)
+    if body.links is not None:
+        links = [link.model_dump() for link in body.links]
+    elif body.url:
+        try:
+            links = [LinkIn(label="Web UI", url=body.url).model_dump()]
+        except ValidationError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "url must start with a scheme, such as http://") from exc
+    else:
+        links = []
+    s.links = links
+    s.url = links[0]["url"] if links else None
+    s.ports = [p.model_dump() for p in body.ports]
+    s.commands = [c.model_dump() for c in body.commands]
+    if body.owner_id is not None and not db.get(User, body.owner_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "owner not found")
     p = body.proxmox
     s.proxmox_connection_id = p.connection_id if p else None
     s.proxmox_node = p.node if p else None
     s.proxmox_kind = p.kind if p else None
     s.proxmox_vmid = p.vmid if p else None
+
+
+def _set_dependencies(db: Session, s: Service, deps: list[DependencyIn]) -> None:
+    wanted: dict[int, str] = {}
+    for d in deps:
+        if d.id == s.id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "a service can't depend on itself")
+        if not db.get(Service, d.id):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"dependency {d.id} not found")
+        wanted[d.id] = d.kind
+    # Update in place rather than replace the list, so an unchanged row isn't deleted and
+    # re-inserted with the same key in one flush.
+    for existing in list(s.dependencies):
+        if existing.depends_on_id in wanted:
+            existing.kind = wanted.pop(existing.depends_on_id)
+        else:
+            s.dependencies.remove(existing)
+    for dep_id, kind in wanted.items():
+        s.dependencies.append(ServiceDependency(service_id=s.id, depends_on_id=dep_id, kind=kind))
 
 
 def _get_service(db: Session, key: str) -> Service:
@@ -214,24 +347,27 @@ def _get_service(db: Session, key: str) -> Service:
 
 @router.get("/services")
 def list_services(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    return [service_out(s) for s in db.scalars(_service_query().order_by(Service.name))]
+    by_id = all_services(db)
+    return [service_out(s, by_id=by_id) for s in sorted(by_id.values(), key=lambda s: s.name.lower())]
 
 
 @router.get("/services/{key}")
 def get_service(key: str, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     """Look up by numeric id or slug."""
-    return service_out(_get_service(db, key), full=True)
+    return service_out(_get_service(db, key), full=True, by_id=all_services(db))
 
 
 @router.post("/services", status_code=201)
 def create_service(body: ServiceIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
     pos = (db.scalar(select(func.max(Service.position)).where(Service.group_id == body.group_id)) or 0) + 1
     s = Service(slug=_slugify(db, body.name), position=pos, created_by=user.id)
-    _apply(s, body)
+    _apply(db, s, body)
     db.add(s)
+    db.flush()
+    _set_dependencies(db, s, body.dependencies)
     db.commit()
-    audit(db, user, "service.create", s.slug, request=request)
-    return service_out(_get_service(db, str(s.id)), full=True)
+    audit(db, user, "service.create", s.slug, request=request, service_id=s.id)
+    return service_out(_get_service(db, str(s.id)), full=True, by_id=all_services(db))
 
 
 @router.put("/services/{service_id}")
@@ -241,10 +377,11 @@ def update_service(
     s = _get_service(db, str(service_id))
     if body.name != s.name:
         s.slug = _slugify(db, body.name, exclude_id=s.id)
-    _apply(s, body)
+    _apply(db, s, body)
+    _set_dependencies(db, s, body.dependencies)
     db.commit()
-    audit(db, user, "service.update", s.slug, request=request)
-    return service_out(_get_service(db, str(s.id)), full=True)
+    audit(db, user, "service.update", s.slug, request=request, service_id=s.id)
+    return service_out(_get_service(db, str(s.id)), full=True, by_id=all_services(db))
 
 
 @router.delete("/services/{service_id}", status_code=204)

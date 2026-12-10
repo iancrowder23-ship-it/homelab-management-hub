@@ -48,6 +48,7 @@ def item_out(item: VaultItem) -> dict:
         "username": p.get("username"),
         "url": p.get("url"),
         "notes": p.get("notes") if item.type != "note" else None,
+        "pinned": item.pinned,
         "updated_at": item.updated_at,
     }
     if item.type == "totp" and p.get("totp"):
@@ -82,8 +83,11 @@ def _get(db: Session, item_id: int) -> VaultItem:
 
 
 @router.get("/services/{service_id}/vault")
-def list_items(service_id: int, db: Session = Depends(get_db), _: User = Depends(require_role("editor"))):
-    items = db.scalars(select(VaultItem).where(VaultItem.service_id == service_id).order_by(VaultItem.name))
+def list_items(service_id: int, pinned: bool = False, db: Session = Depends(get_db), _: User = Depends(require_role("editor"))):
+    q = select(VaultItem).where(VaultItem.service_id == service_id).order_by(VaultItem.name)
+    if pinned:
+        q = q.where(VaultItem.pinned)
+    items = db.scalars(q)
     return [item_out(i) for i in items]
 
 
@@ -102,7 +106,7 @@ def create_item(
     )
     db.add(item)
     db.commit()
-    audit(db, user, "vault.create", f"{service_id}/{item.name}", request=request)
+    audit(db, user, "vault.create", f"{service_id}/{item.name}", request=request, service_id=service_id)
     return item_out(item)
 
 
@@ -113,24 +117,45 @@ def update_item(item_id: int, body: VaultIn, request: Request, db: Session = Dep
     item.type, item.name = body.type, body.name
     db.commit()
     db.refresh(item)
-    audit(db, user, "vault.update", f"{item.service_id}/{item.name}", request=request)
+    audit(db, user, "vault.update", f"{item.service_id}/{item.name}", request=request, service_id=item.service_id)
     return item_out(item)
 
 
 @router.delete("/vault/{item_id}", status_code=204)
 def delete_item(item_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
     item = _get(db, item_id)
-    label = f"{item.service_id}/{item.name}"
+    label, sid = f"{item.service_id}/{item.name}", item.service_id
     db.delete(item)
     db.commit()
-    audit(db, user, "vault.delete", label, request=request)
+    audit(db, user, "vault.delete", label, request=request, service_id=sid)
+
+
+class PinIn(BaseModel):
+    pinned: bool
+
+
+@router.patch("/vault/{item_id}/pin")
+def pin_item(item_id: int, body: PinIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+    """Show (or stop showing) this item on its service's Overview. Only the name and username are
+    shown there; copying the secret is a reveal like any other."""
+    item = _get(db, item_id)
+    item.pinned = body.pinned
+    db.commit()
+    audit(db, user, "vault.pin" if body.pinned else "vault.unpin", f"{item.service_id}/{item.name}", request=request,
+          service_id=item.service_id)
+    return item_out(item)
 
 
 @router.post("/vault/{item_id}/reveal")
-def reveal(item_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+def reveal(
+    item_id: int, request: Request, copy: bool = False, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))
+):
+    """Return the secret. ``?copy=true`` is the Overview's copy button: the same reveal, audited
+    as ``vault.copy`` so the log says what happened."""
     item = _get(db, item_id)
     p = _payload(item)
-    audit(db, user, "vault.reveal", f"{item.service_id}/{item.name}", request=request)
+    audit(db, user, "vault.copy" if copy else "vault.reveal", f"{item.service_id}/{item.name}", request=request,
+          service_id=item.service_id)
     return {"secret": p.get("secret"), "username": p.get("username")}
 
 

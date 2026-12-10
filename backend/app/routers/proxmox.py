@@ -21,7 +21,7 @@ from ..audit import audit
 from ..crypto import encrypt_str
 from ..db import SessionLocal, get_db
 from ..deps import ROLE_RANK, require_role, websocket_user
-from ..models import ProxmoxConnection, User
+from ..models import ProxmoxConnection, Service, User
 from ..proxmox import (
     PURPOSE,
     ProxmoxClient,
@@ -60,6 +60,21 @@ async def _pve(client: ProxmoxClient, method: str, path: str, **kw):
         return await client.request(method, path, **kw)
     except ProxmoxError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+
+def linked_service_id(db: Session, conn_id: int, vmid: int) -> int | None:
+    """The service linked to this guest, so its power actions and consoles show in that
+    service's Activity. VMIDs are unique per cluster, so the node isn't compared (guests migrate)."""
+    return db.scalar(
+        select(Service.id).where(Service.proxmox_connection_id == conn_id, Service.proxmox_vmid == vmid).limit(1)
+    )
+
+
+def _service_for_target(db: Session, target: str) -> int | None:
+    """linked_service_id for a "<conn>/…/<vmid>" audit target."""
+    conn, _, rest = target.partition("/")
+    vmid = rest.rsplit("/", 1)[-1]
+    return linked_service_id(db, int(conn), int(vmid)) if conn.isdigit() and vmid.isdigit() else None
 
 
 async def _client(conn_id: int) -> ProxmoxClient:
@@ -194,7 +209,8 @@ async def guest_action(
 
     def _audit():
         with SessionLocal() as db:
-            audit(db, user, f"proxmox.{body.action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid}, request)
+            audit(db, user, f"proxmox.{body.action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid}, request,
+                  service_id=linked_service_id(db, conn_id, vmid))
 
     await run_in_threadpool(_audit)
     return {"upid": upid}
@@ -263,7 +279,8 @@ async def backup_now(
 
     def _audit():
         with SessionLocal() as db:
-            audit(db, user, "proxmox.backup", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid, "storage": body.storage, "mode": body.mode}, request)
+            audit(db, user, "proxmox.backup", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid, "storage": body.storage, "mode": body.mode},
+                  request, service_id=linked_service_id(db, conn_id, vmid))
 
     await run_in_threadpool(_audit)
     return {"upid": upid}
@@ -316,7 +333,7 @@ async def console(ws: WebSocket, conn_id: int, node: str, kind: str, vmid: int):
 
     def _audit():
         with SessionLocal() as db:
-            audit(db, user, "proxmox.console", target)
+            audit(db, user, "proxmox.console", target, service_id=_service_for_target(db, target))
 
     await run_in_threadpool(_audit)
 
@@ -439,7 +456,7 @@ async def vnc_relay(ws: WebSocket, sid: str):
 
     def _audit():
         with SessionLocal() as db:
-            audit(db, user, "proxmox.console", target, {"type": "vnc"})
+            audit(db, user, "proxmox.console", target, {"type": "vnc"}, service_id=_service_for_target(db, target))
 
     await run_in_threadpool(_audit)
 

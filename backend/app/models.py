@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -96,6 +97,20 @@ class Service(Base):
     proxmox_node: Mapped[str | None] = mapped_column(String(128))
     proxmox_kind: Mapped[str | None] = mapped_column(String(8))  # lxc | qemu
     proxmox_vmid: Mapped[int | None] = mapped_column(Integer)
+    # Site details (Phase 2). links: [{label, url, icon}], the first is the card's ↗ target and is
+    # mirrored into `url`. ports: [{port, protocol, label}]. commands: [{label, command}].
+    links: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    host: Mapped[str | None] = mapped_column(String(255))
+    ports: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    commands: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    # Maintenance is on while maintenance_since is set; it ends by itself at maintenance_until.
+    maintenance_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    maintenance_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    maintenance_reason: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    version: Mapped[str | None] = mapped_column(String(64))
+    last_updated_on: Mapped[date | None] = mapped_column(Date)
+    update_notes: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -107,6 +122,24 @@ class Service(Base):
     vault_items: Mapped[list[VaultItem]] = relationship(back_populates="service", cascade="all, delete-orphan")
     widgets: Mapped[list[Widget]] = relationship(back_populates="service", cascade="all, delete-orphan")
     monitors: Mapped[list[Monitor]] = relationship(back_populates="service", cascade="all, delete-orphan")
+    owner: Mapped[User | None] = relationship(foreign_keys=[owner_id])
+    dependencies: Mapped[list[ServiceDependency]] = relationship(
+        foreign_keys="ServiceDependency.service_id", cascade="all, delete-orphan"
+    )
+
+    @property
+    def in_maintenance(self) -> bool:
+        return self.maintenance_since is not None
+
+
+class ServiceDependency(Base):
+    """``service`` runs on / depends on ``depends_on``."""
+
+    __tablename__ = "service_dependencies"
+
+    service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
+    depends_on_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="depends_on", server_default="depends_on")  # runs_on | depends_on
 
 
 class Doc(Base):
@@ -134,6 +167,8 @@ class VaultItem(Base):
     name: Mapped[str] = mapped_column(String(255))
     # Encrypted JSON: {"username": ..., "secret": ..., "url": ..., "notes": ...}
     encrypted_value: Mapped[str] = mapped_column(Text)
+    # Shown (name and username only) on the service's Overview, with a copy button.
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -232,6 +267,8 @@ class AuditLog(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     action: Mapped[str] = mapped_column(String(64))
     target: Mapped[str | None] = mapped_column(String(255))
+    # The service this event belongs to, for its Activity tab (null for hub-wide events).
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"), index=True)
     detail: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     ip: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

@@ -28,7 +28,7 @@ from sqlalchemy import delete, select
 
 from .config import settings
 from .db import SessionLocal
-from .models import Monitor, MonitorResult
+from .models import AuditLog, Monitor, MonitorResult, Service
 from .notify import Event, dispatch
 
 log = logging.getLogger("hub.monitor")
@@ -231,6 +231,7 @@ def snapshot(m: Monitor) -> Snapshot:
     return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {})
 
 
+HISTORY_DAYS = 31  # 30-day uptime is worked out from monitor_results
 DEFAULT_ALERT_AFTER = 2  # consecutive results before a state change is notified
 
 
@@ -241,10 +242,16 @@ def alert_for(m: Monitor, res: Result) -> Event | None:
     (monitor config, default 2), so a single dropped packet doesn't page anyone. ``up`` is
     only announced as a recovery after a down/warn alert. The first state a new monitor
     settles into is recorded silently unless it is a problem.
+
+    While the monitor's service is in maintenance nothing changes and nothing is sent: the
+    alert state stays where it was, so a service that is still broken when maintenance ends
+    alerts then, and one that came back says nothing.
     """
     m.consecutive = (m.consecutive or 0) + 1 if res.status == m.status else 1
     cfg = m.config or {}
     threshold = max(1, int(cfg.get("alert_after", DEFAULT_ALERT_AFTER)))
+    if m.service and m.service.in_maintenance:
+        return None
     if res.status == m.alert_state or m.consecutive < threshold:
         return None
     previous, m.alert_state = m.alert_state, res.status
@@ -269,14 +276,35 @@ def save_result(monitor_id: int, res: Result) -> None:
         m = db.get(Monitor, monitor_id)
         if not m:
             return
+        before = m.alert_state
         event = alert_for(m, res)
+        # Outages and recoveries go on the service's Activity tab. A new monitor settling into
+        # "up" is not news.
+        if m.alert_state != before and (before is not None or m.alert_state != "up"):
+            db.add(AuditLog(action=f"monitor.{m.alert_state}", target=m.name, service_id=m.service_id,
+                            detail={"monitor_id": m.id, "previous": before, "message": res.message}))
         m.status, m.last_latency_ms, m.last_message, m.last_checked = res.status, res.latency_ms, res.message, now
         db.add(MonitorResult(monitor_id=monitor_id, checked_at=now, status=res.status, latency_ms=res.latency_ms, message=res.message))
-        if random.random() < 0.02:  # occasional pruning keeps 7 days of history
-            db.execute(delete(MonitorResult).where(MonitorResult.checked_at < now - timedelta(days=7)))
+        if random.random() < 0.02:  # occasional pruning keeps the history uptime needs
+            db.execute(delete(MonitorResult).where(MonitorResult.checked_at < now - timedelta(days=HISTORY_DAYS)))
         db.commit()
     if event:
         dispatch(event)
+
+
+def end_expired_maintenance() -> None:
+    """Switch maintenance off on services whose end time has passed, and say so in Activity."""
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        expired = db.scalars(
+            select(Service).where(Service.maintenance_since.is_not(None), Service.maintenance_until <= now)
+        ).all()
+        for s in expired:
+            db.add(AuditLog(action="service.maintenance_end", target=s.slug, service_id=s.id,
+                            detail={"reason": s.maintenance_reason, "automatic": True}))
+            s.maintenance_since = s.maintenance_until = s.maintenance_reason = None
+        if expired:
+            db.commit()
 
 
 def _due() -> list[Snapshot]:
@@ -318,6 +346,7 @@ class MonitorRunner:
         log.info("monitor runner started")
         while not self._stop.is_set():
             try:
+                await asyncio.to_thread(end_expired_maintenance)
                 for m in await asyncio.to_thread(_due):
                     if m.id not in self._inflight:
                         self._inflight.add(m.id)

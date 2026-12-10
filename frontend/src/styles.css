@@ -222,6 +222,7 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .dot.up, .dot.running, .dot.online { background: var(--good); box-shadow: 0 0 8px color-mix(in srgb, var(--good) 70%, transparent); }
 .dot.warn, .dot.paused, .dot.suspended { background: var(--warn); }
 .dot.down, .dot.stopped, .dot.offline { background: var(--bad); }
+.dot.degraded { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
 
 /* --- dashboard ---------------------------------------------------------------------- */
 .header-widgets { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -416,3 +417,43 @@ tr.clickable:hover td { background: var(--fill); }
 .sidebar .pinned .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .palette .kind { text-transform: none; letter-spacing: 0; white-space: nowrap; }
+
+/* --- Service sites (Phase 2) ------------------------------------------------ */
+.pill.maint { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--text); }
+.pill.maint svg { width: 11px; height: 11px; }
+.banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; margin-bottom: 16px; font-size: 13.5px; }
+.banner svg { width: 18px; height: 18px; flex-shrink: 0; }
+.banner.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.banner.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.banner .grow { flex: 1; }
+.tabs { overflow-x: auto; }
+.uptime { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.uptime .u { background: var(--fill); border-radius: 10px; padding: 10px 12px; }
+.uptime .u .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.uptime .u .l { font-size: 11.5px; color: var(--text-3); }
+.uptime .u.good .v { color: var(--good); } .uptime .u.warn .v { color: var(--warn); } .uptime .u.bad .v { color: var(--bad); }
+.actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.link-list { display: flex; flex-direction: column; gap: 6px; }
+.link-list a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--fill); color: var(--text); text-decoration: none; }
+.link-list a:hover { background: color-mix(in srgb, var(--accent) 14%, var(--fill)); }
+.link-list a .faint { margin-left: auto; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.link-list svg { width: 15px; height: 15px; flex-shrink: 0; }
+.copy-line { display: flex; align-items: center; gap: 8px; }
+.copy-line code { flex: 1; overflow-x: auto; white-space: nowrap; padding: 5px 8px; border-radius: 8px; background: var(--fill); }
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; padding: 9px 0; border-top: 1px solid var(--hairline); align-items: start; }
+.timeline li:first-child { border-top: 0; }
+.timeline .dot { margin-top: 6px; }
+.timeline .when { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.timeline .what { font-size: 13.5px; }
+.timeline .meta { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.rows-editor { display: flex; flex-direction: column; gap: 6px; }
+.rows-editor .r { display: flex; gap: 6px; align-items: center; }
+.rows-editor .r > input, .rows-editor .r > select { flex: 1; min-width: 0; }
+.rows-editor .r > .narrow { flex: 0 0 90px; }
+.section-title { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.03em; margin: 8px 0 -4px; }
+.danger-zone { border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 340px; overflow-y: auto; }
+.template-grid button { display: flex; align-items: center; gap: 8px; justify-content: flex-start; text-align: left; padding: 8px; }
+.template-grid button.on { outline: 2px solid var(--accent); }
+@media (max-width: 760px) { .uptime { grid-template-columns: repeat(3, minmax(0, 1fr)); } .timeline li { grid-template-columns: 14px 1fr; } .timeline .when { grid-column: 2; } }

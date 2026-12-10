@@ -36,12 +36,17 @@ const ORDER = ["down", "warn", "unknown", "up"];
 
 /** Worst monitor status of a service (down > warn > unknown > up), or null with no monitors. */
 export function worstStatus(s: Service): "up" | "down" | "warn" | "unknown" | null {
+  if (s.status !== undefined) return s.status; // worked out by the API (enabled monitors only)
   if (!s.monitors.length) return null;
   return [...s.monitors].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))[0].status;
 }
 
+/** "up" with a dependency down reads as degraded rather than fine. */
+export const isDegraded = (s: Service) => (s.degraded_by?.length ?? 0) > 0 && worstStatus(s) !== "down";
+
 /** Sort rank for "sort by status": problems first, services without monitors last. */
 export const statusRank = (s: Service) => {
   const st = worstStatus(s);
+  if (isDegraded(s) && st !== "warn") return ORDER.indexOf("warn") + 0.5;
   return st ? ORDER.indexOf(st) : ORDER.length;
 };

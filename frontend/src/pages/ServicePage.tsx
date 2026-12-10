@@ -1,23 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ExternalLink, Pencil, Play, Plus } from "lucide-react";
+import { AlertTriangle, ExternalLink, Wrench } from "lucide-react";
 import { api, canEdit, servicePath, type Group, type Monitor, type Service, type WidgetT } from "../lib/api";
 import { useServices } from "../lib/services";
-import { timeAgo } from "../lib/format";
 import { useAuth } from "../auth";
-import { Breadcrumbs, Dot, Markdown, ServiceIcon, errMsg, type Crumb } from "../components/common";
-import ServiceEditor from "../components/ServiceEditor";
+import { Breadcrumbs, Dot, ServiceIcon, errMsg, type Crumb } from "../components/common";
 import WidgetEditor from "../components/WidgetEditor";
-import WidgetView from "../components/WidgetView";
 import MonitorEditor from "../components/MonitorEditor";
-import GuestPanel from "../components/GuestPanel";
-import { GuestBackups } from "../components/ProxmoxViews";
 import DocsPanel from "../components/DocsPanel";
 import VaultPanel from "../components/VaultPanel";
-import { PinButton, serviceStatus } from "../components/ServiceCard";
+import { MaintenanceBadge, PinButton, degradedText, serviceStatus } from "../components/ServiceCard";
+import OverviewTab from "../components/site/OverviewTab";
+import MonitorsTab from "../components/site/MonitorsTab";
+import InfrastructureTab from "../components/site/InfrastructureTab";
+import ActivityTab from "../components/site/ActivityTab";
+import SettingsTab from "../components/site/SettingsTab";
+import MaintenanceDialog from "../components/site/MaintenanceDialog";
 
-type Tab = "overview" | "docs" | "vault";
-const TABS: Record<Tab, string> = { overview: "Overview", docs: "Docs", vault: "Vault" };
+type Tab = "overview" | "docs" | "vault" | "monitors" | "infrastructure" | "activity" | "settings";
+const TABS: Record<Tab, string> = {
+  overview: "Overview", docs: "Docs", vault: "Vault", monitors: "Monitors", infrastructure: "Infrastructure", activity: "Activity",
+  settings: "Settings",
+};
+/** Tabs only editors and admins see. */
+const EDITOR_TABS: Tab[] = ["vault", "settings"];
 
 export default function ServicePage() {
   const { slug = "", tab: tabParam } = useParams();
@@ -30,15 +36,16 @@ export default function ServicePage() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
   const [widgetModal, setWidgetModal] = useState<{ widget?: WidgetT } | null>(null);
   const [monitorModal, setMonitorModal] = useState<{ monitor?: Monitor } | null>(null);
+  const [maint, setMaint] = useState(false);
   const tab: Tab = tabParam && tabParam in TABS ? (tabParam as Tab) : "overview";
 
   const load = useCallback(async () => {
     try {
       const s = await api.get<Service>(`/services/${slug}`);
       setService(s);
+      setError(null);
       setMonitors(await api.get<Monitor[]>(`/monitors?service_id=${s.id}`));
     } catch (e) {
       setError(errMsg(e));
@@ -48,12 +55,15 @@ export default function ServicePage() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (editor) api.get<{ groups: Group[] }>("/dashboard").then((d) => setGroups(d.groups)); }, [editor]);
 
-  if (tabParam && !(tabParam in TABS)) return <Navigate to={servicePath(slug)} replace />;
+  const reloadAll = () => { load(); reloadShared(); };
+
+  if (tabParam && (!(tabParam in TABS) || (!editor && EDITOR_TABS.includes(tabParam as Tab)))) {
+    return <Navigate to={servicePath(slug)} replace />;
+  }
   if (error) return <div className="glass panel error-text">{error}</div>;
   if (!service) return <div className="subtle">Loading…</div>;
 
   const st = serviceStatus(service);
-  const setTab = (t: Tab) => nav(servicePath(service.slug, t));
   const group = shared?.groups.find((g) => g.id === service.group_id);
   const crumbs: Crumb[] = [
     { label: "Services", to: "/services" },
@@ -61,11 +71,8 @@ export default function ServicePage() {
     { label: service.name, to: servicePath(service.slug) },
     ...(tab !== "overview" ? [{ label: TABS[tab] }] : []),
   ];
-
-  const runMonitor = async (m: Monitor) => {
-    await api.post(`/monitors/${m.id}/run`);
-    load();
-  };
+  const visibleTabs = (Object.keys(TABS) as Tab[]).filter((t) => editor || !EDITOR_TABS.includes(t));
+  const m = service.maintenance;
 
   return (
     <div>
@@ -73,7 +80,7 @@ export default function ServicePage() {
       <div className="page-head">
         <ServiceIcon icon={service.icon} name={service.name} size="lg" />
         <div>
-          <h1 className="row">{service.name} {st && <Dot status={st.status} title={st.title} />}</h1>
+          <h1 className="row">{service.name} {st && <Dot status={st.status} title={st.title} />} <MaintenanceBadge service={service} /></h1>
           <div className="subtle">{service.description}</div>
           {service.tags.length > 0 && (
             <div className="row" style={{ marginTop: 6 }}>{service.tags.map((t) => <span key={t} className="pill">{t}</span>)}</div>
@@ -82,111 +89,57 @@ export default function ServicePage() {
         <div className="grow" />
         <PinButton service={service} className="icon" />
         {service.url && <a className="btn primary" href={service.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open</a>}
-        {editor && <button onClick={() => setEditing(true)}><Pencil /> Edit</button>}
       </div>
 
-      <div className="tabs">
+      {m && (
+        <div className="banner warn" role="status">
+          <Wrench />
+          <div className="grow">
+            <strong>In maintenance</strong>{m.reason ? `: ${m.reason}` : ""}. Alerts are paused
+            {m.until ? ` until ${new Date(m.until).toLocaleString()}` : " until someone ends it"}.
+          </div>
+          {editor && <button className="ghost" onClick={() => setMaint(true)}>Change</button>}
+        </div>
+      )}
+      {!m && service.degraded_by.length > 0 && tab !== "overview" && (
+        <div className="banner warn" role="status"><AlertTriangle /> {degradedText(service)}</div>
+      )}
+
+      <div className="tabs" role="tablist">
         <div className="segmented">
-          <button className={tab === "overview" ? "on" : ""} onClick={() => setTab("overview")}>Overview</button>
-          <button className={tab === "docs" ? "on" : ""} onClick={() => setTab("docs")}>Docs</button>
-          {editor && <button className={tab === "vault" ? "on" : ""} onClick={() => setTab("vault")}>Vault</button>}
+          {visibleTabs.map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => nav(servicePath(service.slug, t))}>
+              {TABS[t]}
+            </button>
+          ))}
         </div>
       </div>
 
       {tab === "overview" && (
-        <div className="grid-2">
-          <div>
-            <div className="glass panel">
-              <div className="panel-head">
-                <h3>Widgets</h3>
-                <div className="grow" />
-                {editor && <button onClick={() => setWidgetModal({})}><Plus /> Add widget</button>}
-              </div>
-              {service.widgets.length === 0 && (
-                <div className="subtle">No widgets. Add an integration (Sonarr, Jellyfin, Pi-hole…) or a custom API widget to show live stats here and on the dashboard card.</div>
-              )}
-              <div className="stack">
-                {service.widgets.map((w) => (
-                  <div key={w.id}>
-                    <div className="row" style={{ marginBottom: 6 }}>
-                      <span className="faint" style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{w.title || w.type}</span>
-                      {editor && <button className="ghost icon" onClick={() => setWidgetModal({ widget: w })}><Pencil /></button>}
-                    </div>
-                    <WidgetView widget={w} />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {service.notes && (
-              <div className="glass panel"><h3 style={{ marginBottom: 8 }}>Notes</h3><Markdown>{service.notes}</Markdown></div>
-            )}
-
-            <div className="glass panel">
-              <div className="panel-head">
-                <h3>Monitors</h3>
-                <div className="grow" />
-                {editor && <button onClick={() => setMonitorModal({})}><Plus /> Add monitor</button>}
-              </div>
-              {monitors.length === 0 && <div className="subtle">No health checks yet.</div>}
-              {monitors.length > 0 && (
-                <table className="list">
-                  <tbody>
-                    {monitors.map((m) => (
-                      <tr key={m.id}>
-                        <td style={{ width: 20 }}><Dot status={m.enabled ? m.status : undefined} /></td>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{m.name} <span className="pill">{m.type}</span></div>
-                          <div className="faint" style={{ fontSize: 12 }}>{m.target}</div>
-                        </td>
-                        <td className="subtle" style={{ fontSize: 12 }}>{m.last_message}<div className="faint">{timeAgo(m.last_checked)}</div></td>
-                        <td className="num">{m.last_latency_ms != null ? `${m.last_latency_ms} ms` : ""}</td>
-                        <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
-                          {editor && <button className="ghost icon" title="Check now" onClick={() => runMonitor(m)}><Play /></button>}
-                          {editor && <button className="ghost icon" title="Edit" onClick={() => setMonitorModal({ monitor: m })}><Pencil /></button>}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-
-          <div>
-            {service.proxmox && <GuestPanel link={service.proxmox} />}
-            {service.proxmox && <GuestBackups link={service.proxmox} />}
-            <div className="glass panel">
-              <h3 style={{ marginBottom: 12 }}>Details</h3>
-              <dl className="kv">
-                {service.url && <><dt>URL</dt><dd><a href={service.url} target="_blank" rel="noopener noreferrer">{service.url}</a></dd></>}
-                {service.ip && <><dt>IP / host</dt><dd><code>{service.ip}</code></dd></>}
-                {service.proxmox && <><dt>Guest</dt><dd>{service.proxmox.kind} {service.proxmox.vmid} on {service.proxmox.node}</dd></>}
-                <dt>Updated</dt><dd>{timeAgo(service.updated_at)}</dd>
-              </dl>
-            </div>
-          </div>
-        </div>
+        <OverviewTab service={service} editor={editor} onReload={reloadAll}
+          onAddWidget={() => setWidgetModal({})} onEditWidget={(w) => setWidgetModal({ widget: w })} />
       )}
-
       {tab === "docs" && <DocsPanel serviceId={service.id} initialDocId={Number(params.get("doc")) || undefined} editable={editor} />}
       {tab === "vault" && editor && <VaultPanel serviceId={service.id} />}
-
-      {editing && (
-        <ServiceEditor
-          service={service}
-          groups={groups}
-          onClose={() => setEditing(false)}
-          onSaved={(s) => { setEditing(false); reloadShared(); if (s.slug !== slug) nav(servicePath(s.slug, tab), { replace: true }); else load(); }}
-          onDeleted={() => { reloadShared(); nav("/services"); }}
-        />
+      {tab === "monitors" && (
+        <MonitorsTab service={service} monitors={monitors} editor={editor} onReload={reloadAll}
+          onAdd={() => setMonitorModal({})} onEdit={(mon) => setMonitorModal({ monitor: mon })} />
       )}
+      {tab === "infrastructure" && <InfrastructureTab service={service} editor={editor} />}
+      {tab === "activity" && <ActivityTab service={service} editor={editor} />}
+      {tab === "settings" && editor && (
+        <SettingsTab service={service} groups={groups}
+          onSaved={(s) => { reloadShared(); if (s.slug !== slug) nav(servicePath(s.slug, "settings"), { replace: true }); else setService(s); }}
+          onDeleted={() => { reloadShared(); nav("/services"); }} />
+      )}
+
       {widgetModal && (
         <WidgetEditor serviceId={service.id} widget={widgetModal.widget} onClose={() => setWidgetModal(null)} onSaved={() => { setWidgetModal(null); load(); }} />
       )}
       {monitorModal && (
-        <MonitorEditor monitor={monitorModal.monitor} service={service} onClose={() => setMonitorModal(null)} onSaved={() => { setMonitorModal(null); load(); }} />
+        <MonitorEditor monitor={monitorModal.monitor} service={service} onClose={() => setMonitorModal(null)} onSaved={() => { setMonitorModal(null); reloadAll(); }} />
       )}
+      {maint && <MaintenanceDialog service={service} onClose={() => setMaint(false)} onSaved={() => { setMaint(false); reloadAll(); }} />}
     </div>
   );
 }
