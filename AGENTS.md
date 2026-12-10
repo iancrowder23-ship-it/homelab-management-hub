@@ -3,7 +3,7 @@
 These are standing requirements. Read README.md for layout and setup.
 
 ## Product
-- Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must always work with `docker compose up -d --build`.
+- Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must work on its own with `docker compose up -d` (prebuilt GHCR images, no `.env`, no source checkout). `docker-compose.build.yml` builds from source; CI (`.github/workflows/ci.yml`) must stay green.
 - Strictly local / Tailscale access. Never add public exposure, tunnels or third-party auth.
 - Multi-user, and every account must use TOTP 2FA (Google / Microsoft Authenticator compatible).
 - Built-in encrypted vault for passwords, TOTP seeds and notes.
@@ -17,6 +17,7 @@ These are standing requirements. Read README.md for layout and setup.
 
 ## Engineering
 - Prefer clear, maintainable code over cleverness.
+- Nothing may require manual configuration before first start: generated secrets live in the `secrets` volume (`app/bootstrap.py`); everything else is set up in the browser.
 - Any secret stored in the database goes through `app/crypto.py` with its own purpose string.
   Never return secret values from list endpoints; reveals are explicit and audited.
 - Role checks use `require_role("viewer"|"editor"|"admin")` from `app/deps.py`.

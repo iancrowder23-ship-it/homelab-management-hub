@@ -3,6 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { api } from "../lib/api";
 import { useAuth } from "../auth";
 import { errMsg } from "../components/common";
+import { copyText } from "../components/VaultPanel";
 
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   return (
@@ -29,7 +30,51 @@ function useSubmit(fn: () => Promise<void>) {
   return { error, busy, onSubmit };
 }
 
+export function downloadRecoveryKey(key: string) {
+  const text = `Homelab Hub recovery key\n\n${key}\n\nThis key decrypts the vault, 2FA secrets, API keys and Proxmox credentials.\nKeep it somewhere safe outside the hub (a password manager).\n`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  a.download = "homelab-hub-recovery-key.txt";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/** First-visit step 1: show the generated vault key and make the admin save it. */
+function RecoveryKeyStep({ onDone }: { onDone: () => void }) {
+  const [key, setKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    api.get<{ recovery_key: string }>("/auth/setup/recovery-key").then((r) => setKey(r.recovery_key)).catch((e) => setError(errMsg(e)));
+  }, []);
+
+  return (
+    <Card title="Welcome" subtitle="Step 1 of 3 · Your hub generated its own database password and encryption keys. Save this recovery key: it is the only way to restore vault secrets if you rebuild the server.">
+      {error && <div className="error-text">{error}</div>}
+      {key && (
+        <div className="stack" style={{ textAlign: "left" }}>
+          <code style={{ display: "block", padding: 12, borderRadius: 10, background: "var(--fill)", wordBreak: "break-all", fontSize: 14 }}>{key}</code>
+          <div className="row">
+            <button type="button" onClick={async () => { await copyText(key); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+            <button type="button" onClick={() => downloadRecoveryKey(key)}>Download .txt</button>
+          </div>
+          <label className="check"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved the recovery key somewhere safe</label>
+          <button className="primary" disabled={!saved} onClick={onDone}>Continue</button>
+          <div className="faint" style={{ fontSize: 12 }}>Admins can show it again later in Settings → Account.</div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Setup() {
+  const [keyDone, setKeyDone] = useState(false);
+  return keyDone ? <AdminStep /> : <RecoveryKeyStep onDone={() => setKeyDone(true)} />;
+}
+
+function AdminStep() {
   const { status, refresh } = useAuth();
   const [f, setF] = useState({ username: "", display_name: "", password: "", confirm: "", setup_token: "" });
   const { error, busy, onSubmit } = useSubmit(async () => {
@@ -38,7 +83,7 @@ function Setup() {
     await refresh();
   });
   return (
-    <Card title="Welcome" subtitle="Create the first admin account. You'll set up two-factor authentication next.">
+    <Card title="Create your admin account" subtitle="Step 2 of 3 · Next you will set up two-factor authentication.">
       <form className="stack" onSubmit={onSubmit}>
         <label className="field">Username<input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoFocus autoComplete="username" /></label>
         <label className="field">Display name<input value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} /></label>

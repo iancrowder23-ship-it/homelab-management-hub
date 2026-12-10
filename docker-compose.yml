@@ -1,15 +1,40 @@
+# Homelab Hub — the only file you need on the server.
+#
+#   docker compose up -d
+#
+# Then open http://<this-host>:8080. Nothing to configure first: the database
+# password and encryption keys are generated on first start, and the website walks
+# you through the rest (recovery key, admin account, 2FA, Proxmox).
+#
+# Optional, in the shell or a .env file next to this one:
+#   HUB_PORT=8080          port the web UI listens on
+#   HUB_BIND=100.x.y.z     only listen on this address (your Tailscale IP)
+#   HUB_VERSION=latest     image tag to run (a commit SHA pins a version)
+
 name: homelab-hub
 
 services:
+  # Runs once per start, creates any missing secrets, then exits.
+  init:
+    image: ghcr.io/iancrowder23-ship-it/homelab-management-hub-api:${HUB_VERSION:-latest}
+    command: ["python", "-m", "app.bootstrap"]
+    restart: "no"
+    volumes:
+      - secrets:/secrets
+
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: hub
       POSTGRES_USER: hub
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD_FILE: /secrets/db_password
     volumes:
       - db-data:/var/lib/postgresql/data
+      - secrets:/secrets:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hub -d hub"]
       interval: 5s
@@ -17,19 +42,15 @@ services:
       retries: 20
 
   api:
-    build: ./backend
+    image: ghcr.io/iancrowder23-ship-it/homelab-management-hub-api:${HUB_VERSION:-latest}
     restart: unless-stopped
     depends_on:
+      init:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
-    environment:
-      DATABASE_URL: postgresql+psycopg://hub:${POSTGRES_PASSWORD}@db:5432/hub
-      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
-      VAULT_KEY: ${VAULT_KEY:?set VAULT_KEY in .env}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      SESSION_HOURS: ${SESSION_HOURS:-12}
-      SETUP_TOKEN: ${SETUP_TOKEN:-}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - secrets:/secrets:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 15s
@@ -37,13 +58,15 @@ services:
       retries: 5
 
   web:
-    build: ./frontend
+    image: ghcr.io/iancrowder23-ship-it/homelab-management-hub-web:${HUB_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       - api
     ports:
-      # Bind to your Tailscale IP (HUB_BIND=100.x.y.z) to keep the hub off the LAN entirely.
       - "${HUB_BIND:-0.0.0.0}:${HUB_PORT:-8080}:80"
 
 volumes:
   db-data:
+  # Generated database password, session key and vault (recovery) key. Back it up
+  # together with db-data; the recovery key alone is enough to restore the vault.
+  secrets:

@@ -6,6 +6,7 @@ import { timeAgo } from "../lib/format";
 import { useAuth } from "../auth";
 import { WALLPAPERS, useTheme } from "../theme";
 import { Modal, errMsg } from "../components/common";
+import { downloadRecoveryKey } from "./AuthScreen";
 
 // --- appearance ----------------------------------------------------------------
 
@@ -313,6 +314,45 @@ function AccountSettings() {
       </div>
       {msg && <div className="subtle" style={{ marginTop: 12 }}>{msg}</div>}
       {error && <div className="error-text" style={{ marginTop: 12 }}>{error}</div>}
+      {isAdmin(user) && <RecoveryKeySection />}
+    </div>
+  );
+}
+
+function RecoveryKeySection() {
+  const [f, setF] = useState({ password: "", code: "" });
+  const [key, setKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const show = async () => {
+    setError(null);
+    try {
+      const r = await api.post<{ recovery_key: string }>("/auth/recovery-key", f);
+      setKey(r.recovery_key);
+      setF({ password: "", code: "" });
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+  return (
+    <div className="stack" style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid var(--hairline)" }}>
+      <h3>Recovery key</h3>
+      <div className="subtle" style={{ fontSize: 13 }}>Decrypts the vault, 2FA secrets, API keys and Proxmox credentials. Showing it is recorded in the audit log.</div>
+      {key ? (
+        <div className="stack">
+          <code style={{ display: "block", padding: 12, borderRadius: 10, background: "var(--fill)", wordBreak: "break-all" }}>{key}</code>
+          <div className="row">
+            <button onClick={() => downloadRecoveryKey(key)}>Download .txt</button>
+            <button onClick={() => setKey(null)}>Hide</button>
+          </div>
+        </div>
+      ) : (
+        <div className="form-grid">
+          <label className="field">Password<input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></label>
+          <label className="field">Current 2FA code<input inputMode="numeric" maxLength={6} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.replace(/\D/g, "") })} /></label>
+          <div><button onClick={show} disabled={!f.password || f.code.length !== 6}>Show recovery key</button></div>
+        </div>
+      )}
+      {error && <div className="error-text">{error}</div>}
     </div>
   );
 }

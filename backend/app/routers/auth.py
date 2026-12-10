@@ -51,14 +51,16 @@ def _throttle(*keys: str) -> None:
         _ATTEMPTS[key].append(now)
 
 
-def _set_session(response: Response, user: User, stage: str) -> None:
+def _set_session(request: Request, response: Response, user: User, stage: str) -> None:
     token, max_age = create_session_token(user.id, user.session_version, stage)
+    # uvicorn runs with --proxy-headers, so the scheme reflects X-Forwarded-Proto from nginx.
+    secure = settings.cookie_secure or request.url.scheme == "https"
     response.set_cookie(
         SESSION_COOKIE,
         token,
         max_age=max_age,
         httponly=True,
-        secure=settings.cookie_secure,
+        secure=secure,
         samesite="lax",
         path="/",
     )
@@ -130,7 +132,7 @@ def first_run_setup(body: SetupIn, request: Request, response: Response, db: Ses
         db.add(Widget(type="clock", area="header", position=0))
     db.commit()
     audit(db, user, "auth.setup", request=request)
-    _set_session(response, user, "enroll")
+    _set_session(request, response, user, "enroll")
     return {"next": "enroll"}
 
 
@@ -145,7 +147,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         audit(db, user, "auth.login_failed", request=request)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid username or password")
     stage = "mfa" if user.totp_enabled else "enroll"
-    _set_session(response, user, stage)
+    _set_session(request, response, user, stage)
     return {"next": "totp" if stage == "mfa" else "enroll"}
 
 
@@ -164,7 +166,7 @@ def login_totp(body: CodeIn, request: Request, response: Response, db: Session =
     user.last_login_at = datetime.now(UTC)
     db.commit()
     audit(db, user, "auth.login", request=request)
-    _set_session(response, user, "full")
+    _set_session(request, response, user, "full")
     return {"user": user_out(user)}
 
 
@@ -198,7 +200,7 @@ def totp_enable(body: CodeIn, request: Request, response: Response, db: Session 
     user.last_login_at = datetime.now(UTC)
     db.commit()
     audit(db, user, "auth.totp_enabled", request=request)
-    _set_session(response, user, "full")
+    _set_session(request, response, user, "full")
     return {"user": user_out(user)}
 
 
@@ -227,7 +229,7 @@ def change_password(
     user.session_version += 1  # sign out other sessions
     db.commit()
     audit(db, user, "auth.password_changed", request=request)
-    _set_session(response, user, "full")
+    _set_session(request, response, user, "full")
     return {"ok": True}
 
 
@@ -251,5 +253,39 @@ def reset_own_totp(
     user.session_version += 1
     db.commit()
     audit(db, user, "auth.totp_reset", request=request)
-    _set_session(response, user, "enroll")
+    _set_session(request, response, user, "enroll")
     return {"next": "enroll"}
+
+
+# --- recovery key -------------------------------------------------------------------
+# The recovery key is the vault key: everything encrypted at rest depends on it. It is
+# shown once during first-run setup and afterwards only to an admin who re-authenticates.
+
+
+@router.get("/setup/recovery-key")
+def setup_recovery_key(db: Session = Depends(get_db)):
+    """Only while no account exists (nothing is encrypted yet)."""
+    if db.scalar(select(func.count(User.id))) > 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "setup already completed")
+    return {"recovery_key": settings.vault_key}
+
+
+class ReauthIn(BaseModel):
+    password: str
+    code: str
+
+
+@router.post("/recovery-key")
+def show_recovery_key(body: ReauthIn, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "admin role required")
+    _throttle(f"recovery:{user.id}")
+    if not verify_password(user.password_hash, body.password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "wrong password")
+    counter = verify_totp(decrypt_str(user.totp_secret_enc, TOTP_PURPOSE), body.code, user.totp_last_counter)
+    if counter is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid code")
+    user.totp_last_counter = counter
+    db.commit()
+    audit(db, user, "auth.recovery_key_shown", request=request)
+    return {"recovery_key": settings.vault_key}

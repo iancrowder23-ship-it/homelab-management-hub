@@ -1,0 +1,145 @@
+"""End-to-end smoke test against a running stack (used by CI).
+
+    pip install pyotp && python scripts/smoke_test.py [base_url]
+
+Walks the first-visit flow (recovery key, admin, 2FA) and touches every major API:
+services, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
+"""
+
+import http.cookiejar
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import pyotp
+
+BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
+jar = http.cookiejar.CookieJar()
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+
+def call(method: str, path: str, body=None, csrf: bool = True, expect: int = 200):
+    data = json.dumps(body).encode() if body is not None else (b"{}" if method != "GET" else None)
+    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if csrf:
+        req.add_header("X-Requested-With", "homelab-hub")
+    try:
+        with opener.open(req, timeout=30) as r:
+            status, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status, raw = e.code, e.read()
+    if status != expect:
+        raise AssertionError(f"{method} {path}: expected {expect}, got {status}: {raw[:500]!r}")
+    return json.loads(raw) if raw and raw[:1] in (b"{", b"[") else raw
+
+
+def step(msg: str) -> None:
+    print(f"  ✓ {msg}", flush=True)
+
+
+def wait_for_health(timeout: int = 180) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(BASE + "/api/health", timeout=5) as r:
+                if r.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(3)
+    raise AssertionError("API never became healthy")
+
+
+def main() -> None:
+    print(f"Smoke test against {BASE}")
+    wait_for_health()
+    step("API healthy behind nginx")
+
+    html = call("GET", "/", csrf=False)
+    assert b'<div id="root">' in html, "SPA index not served"
+    step("web serves the app")
+
+    st = call("GET", "/api/auth/status")
+    assert st["setup_required"] is True, st
+    key = call("GET", "/api/auth/setup/recovery-key")["recovery_key"]
+    assert len(key) == 44, key
+    step("first visit: setup required, recovery key offered")
+
+    call("POST", "/api/auth/setup", {"username": "admin"}, csrf=False, expect=403)
+    step("CSRF guard rejects calls without the header")
+
+    assert call("POST", "/api/auth/setup", {"username": "admin", "password": "correct-horse-battery"})["next"] == "enroll"
+    call("GET", "/api/dashboard", expect=401)
+    step("admin created; enrolment-only session cannot reach the dashboard")
+
+    secret = call("POST", "/api/auth/totp/setup")["secret"]
+    call("POST", "/api/auth/totp/enable", {"code": pyotp.TOTP(secret).now()})
+    me = call("GET", "/api/auth/me")
+    assert me["role"] == "admin" and me["totp_enabled"], me
+    call("GET", "/api/auth/setup/recovery-key", expect=409)
+    step("2FA enrolled, signed in; setup endpoints closed")
+
+    dash = call("GET", "/api/dashboard")
+    assert len(dash["groups"]) == 2 and len(dash["header_widgets"]) == 1, dash
+    svc = call("POST", "/api/services", {"name": "Smoke Test", "url": "http://web", "group_id": dash["groups"][0]["id"]}, expect=201)
+    assert svc["slug"] == "smoke-test", svc
+    assert call("GET", "/api/services/smoke-test")["id"] == svc["id"]
+    step("service created and fetched by slug")
+
+    call("POST", f"/api/services/{svc['id']}/docs", {"title": "Runbook", "content": "# Hello"}, expect=201)
+    assert call("GET", f"/api/services/{svc['id']}/docs")[0]["content"] == "# Hello"
+    step("docs")
+
+    item = call("POST", f"/api/services/{svc['id']}/vault", {"type": "password", "name": "root", "username": "root", "secret": "s3cret!"}, expect=201)
+    listing = call("GET", f"/api/services/{svc['id']}/vault")
+    assert "s3cret!" not in json.dumps(listing), "secret leaked in list"
+    assert call("POST", f"/api/vault/{item['id']}/reveal")["secret"] == "s3cret!"
+    totp_item = call("POST", f"/api/services/{svc['id']}/vault", {"type": "totp", "name": "2fa", "secret": pyotp.random_base32()}, expect=201)
+    code = call("GET", f"/api/vault/{totp_item['id']}/totp")["code"]
+    assert len(code) == 6 and code.isdigit(), code
+    step("vault: password hidden in list, reveal works, TOTP codes generated")
+
+    mon = call("POST", "/api/monitors", {"name": "web", "type": "http", "target": "http://web/", "service_id": svc["id"]}, expect=201)
+    res = call("POST", f"/api/monitors/{mon['id']}/run")
+    assert res["status"] == "up", res
+    tcp = call("POST", "/api/monitors", {"name": "db", "type": "tcp", "target": "db:5432"}, expect=201)
+    assert call("POST", f"/api/monitors/{tcp['id']}/run")["status"] == "up"
+    step("HTTP and TCP monitors report up")
+
+    types = call("GET", "/api/widgets/types")
+    assert len(types) >= 20, len(types)
+    w = call("POST", "/api/widgets", {
+        "type": "custom_api", "service_id": svc["id"],
+        "config": {"url": "http://api:8000/api/health", "stats": [{"label": "OK", "path": "ok", "fmt": "text"}]},
+    }, expect=201)
+    data = call("GET", f"/api/widgets/{w['id']}/data")
+    assert data["error"] is None and data["items"][0]["value"] is True, data
+    mw = call("POST", "/api/widgets", {"type": "monitors", "config": {}}, expect=201)
+    assert call("GET", f"/api/widgets/{mw['id']}/data")["items"][0]["value"] >= 2
+    step(f"{len(types)} widget types; custom API and monitor widgets return data")
+
+    hits = call("GET", "/api/search?q=smoke")
+    assert any(h["kind"] == "service" for h in hits), hits
+    assert call("GET", "/api/proxmox/resources") == {"connections": []}
+    call("PUT", "/api/settings/appearance", {"accent": "#ff375f"})
+    assert call("GET", "/api/settings")["appearance"]["accent"] == "#ff375f"
+    assert any(a["action"] == "vault.reveal" for a in call("GET", "/api/audit"))
+    step("search, Proxmox inventory, appearance settings, audit log")
+
+    call("POST", "/api/auth/logout")
+    call("GET", "/api/dashboard", expect=401)
+    assert call("POST", "/api/auth/login", {"username": "admin", "password": "correct-horse-battery"})["next"] == "totp"
+    step("logout, password step asks for TOTP")
+
+    print("Smoke test passed")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        sys.exit(1)

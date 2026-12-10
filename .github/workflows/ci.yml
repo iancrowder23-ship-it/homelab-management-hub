@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  typecheck:
+    name: Frontend typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend
+
+  stack:
+    name: Build, smoke test, publish images
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.build.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: $COMPOSE build
+
+      - name: Start the stack (no configuration, like a fresh server)
+        run: $COMPOSE up -d
+
+      - name: Smoke test
+        run: |
+          pip install pyotp
+          python scripts/smoke_test.py http://127.0.0.1:8080
+
+      - name: Secrets survive a restart
+        run: |
+          $COMPOSE down
+          $COMPOSE up -d
+          $COMPOSE logs init | grep "secrets already present"
+          for i in $(seq 1 40); do curl -fs http://127.0.0.1:8080/api/health && exit 0; sleep 3; done
+          exit 1
+
+      - name: Logs on failure
+        if: failure()
+        run: $COMPOSE logs --no-color
+
+      - name: Publish to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for img in api web; do
+            name=ghcr.io/iancrowder23-ship-it/homelab-management-hub-$img
+            docker tag $name:latest $name:${GITHUB_SHA::7}
+            docker push $name:latest
+            docker push $name:${GITHUB_SHA::7}
+          done

@@ -1,0 +1,11 @@
+# Build the images from this checkout instead of pulling them:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# Used by CI and for local development.
+
+services:
+  api:
+    build: ./backend
+  web:
+    build: ./frontend

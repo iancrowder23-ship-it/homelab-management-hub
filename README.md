@@ -15,11 +15,26 @@ tailnet only**.
 
 ## Quick start (Proxmox LXC)
 
+### Container specs
+
+| Setting  | Recommended | Why |
+|----------|-------------|-----|
+| Template | Debian 12 (bookworm), unprivileged | Docker's install script supports it; small footprint |
+| Features | `nesting=1,keyctl=1` | required for Docker in an unprivileged LXC |
+| CPU      | 2 cores | headroom for Postgres, the monitor scheduler and console sessions |
+| Memory   | 2048 MB + 512 MB swap | idle use is ~400 MB; room for Postgres cache and image pulls |
+| Disk     | 16 GB on SSD/NVMe storage | images ~700 MB, database grows slowly (monitor history kept 7 days) |
+| Network  | static IP or DHCP reservation, `onboot=1` | the hub is your entry point, so it should come up first |
+
+1 core / 1 GB works for a small lab; give it more only if you add many monitors.
+
 ### 1. Create the LXC
 
-On the Proxmox host (adjust ID, storage and bridge):
+On the Proxmox host (`pveam update && pveam available | grep debian-12` shows the current
+template name; adjust ID, storage and bridge):
 
 ```bash
+pveam download local debian-12-standard_12.7-1_amd64.tar.zst
 pct create 120 local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst \
   --hostname hub --cores 2 --memory 2048 --swap 512 \
   --rootfs local-lvm:16 --net0 name=eth0,bridge=vmbr0,ip=dhcp \
@@ -28,55 +43,59 @@ pct start 120
 pct enter 120
 ```
 
-`nesting=1,keyctl=1` is what Docker needs inside an unprivileged container.
-
-### 2. Install Docker and Tailscale inside the LXC
+### 2. Install Docker (and Tailscale) inside the LXC
 
 ```bash
-apt update && apt install -y curl git
+apt update && apt install -y curl
 curl -fsSL https://get.docker.com | sh
-curl -fsSL https://tailscale.com/install.sh | sh
+curl -fsSL https://tailscale.com/install.sh | sh    # skip if the Proxmox host routes your tailnet
 ```
 
 Tailscale in an unprivileged LXC needs the TUN device. On the **Proxmox host**, add to
-`/etc/pve/lxc/120.conf` and restart the container:
+`/etc/pve/lxc/120.conf`, then `pct reboot 120` and run `tailscale up` inside:
 
 ```
 lxc.cgroup2.devices.allow: c 10:200 rwm
 lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
 ```
 
-Then inside the LXC: `tailscale up`.
+### 3. Start the hub
 
-### 3. Configure and start
+Nothing to configure. Paste [`docker-compose.yml`](docker-compose.yml) and start it:
 
 ```bash
-git clone <this repo> /opt/homelab-hub && cd /opt/homelab-hub
-cp .env.example .env
-sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
-sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$(openssl rand -hex 32)|" .env
-sed -i "s|^VAULT_KEY=.*|VAULT_KEY=$(openssl rand -base64 32)|" .env
-# Listen only on the tailnet:
-sed -i "s|^HUB_BIND=.*|HUB_BIND=$(tailscale ip -4)|" .env
-docker compose up -d --build
+mkdir -p /opt/homelab-hub && cd /opt/homelab-hub
+curl -fsSLO https://raw.githubusercontent.com/iancrowder23-ship-it/homelab-management-hub/main/docker-compose.yml
+docker compose up -d
 ```
 
-Open `http://<tailscale-ip>:8080`, create the first admin, and scan the QR code with Google
-Authenticator or Microsoft Authenticator.
+On first start the `init` container generates the database password, session key and vault
+key into the `secrets` volume. Open `http://<lxc-ip>:8080` and the site walks you through:
 
-> **Back up `.env`.** `VAULT_KEY` encrypts every vault item, TOTP secret, integration API key
-> and Proxmox credential. Without it they cannot be recovered.
+1. **Recovery key**: copy or download it. It decrypts the vault, 2FA secrets, API keys and
+   Proxmox credentials; admins can show it again in Settings → Account.
+2. **Admin account**.
+3. **Two-factor**: scan the QR code with Google Authenticator or Microsoft Authenticator.
+
+Then add your Proxmox connection in Settings → Proxmox.
+
+**Updating:** `docker compose pull && docker compose up -d`.
+
+**Tailnet only:** to keep the hub off your LAN, create `/opt/homelab-hub/.env` with
+`HUB_BIND=<the LXC's tailscale ip>` and run `docker compose up -d` again.
+
+**Backups:** back up the Docker volumes `homelab-hub_db-data` and `homelab-hub_secrets`
+(or Proxmox-backup the whole LXC).
 
 ### Optional: HTTPS with `tailscale serve`
 
 ```bash
+echo "HUB_BIND=127.0.0.1" > /opt/homelab-hub/.env && docker compose up -d
 tailscale serve --bg 8080          # https://hub.<tailnet>.ts.net
-# then in .env: COOKIE_SECURE=true and HUB_BIND=127.0.0.1
-docker compose up -d
 ```
 
-HTTPS also enables the browser clipboard API (the vault falls back to a legacy copy method on
-plain HTTP).
+Cookies are marked Secure automatically over HTTPS, and the browser clipboard API works (the
+vault falls back to a legacy copy method on plain HTTP).
 
 ---
 
@@ -128,7 +147,7 @@ protocol as the Proxmox GUI. VMs need a serial console (`qm set <id> -serial0 so
 - Passwords: Argon2id. Sessions: signed, HttpOnly, SameSite=Lax cookies; changing a password
   or resetting 2FA invalidates other sessions.
 - State-changing API calls require an `X-Requested-With` header (CSRF guard).
-- Secrets at rest: AES-256-GCM with `VAULT_KEY`, purpose-bound (a vault ciphertext can't be
+- Secrets at rest: AES-256-GCM with the generated vault (recovery) key, purpose-bound (a vault ciphertext can't be
   swapped in as, say, a Proxmox password).
 - Audit log for sign-ins, vault reveals/changes, power actions, consoles and admin changes.
 
@@ -137,15 +156,17 @@ protocol as the Proxmox GUI. VMs need a serial console (`qm set <id> -serial0 so
 ## Development
 
 ```bash
-# backend (needs a Postgres; easiest: docker compose up -d db and publish 5432)
-cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-export DATABASE_URL=postgresql+psycopg://hub:<pw>@localhost:5432/hub SECRET_KEY=... VAULT_KEY=...
-alembic upgrade head && uvicorn app.main:app --reload
+# whole stack from this checkout
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+pip install pyotp && python scripts/smoke_test.py    # end-to-end check, same as CI
 
-# frontend (proxies /api to :8000)
+# frontend with hot reload (proxies /api to a backend on :8000)
 cd frontend && npm install && npm run dev
 npm run typecheck
 ```
+
+CI (`.github/workflows/ci.yml`) builds both images, starts the stack with no configuration,
+runs the smoke test, and on `main` publishes the images to GitHub Container Registry.
 
 API docs: `http://<hub>/api/docs`.
 
@@ -163,6 +184,7 @@ from the definition.
 backend/
   app/
     main.py            app, CSRF guard, router wiring, monitor runner
+    bootstrap.py       first-start secret generation (the `init` service)
     models.py          SQLAlchemy models
     security.py        Argon2, session tokens, TOTP
     crypto.py          AES-GCM for secrets at rest
