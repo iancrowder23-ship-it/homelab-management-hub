@@ -96,7 +96,7 @@ in local builds.
 | Volume | Mounted in | Holds |
 |---|---|---|
 | `db-data` | `db` | the Postgres cluster |
-| `secrets` | `init` (rw), `db` (ro), `api` (ro) | `db_password`, `secret_key`, `vault_key` |
+| `secrets` | `init` (rw), `db` (ro), `api` (rw, for key rotation) | `db_password`, `secret_key`, `vault_key` |
 
 **Why a separate `init` service:** Postgres needs its password *before* it initialises,
 and the API needs its keys before it can import its config. A one-shot container that
@@ -795,7 +795,7 @@ src/
 | `/proxmox` | Nodes and guests |
 | `/console/:conn/:node/:kind/:vmid` | Full-page console |
 | `/monitors` | All monitors with history sparkline |
-| `/settings/{appearance,account,proxmox,users,audit}` | Settings |
+| `/settings/{appearance,account,proxmox,notifications,users,backup,audit}` | Settings (all but appearance and account are admin-only) |
 
 **Look and feel.** The "liquid glass" style is one `.glass` class:
 `rgba(var(--glass-rgb), var(--glass-opacity))` background + `backdrop-filter: blur(var(--glass-blur)) saturate(180%)`

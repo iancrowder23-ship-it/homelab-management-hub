@@ -166,7 +166,7 @@ class Monitor(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(128))
-    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain
+    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain | ping
     target: Mapped[str] = mapped_column(String(1024))
     interval_seconds: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
