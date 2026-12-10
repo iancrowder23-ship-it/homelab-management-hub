@@ -353,6 +353,7 @@ table.list tr:hover td { background: color-mix(in srgb, var(--fill) 50%, transpa
 /* --- console --------------------------------------------------------------------------------- */
 .console-wrap { height: calc(100vh - 140px); padding: 10px; background: rgba(0,0,0,.82); border-radius: var(--radius); }
 .console-wrap .xterm { height: 100%; }
+.console-wrap.vnc { padding: 0; overflow: hidden; }
 .toast {
   position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 60;
   padding: 10px 16px; font-size: 13px; animation: pop 0.15s ease;
