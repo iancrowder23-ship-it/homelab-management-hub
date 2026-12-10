@@ -19,6 +19,7 @@ from ..crypto import decrypt_str, encrypt_str
 from ..db import get_db
 from ..deps import client_ip, get_current_user, get_session
 from ..models import ServiceGroup, User, Widget
+from ..notify import Event, dispatch
 from ..security import (
     DUMMY_HASH,
     SESSION_COOKIE,
@@ -37,6 +38,7 @@ TOTP_PURPOSE = "user-totp"
 # --- simple in-memory throttle (single API process) --------------------------
 _ATTEMPTS: dict[str, deque] = defaultdict(deque)
 _WINDOW, _MAX = 300, 10
+_LOCKOUT_NOTIFIED: dict[str, float] = {}
 
 
 def _throttle(*keys: str) -> None:
@@ -46,6 +48,10 @@ def _throttle(*keys: str) -> None:
         while q and now - q[0] > _WINDOW:
             q.popleft()
         if len(q) >= _MAX:
+            if now - _LOCKOUT_NOTIFIED.get(key, -_WINDOW) >= _WINDOW:  # at most one alert per window and key
+                _LOCKOUT_NOTIFIED[key] = now
+                dispatch(Event("security", "Sign-in attempts throttled", f"{_MAX} attempts in 5 minutes for {key}", "bad",
+                               "/settings/audit", {"action": "auth.lockout", "key": key}))
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many attempts, wait a few minutes")
     for key in keys:
         _ATTEMPTS[key].append(now)

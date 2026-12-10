@@ -26,6 +26,7 @@ from sqlalchemy import delete, select
 from .config import settings
 from .db import SessionLocal
 from .models import Monitor, MonitorResult
+from .notify import Event, dispatch
 
 log = logging.getLogger("hub.monitor")
 
@@ -150,17 +151,52 @@ def snapshot(m: Monitor) -> Snapshot:
     return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {})
 
 
+DEFAULT_ALERT_AFTER = 2  # consecutive results before a state change is notified
+
+
+def alert_for(m: Monitor, res: Result) -> Event | None:
+    """Update the monitor's alert bookkeeping for a new result; return an event to send.
+
+    A change is notified once the new status has been seen ``alert_after`` times in a row
+    (monitor config, default 2), so a single dropped packet doesn't page anyone. ``up`` is
+    only announced as a recovery after a down/warn alert. The first state a new monitor
+    settles into is recorded silently unless it is a problem.
+    """
+    m.consecutive = (m.consecutive or 0) + 1 if res.status == m.status else 1
+    cfg = m.config or {}
+    threshold = max(1, int(cfg.get("alert_after", DEFAULT_ALERT_AFTER)))
+    if res.status == m.alert_state or m.consecutive < threshold:
+        return None
+    previous, m.alert_state = m.alert_state, res.status
+    if cfg.get("notify") is False or (res.status == "up" and previous in (None, "up")):
+        return None
+    where = f" ({m.service.name})" if m.service else ""
+    titles = {"down": f"{m.name} is down", "warn": f"{m.name}: warning", "up": f"{m.name} recovered"}
+    return Event(
+        kind=f"monitor.{res.status}",
+        title=titles[res.status] + where,
+        message=f"{m.type.upper()} {m.target}: {res.message or res.status}",
+        severity={"down": "bad", "warn": "warn", "up": "good"}[res.status],
+        path=f"/s/{m.service.slug}" if m.service else "/monitors",
+        data={"monitor_id": m.id, "name": m.name, "target": m.target, "status": res.status, "previous": previous,
+              "latency_ms": res.latency_ms},
+    )
+
+
 def save_result(monitor_id: int, res: Result) -> None:
     now = datetime.now(UTC)
     with SessionLocal() as db:
         m = db.get(Monitor, monitor_id)
         if not m:
             return
+        event = alert_for(m, res)
         m.status, m.last_latency_ms, m.last_message, m.last_checked = res.status, res.latency_ms, res.message, now
         db.add(MonitorResult(monitor_id=monitor_id, checked_at=now, status=res.status, latency_ms=res.latency_ms, message=res.message))
         if random.random() < 0.02:  # occasional pruning keeps 7 days of history
             db.execute(delete(MonitorResult).where(MonitorResult.checked_at < now - timedelta(days=7)))
         db.commit()
+    if event:
+        dispatch(event)
 
 
 def _due() -> list[Snapshot]:

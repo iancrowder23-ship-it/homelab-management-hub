@@ -28,6 +28,7 @@ def monitor_out(m: Monitor) -> dict:
         "last_checked": m.last_checked,
         "last_latency_ms": m.last_latency_ms,
         "last_message": m.last_message,
+        "alert_state": m.alert_state,
     }
 
 

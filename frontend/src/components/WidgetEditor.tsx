@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type FieldDef, type WidgetT, type WidgetType } from "../lib/api";
+import { api, type WidgetT, type WidgetType } from "../lib/api";
 import { Modal, errMsg } from "./common";
+import ConfigFields from "./ConfigFields";
 
 let typesCache: Promise<WidgetType[]> | null = null;
 export const loadWidgetTypes = () => (typesCache ??= api.get<WidgetType[]>("/widgets/types"));
@@ -64,35 +65,6 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
     onSaved();
   };
 
-  const renderField = (f: FieldDef) => {
-    const raw = config[f.name];
-    const isSet = widget?.secrets_set.includes(f.name);
-    const common = { placeholder: f.secret && isSet ? "•••••• (stored — leave blank to keep)" : f.placeholder ?? undefined };
-    let input;
-    if (f.kind === "bool") {
-      return (
-        <label key={f.name} className="check full">
-          <input type="checkbox" checked={Boolean(raw)} onChange={(e) => setField(f.name, e.target.checked)} /> {f.label}
-        </label>
-      );
-    } else if (f.kind === "textarea" || f.kind === "stats" || (f.kind === "json" && !f.secret)) {
-      const text = typeof raw === "string" ? raw : raw === undefined ? "" : JSON.stringify(raw, null, 2);
-      input = <textarea className={f.kind === "textarea" ? "" : "code"} rows={f.kind === "textarea" ? 6 : 5} value={text}
-        {...common} placeholder={f.kind === "stats" ? STATS_EXAMPLE : common.placeholder} onChange={(e) => setField(f.name, e.target.value)} />;
-    } else {
-      input = <input type={f.secret ? "password" : f.kind === "number" ? "number" : "text"} autoComplete="off"
-        value={f.secret ? String(raw ?? "") : String(raw ?? "")} {...common}
-        onChange={(e) => setField(f.name, f.kind === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value)} />;
-    }
-    return (
-      <label key={f.name} className={`field ${["textarea", "stats", "json"].includes(f.kind) ? "full" : ""}`}>
-        {f.label}{f.required && !f.secret ? "" : f.secret ? "" : " (optional)"}
-        {input}
-        {f.help && <span className="field-help">{f.help}</span>}
-      </label>
-    );
-  };
-
   return (
     <Modal title={widget ? "Edit widget" : "Add widget"} onClose={onClose} wide>
       <div className="stack">
@@ -117,7 +89,11 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
         {def && def.stats.length > 0 && (
           <div className="faint" style={{ fontSize: 12 }}>Shows: {def.stats.map((s) => s.label).join(" · ")}</div>
         )}
-        {def && <div className="form-grid">{def.fields.map(renderField)}</div>}
+        {def && (
+          <div className="form-grid">
+            <ConfigFields fields={def.fields} config={config} setField={setField} secretsSet={widget?.secrets_set} kindPlaceholders={{ stats: STATS_EXAMPLE }} />
+          </div>
+        )}
         {error && <div className="error-text">{error}</div>}
         <div className="row">
           {widget && <button className="danger" onClick={remove}>Remove</button>}

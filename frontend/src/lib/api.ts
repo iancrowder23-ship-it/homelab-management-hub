@@ -241,3 +241,22 @@ export interface SearchHit {
 
 export const canEdit = (u: User | null) => !!u && (u.role === "editor" || u.role === "admin");
 export const isAdmin = (u: User | null) => !!u && u.role === "admin";
+
+export interface ChannelType {
+  key: string;
+  name: string;
+  description: string;
+  fields: FieldDef[];
+}
+
+export interface NotificationChannel {
+  id: number;
+  name: string;
+  type: string;
+  config: Record<string, unknown>;
+  secrets_set: string[];
+  events: string[];
+  enabled: boolean;
+  last_sent_at: string | null;
+  last_error: string | null;
+}

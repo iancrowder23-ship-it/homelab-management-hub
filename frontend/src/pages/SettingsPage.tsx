@@ -7,6 +7,7 @@ import { useAuth } from "../auth";
 import { WALLPAPERS, useTheme } from "../theme";
 import { Modal, errMsg } from "../components/common";
 import { downloadRecoveryKey } from "./AuthScreen";
+import NotificationSettings from "../components/NotificationSettings";
 
 // --- appearance ----------------------------------------------------------------
 
@@ -398,6 +399,7 @@ export default function SettingsPage() {
         {tab("appearance", "Appearance")}
         {tab("account", "Account")}
         {admin && tab("proxmox", "Proxmox")}
+        {admin && tab("notifications", "Notifications")}
         {admin && tab("users", "Users")}
         {admin && tab("audit", "Audit log")}
       </div>
@@ -406,6 +408,7 @@ export default function SettingsPage() {
         <Route path="appearance" element={<AppearanceSettings />} />
         <Route path="account" element={<AccountSettings />} />
         {admin && <Route path="proxmox" element={<ProxmoxSettings />} />}
+        {admin && <Route path="notifications" element={<NotificationSettings />} />}
         {admin && <Route path="users" element={<UsersSettings />} />}
         {admin && <Route path="audit" element={<AuditSettings />} />}
       </Routes>

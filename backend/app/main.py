@@ -6,7 +6,18 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .monitoring import MonitorRunner
-from .routers import auth, docs, monitors, proxmox, services, settings as settings_router, users, vault, widgets
+from .routers import (
+    auth,
+    docs,
+    monitors,
+    notifications,
+    proxmox,
+    services,
+    settings as settings_router,
+    users,
+    vault,
+    widgets,
+)
 
 logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -39,5 +50,5 @@ def health():
     return {"ok": True}
 
 
-for module in (auth, users, services, docs, vault, widgets, monitors, proxmox, settings_router):
+for module in (auth, users, services, docs, vault, widgets, monitors, notifications, proxmox, settings_router):
     app.include_router(module.router, prefix="/api")

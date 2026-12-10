@@ -8,6 +8,7 @@ services, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
 
 import http.cookiejar
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -15,6 +16,9 @@ import urllib.request
 
 import pyotp
 
+# Optional URL that accepts webhook POSTs (reachable from the api container). Without one,
+# deliveries are expected to fail, which still proves they were attempted and recorded.
+SINK = os.environ.get("SMOKE_WEBHOOK_SINK")
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -120,6 +124,30 @@ def main() -> None:
     mw = call("POST", "/api/widgets", {"type": "monitors", "config": {}}, expect=201)
     assert call("GET", f"/api/widgets/{mw['id']}/data")["items"][0]["value"] >= 2
     step(f"{len(types)} widget types; custom API and monitor widgets return data")
+
+    meta = call("GET", "/api/notifications/types")
+    assert {"ntfy", "discord", "email", "webhook"} <= {t["key"] for t in meta["types"]}, meta
+    hook = SINK or "http://web/"
+    ch = call("POST", "/api/notifications/channels", {
+        "name": "hook", "type": "webhook", "config": {"url": hook, "headers": {"X-Token": "hook-secret"}}, "events": ["security"],
+    }, expect=201)
+    assert ch["secrets_set"] == ["headers"] and "hook-secret" not in json.dumps(call("GET", "/api/notifications/channels"))
+    assert call("POST", f"/api/notifications/channels/{ch['id']}/test")["ok"] is bool(SINK)
+    alerts = call("POST", "/api/notifications/channels", {
+        "name": "alerts", "type": "webhook", "config": {"url": hook}, "events": ["monitor.down"],
+    }, expect=201)
+    dead = call("POST", "/api/monitors", {"name": "dead", "type": "tcp", "target": "127.0.0.1:1", "timeout_seconds": 2,
+                                          "interval_seconds": 3600}, expect=201)
+    for _ in range(2):
+        assert call("POST", f"/api/monitors/{dead['id']}/run")["status"] == "down"
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == dead["id"])["alert_state"] == "down"
+    for _ in range(20):
+        sent = next(c for c in call("GET", "/api/notifications/channels") if c["id"] == alerts["id"])
+        if sent["last_sent_at"] or sent["last_error"]:
+            break
+        time.sleep(0.5)
+    assert (sent["last_sent_at"] if SINK else sent["last_error"]), sent
+    step("notification channels: secrets hidden, test send, monitor down alert after 2 failures")
 
     hits = call("GET", "/api/search?q=smoke")
     assert any(h["kind"] == "service" for h in hits), hits
