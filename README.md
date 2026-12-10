@@ -157,10 +157,13 @@ of any guest (snapshot, suspend or stop mode, zstd). Click a task to follow its 
 
 ## Using it
 
-- **Dashboard**: click **Edit** to add services/groups/widgets, drag cards between groups,
-  change a group's column count, reorder groups. `⌘K` / `Ctrl+K` / `/` opens quick search
-  (services, docs, vault item names, Proxmox guests, pages).
-- **Service pages** (`/s/<slug>`): overview with widgets, monitors and the linked Proxmox
+- **Services** (the home page): click a card to open its site, or ↗ to open the app. Filter
+  by text, tag, group or status ("Needs attention"), switch between grid and list, sort by
+  name or status, and collapse groups; star a service to pin it in your sidebar. Click
+  **Edit** to add services, groups and header widgets, drag cards between groups and drag
+  groups to reorder them. `⌘K` / `Ctrl+K` / `/` opens quick search (services, docs, vault
+  item names, Proxmox guests, pages).
+- **Service sites** (`/services/<slug>`): overview with widgets, monitors and the linked Proxmox
   guest; **Docs** (markdown runbooks, `⌘S` to save); **Vault** (passwords, TOTP codes, secure
   notes; editors and admins only, reveals are audited).
 - **Widgets**: built-in integrations for Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr,
@@ -185,9 +188,9 @@ of any guest (snapshot, suspend or stop mode, zstd). Click a task to follow its 
   database (optionally with monitor history). Secrets stay encrypted in the file, so keep the
   recovery key with it. Restoring a backup made with an older key asks for that key and
   re-encrypts everything under the current one. Both need your password and a TOTP code.
-- **Roles**: viewer (dashboard, docs, status) · editor (+ edit, vault, power actions) ·
+- **Roles**: viewer (services, docs, status) · editor (+ edit, vault, power actions) ·
   admin (+ users, Proxmox connections, consoles, appearance, audit log).
-- **Phones**: the dashboard, monitors and search work on mobile; Proxmox and settings are
+- **Phones**: Services, Status and search work on mobile; Proxmox and settings are
   desktop-first and hidden from the phone tab bar.
 
 ---
@@ -254,7 +257,7 @@ backend/
   alembic/             migrations
 frontend/
   src/
-    pages/             Dashboard, ServicePage, ProxmoxPage, ConsolePage, MonitorsPage, Settings, AuthScreen
+    pages/             ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage, ConsolePage, Settings, AuthScreen
     components/        cards, editors, vault, docs, widgets, quick search, shell
     styles.css         theme variables + glass styles
 ```

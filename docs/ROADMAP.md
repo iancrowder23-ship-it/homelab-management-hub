@@ -51,18 +51,18 @@ shown.
 
 | Problem | Where | Fixed in |
 |---|---|---|
-| You can't get to a service from the sidebar. Cards open the app's own URL, and the site hides behind a small "Details" link. | `Shell.tsx`, `ServiceCard.tsx` | 1 |
-| The sidebar has an "Infrastructure" heading over a single item. | `Shell.tsx` | 1 |
-| Groups are added, renamed and deleted with `prompt()`, `confirm()` and `alert()`. | `Dashboard.tsx` | 1 |
-| `service_groups.icon` and `collapsed` are stored but never used in the UI. | `models.py`, `Dashboard.tsx` | 1 |
-| "Dashboard" holds nothing but services, so the name doesn't fit. | everywhere | 1 |
-| Search sends a Proxmox guest to the general `/proxmox` page, not to that guest. | `QuickSearch.tsx` | 1 |
+| You can't get to a service from the sidebar. Cards open the app's own URL, and the site hides behind a small "Details" link. | `Shell.tsx`, `ServiceCard.tsx` | 1 ✓ |
+| The sidebar has an "Infrastructure" heading over a single item. | `Shell.tsx` | 1 ✓ |
+| Groups are added, renamed and deleted with `prompt()`, `confirm()` and `alert()`. | `Dashboard.tsx` | 1 ✓ |
+| `service_groups.icon` and `collapsed` are stored but never used in the UI. | `models.py`, `Dashboard.tsx` | 1 ✓ |
+| "Dashboard" holds nothing but services, so the name doesn't fit. | everywhere | 1 ✓ |
+| Search sends a Proxmox guest to the general `/proxmox` page, not to that guest. | `QuickSearch.tsx` | 1 ✓ |
 | A service page is one long column: widgets, notes, monitors, guest and backups are stacked on Overview. | `ServicePage.tsx` | 2 |
 | Vault items can exist without a service in the database, but no page shows them. | `models.py`, vault UI | 4 |
 | Settings is a row of buttons with Proxmox connections tucked inside. | `SettingsPage.tsx` | 4 |
 | Shortcut hints always say `⌘K` and `⌘S`, even on Windows and Linux. | `Shell.tsx`, `DocsPanel.tsx` | 6 |
-| The Proxmox page updates the URL with `history.replaceState`, bypassing the router. | `ProxmoxPage.tsx` | 1 |
-| The empty Monitors page doesn't mention ping checks. | `MonitorsPage.tsx` | 1 |
+| The Proxmox page updates the URL with `history.replaceState`, bypassing the router. | `ProxmoxPage.tsx` | 1 ✓ |
+| The empty Monitors page doesn't mention ping checks. | `MonitorsPage.tsx` | 1 ✓ |
 | Lots of inline `style={{…}}`; `SettingsPage.tsx` is a 430-line file with six screens in it. | frontend | 6 |
 
 ---
@@ -71,6 +71,10 @@ shown.
 
 **Goal:** the app has a clear structure. Services is the home page, and every service is one
 click from anywhere.
+
+**Shipped:** everything in this phase, except the sidebar's Metrics link, which arrives with
+the Grafana connection in Phase 3. Service tabs already use paths (`/services/:slug/docs`,
+`/vault`), so Phase 2 only adds more of them.
 
 ### Sidebar
 
@@ -135,11 +139,11 @@ you · role · sign out
 **Schema:** none. Pinned and collapsed state live in `users.preferences`.
 
 **Done when:**
-- every page is reachable from the sidebar or breadcrumbs
-- no `prompt()`, `confirm()` or `alert()` calls are left on the Services page
-- old `/s/…` and `/monitors` links redirect
-- the smoke test covers the new routes
-- CHANGELOG and ARCHITECTURE §8 and §15 are updated
+- [x] every page is reachable from the sidebar or breadcrumbs
+- [x] no `prompt()`, `confirm()` or `alert()` calls are left on the Services page
+- [x] old `/s/…` and `/monitors` links redirect
+- [x] the smoke test covers the new routes
+- [x] CHANGELOG and ARCHITECTURE §8 and §15 are updated
 
 ---
 
@@ -500,8 +504,8 @@ Where a row only has a suggestion, check with the owner before building it.
 
 | # | Question | Options | Suggested | Phase |
 |---|---|---|---|---|
-| 1 | What does clicking a service card do? | open the site / open the app / a setting | open the site, with ↗ for the app | 1 |
-| 2 | Where do header widgets (clock, search…) live? | strip on Services / a separate Home page | strip on Services, hideable | 1 |
+| 1 | What does clicking a service card do? | open the site / open the app / a setting | **Decided:** open the site, with ↗ for the app | 1 |
+| 2 | Where do header widgets (clock, search…) live? | strip on Services / a separate Home page | **Decided:** strip on Services, hideable per user | 1 |
 | 3 | How are Grafana panels signed in? | through the hub (auth proxy) / direct anonymous | **Decided:** through the hub is the default; direct anonymous is a fallback and is built first | 3 |
 | 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | **Decided:** prometheus-pve-exporter, so everything stays in Prometheus | 3 |
 | 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | both, volume by default | 4 |

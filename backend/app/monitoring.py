@@ -257,7 +257,7 @@ def alert_for(m: Monitor, res: Result) -> Event | None:
         title=titles[res.status] + where,
         message=f"{m.type.upper()} {m.target}: {res.message or res.status}",
         severity={"down": "bad", "warn": "warn", "up": "good"}[res.status],
-        path=f"/s/{m.service.slug}" if m.service else "/monitors",
+        path=f"/services/{m.service.slug}" if m.service else "/status",
         data={"monitor_id": m.id, "name": m.name, "target": m.target, "status": res.status, "previous": previous,
               "latency_ms": res.latency_ms},
     )

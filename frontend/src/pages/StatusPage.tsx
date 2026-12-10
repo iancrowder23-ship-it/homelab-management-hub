@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Activity, Pencil, Play, Plus } from "lucide-react";
-import { api, canEdit, type Monitor, type Service } from "../lib/api";
+import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Empty, usePoll } from "../components/common";
@@ -24,7 +24,7 @@ function History({ id }: { id: number }) {
 }
 
 /** Works on phones too: status at a glance is one of the mobile use cases. */
-export default function MonitorsPage() {
+export default function StatusPage() {
   const { user } = useAuth();
   const editor = canEdit(user);
   const [monitors, setMonitors] = useState<Monitor[] | null>(null);
@@ -45,7 +45,7 @@ export default function MonitorsPage() {
   return (
     <div>
       <div className="page-head">
-        <h1>Monitors</h1>
+        <h1>Status</h1>
         <span className="pill"><Dot status="up" /> {counts.up}</span>
         <span className="pill"><Dot status="warn" /> {counts.warn}</span>
         <span className="pill"><Dot status="down" /> {counts.down}</span>
@@ -54,7 +54,9 @@ export default function MonitorsPage() {
       </div>
 
       {monitors && monitors.length === 0 && (
-        <div className="glass panel"><Empty icon={<Activity />}>No monitors. Add HTTP, TCP, TLS-certificate or domain-expiry checks.</Empty></div>
+        <div className="glass panel"><Empty icon={<Activity />}>
+          No monitors yet. {editor ? "Add" : "An editor can add"} HTTP, TCP, ping (ICMP), TLS-certificate or domain-expiry checks, here or on a service's page.
+        </Empty></div>
       )}
 
       {sorted.length > 0 && (
@@ -69,7 +71,7 @@ export default function MonitorsPage() {
                     <td>
                       <div style={{ fontWeight: 600 }}>{m.name} <span className="pill">{m.type}</span></div>
                       <div className="faint" style={{ fontSize: 12 }}>
-                        {s && <><Link to={`/s/${s.slug}`}>{s.name}</Link> · </>}{m.target}
+                        {s && <><Link to={servicePath(s.slug)}>{s.name}</Link> · </>}{m.target}
                       </div>
                     </td>
                     <td className="subtle" style={{ fontSize: 12.5 }}>

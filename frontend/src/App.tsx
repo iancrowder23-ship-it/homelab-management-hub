@@ -1,14 +1,33 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { useAuth } from "./auth";
 import { ThemeProvider, Wallpaper } from "./theme";
+import { servicePath } from "./lib/api";
+import { ServicesProvider } from "./lib/services";
 import Shell from "./components/Shell";
 import AuthScreen from "./pages/AuthScreen";
-import Dashboard from "./pages/Dashboard";
+import ServicesPage from "./pages/ServicesPage";
 import ServicePage from "./pages/ServicePage";
 import ProxmoxPage from "./pages/ProxmoxPage";
 import ConsolePage from "./pages/ConsolePage";
-import MonitorsPage from "./pages/MonitorsPage";
+import StatusPage from "./pages/StatusPage";
 import SettingsPage from "./pages/SettingsPage";
+import VaultPage from "./pages/VaultPage";
+
+/** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
+function LegacyServiceRedirect() {
+  const { slug = "" } = useParams();
+  const params = new URLSearchParams(useLocation().search);
+  const tab = params.get("tab");
+  params.delete("tab");
+  const rest = params.toString();
+  return <Navigate to={`${servicePath(slug, tab)}${rest ? `?${rest}` : ""}`} replace />;
+}
+
+/** Keeps the query string and hash when an old path moves. */
+function KeepQueryRedirect({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${to}${search}${hash}`} replace />;
+}
 
 export default function App() {
   const { status, user } = useAuth();
@@ -27,17 +46,25 @@ export default function App() {
   return (
     <ThemeProvider enabled>
       <Wallpaper />
-      <Shell>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/s/:slug" element={<ServicePage />} />
-          <Route path="/proxmox" element={<ProxmoxPage />} />
-          <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
-          <Route path="/monitors" element={<MonitorsPage />} />
-          <Route path="/settings/*" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Shell>
+      <ServicesProvider>
+        <Shell>
+          <Routes>
+            <Route path="/" element={<KeepQueryRedirect to="/services" />} />
+            <Route path="/services" element={<ServicesPage />} />
+            <Route path="/services/:slug" element={<ServicePage />} />
+            <Route path="/services/:slug/:tab" element={<ServicePage />} />
+            <Route path="/status" element={<StatusPage />} />
+            <Route path="/vault" element={<VaultPage />} />
+            <Route path="/proxmox" element={<ProxmoxPage />} />
+            <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
+            <Route path="/settings/*" element={<SettingsPage />} />
+            {/* Old addresses keep working. */}
+            <Route path="/s/:slug" element={<LegacyServiceRedirect />} />
+            <Route path="/monitors" element={<KeepQueryRedirect to="/status" />} />
+            <Route path="*" element={<Navigate to="/services" replace />} />
+          </Routes>
+        </Shell>
+      </ServicesProvider>
     </ThemeProvider>
   );
 }

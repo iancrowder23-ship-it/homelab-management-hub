@@ -1,7 +1,9 @@
 """User administration (admin only) and per-user preferences."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -102,8 +104,28 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), a
     audit(db, admin, "user.delete", name, request=request)
 
 
+class PreferencesIn(BaseModel):
+    """Per-user UI state. Every key is optional; the ones sent are merged into what's stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Services starred for the sidebar, in the order they were pinned.
+    pinned: list[int] | None = Field(default=None, max_length=500)
+    # Group id (as a string, since JSON keys are strings) -> collapsed. Overrides the group's
+    # shared `collapsed` default for this user.
+    collapsed_groups: dict[str, bool] | None = None
+    services_view: Literal["grid", "list"] | None = None
+    services_sort: Literal["manual", "name", "status"] | None = None
+    hide_header_widgets: bool | None = None
+
+
 @router.put("/me/preferences")
-def update_preferences(prefs: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    user.preferences = {**(user.preferences or {}), **prefs}
+def update_preferences(prefs: PreferencesIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    changes = prefs.model_dump(exclude_unset=True)
+    if "pinned" in changes:
+        changes["pinned"] = list(dict.fromkeys(changes["pinned"] or []))  # drop duplicates, keep order
+    if "collapsed_groups" in changes:
+        changes["collapsed_groups"] = {k: v for k, v in (changes["collapsed_groups"] or {}).items() if k.isdigit()}
+    user.preferences = {**(user.preferences or {}), **changes}
     db.commit()
     return user.preferences
