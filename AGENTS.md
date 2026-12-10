@@ -1,6 +1,6 @@
 # Rules for agents working on Homelab Hub
 
-These are standing requirements. Read README.md for layout and setup.
+These are standing requirements. Read README.md for setup and docs/ARCHITECTURE.md for how everything works; keep ARCHITECTURE.md accurate when you change behaviour.
 
 ## Product
 - Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must work on its own with `docker compose up -d` (prebuilt GHCR images, no `.env`, no source checkout). `docker-compose.build.yml` builds from source; CI (`.github/workflows/ci.yml`) must stay green.

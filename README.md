@@ -5,6 +5,8 @@ A self-hosted portal for a Proxmox homelab: a Homepage-style dashboard, a "site"
 power actions, web console). Multi-user with mandatory TOTP 2FA. Built to live **inside your
 tailnet only**.
 
+**How it works:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for every component, data flow, API route and design decision.
+
 | Layer    | Choice                                                                 |
 |----------|------------------------------------------------------------------------|
 | Backend  | FastAPI, SQLAlchemy 2, Alembic, Postgres 16                            |
@@ -103,9 +105,17 @@ vault falls back to a legacy copy method on plain HTTP).
 
 Settings → Proxmox → Add. Two auth modes:
 
-- **API token** (recommended): Datacenter → Permissions → API Tokens. For full day-to-day
-  control give the token (or its user, with privilege separation off) the `PVEVMAdmin` role on `/`
-  plus `Sys.Audit`; `PVEAuditor` is enough for read-only. Example: `root@pam!hub`.
+- **API token** (recommended). On the Proxmox host:
+
+  ```bash
+  pveum role add HomelabHub -privs "VM.Audit VM.PowerMgmt VM.Console Sys.Audit Datastore.Audit"
+  pveum user add hub@pve --comment "Homelab Hub"
+  pveum aclmod / -user hub@pve -role HomelabHub
+  pveum user token add hub@pve hub --privsep 0     # prints the secret once
+  ```
+
+  Token ID `hub@pve!hub`. With privilege separation on, assign the role to the token itself.
+  Read-only: use `PVEAuditor` instead.
 - **User + password**: a dedicated user such as `hub@pve`. Some PVE versions only accept
   ticket (password) auth for the console websocket; use this mode if the console says so.
 
