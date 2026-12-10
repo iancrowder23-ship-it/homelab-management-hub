@@ -111,7 +111,10 @@ def main() -> None:
     assert res["status"] == "up", res
     tcp = call("POST", "/api/monitors", {"name": "db", "type": "tcp", "target": "db:5432"}, expect=201)
     assert call("POST", f"/api/monitors/{tcp['id']}/run")["status"] == "up"
-    step("HTTP and TCP monitors report up")
+    ping = call("POST", "/api/monitors", {"name": "loopback", "type": "ping", "target": "127.0.0.1"}, expect=201)
+    res = call("POST", f"/api/monitors/{ping['id']}/run")
+    assert res["status"] == "up", res
+    step("HTTP, TCP and ping monitors report up")
 
     types = call("GET", "/api/widgets/types")
     assert len(types) >= 20, len(types)

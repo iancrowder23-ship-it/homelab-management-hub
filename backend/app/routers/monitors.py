@@ -34,7 +34,7 @@ def monitor_out(m: Monitor) -> dict:
 
 class MonitorIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    type: str = Field(pattern=r"^(http|tcp|tls|domain)$")
+    type: str = Field(pattern=r"^(http|tcp|tls|domain|ping)$")
     target: str = Field(min_length=1, max_length=1024)
     service_id: int | None = None
     interval_seconds: int = Field(default=60, ge=10, le=86400)

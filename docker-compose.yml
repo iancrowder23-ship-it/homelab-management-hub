@@ -51,6 +51,9 @@ services:
         condition: service_healthy
     volumes:
       - secrets:/secrets:ro
+    # Lets the non-root API send ICMP echo for ping monitors (Docker's default, made explicit).
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 15s

@@ -7,6 +7,7 @@ const HINTS: Record<string, string> = {
   tcp: "host:port, e.g. 10.0.0.5:22",
   tls: "host or host:port. Warns before the certificate expires.",
   domain: "Domain name. Checks DNS and registration expiry (via rdap.org).",
+  ping: "Host name or IP. Sends ICMP echo requests; warns on packet loss.",
 };
 
 interface Props {
@@ -32,6 +33,8 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     warn_days: Number(monitor?.config.warn_days ?? (monitor?.type === "domain" ? 30 : 14)),
     notify: monitor?.config.notify !== false,
     alert_after: Number(monitor?.config.alert_after ?? 2),
+    count: Number(monitor?.config.count ?? 3),
+    warn_ms: monitor?.config.warn_ms == null ? null : Number(monitor.config.warn_ms),
   });
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
@@ -43,6 +46,10 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
       if (!f.verify_tls) config.verify_tls = false;
     }
     if (f.type === "tls" || f.type === "domain") config.warn_days = f.warn_days;
+    if (f.type === "ping") {
+      config.count = f.count;
+      if (f.warn_ms) config.warn_ms = f.warn_ms;
+    }
     if (!f.notify) config.notify = false;
     if (f.alert_after !== 2) config.alert_after = Math.max(1, f.alert_after);
     const body = {
@@ -75,6 +82,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
             <select value={f.type} onChange={(e) => set("type", e.target.value)}>
               <option value="http">HTTP(S)</option>
               <option value="tcp">TCP port</option>
+              <option value="ping">Ping (ICMP)</option>
               <option value="tls">TLS certificate</option>
               <option value="domain">Domain</option>
             </select>
@@ -100,6 +108,12 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <label className="field">Expected status (optional)<input type="number" value={f.expected_status ?? ""} onChange={(e) => set("expected_status", e.target.value ? Number(e.target.value) : null)} /></label>
               <label className="field">Body must contain (optional)<input value={f.keyword} onChange={(e) => set("keyword", e.target.value)} /></label>
               <label className="check full"><input type="checkbox" checked={f.verify_tls} onChange={(e) => set("verify_tls", e.target.checked)} /> Verify TLS certificate</label>
+            </>
+          )}
+          {f.type === "ping" && (
+            <>
+              <label className="field">Packets per check<input type="number" min={1} max={10} value={f.count} onChange={(e) => set("count", Number(e.target.value))} /></label>
+              <label className="field">Warn above (ms, optional)<input type="number" value={f.warn_ms ?? ""} onChange={(e) => set("warn_ms", e.target.value ? Number(e.target.value) : null)} /></label>
             </>
           )}
           {(f.type === "tls" || f.type === "domain") && (
