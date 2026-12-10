@@ -1001,8 +1001,8 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 ## 19. Known limitations
 
-- **Not yet built:** webhooks/automations, per-user dashboards, scheduled automatic hub
-  backups.
+- **Not yet built:** everything in [ROADMAP.md](ROADMAP.md), including webhooks/automations,
+  per-user layouts and scheduled automatic hub backups.
 - Notifications are delivered once; a failed send is recorded on the channel but not
   retried.
 - Ping needs `net.ipv4.ping_group_range` (set in `docker-compose.yml`) or root; IPv6 targets

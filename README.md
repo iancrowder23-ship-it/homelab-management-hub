@@ -7,7 +7,7 @@ encrypted backups of the hub itself. Multi-user with mandatory TOTP 2FA. Built t
 tailnet only**.
 
 **How it works:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for every component, data flow, API route and design decision.
-**What's new:** see [CHANGELOG.md](CHANGELOG.md).
+**What's new:** see [CHANGELOG.md](CHANGELOG.md). **What's next:** see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 | Layer    | Choice                                                                 |
 |----------|------------------------------------------------------------------------|
@@ -261,5 +261,6 @@ frontend/
 
 ## Roadmap
 
-Per-user dashboards, scheduled automatic hub backups, webhooks and automations, more
-integrations.
+See [docs/ROADMAP.md](docs/ROADMAP.md): navigation and the Services page, services as full
+sites, Grafana and Prometheus integration, finishing existing features, add-ons, and a final
+polish pass.
