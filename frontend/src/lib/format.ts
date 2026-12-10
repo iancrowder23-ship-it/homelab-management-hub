@@ -29,6 +29,8 @@ export function formatValue(value: unknown, fmt: string): string {
       return formatBytes(value, true);
     case "percent":
       return `${value.toFixed(value < 10 ? 1 : 0)}%`;
+    case "ratio": // 0..1
+      return `${(value * 100).toFixed(value < 1 ? 1 : 0)}%`;
     case "duration_s":
       return formatDuration(value);
     default:

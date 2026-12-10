@@ -7,6 +7,7 @@ const HINTS: Record<string, string> = {
   tcp: "host:port, e.g. 10.0.0.5:22",
   tls: "host or host:port. Warns before the certificate expires.",
   domain: "Domain name. Checks DNS and registration expiry (via rdap.org).",
+  ping: "Host name or IP. Sends ICMP echo requests; warns on packet loss.",
 };
 
 interface Props {
@@ -30,6 +31,10 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     keyword: String(monitor?.config.keyword ?? ""),
     verify_tls: monitor?.config.verify_tls !== false,
     warn_days: Number(monitor?.config.warn_days ?? (monitor?.type === "domain" ? 30 : 14)),
+    notify: monitor?.config.notify !== false,
+    alert_after: Number(monitor?.config.alert_after ?? 2),
+    count: Number(monitor?.config.count ?? 3),
+    warn_ms: monitor?.config.warn_ms == null ? null : Number(monitor.config.warn_ms),
   });
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
@@ -41,6 +46,12 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
       if (!f.verify_tls) config.verify_tls = false;
     }
     if (f.type === "tls" || f.type === "domain") config.warn_days = f.warn_days;
+    if (f.type === "ping") {
+      config.count = f.count;
+      if (f.warn_ms) config.warn_ms = f.warn_ms;
+    }
+    if (!f.notify) config.notify = false;
+    if (f.alert_after !== 2) config.alert_after = Math.max(1, f.alert_after);
     const body = {
       name: f.name, type: f.type, target: f.target, service_id: f.service_id,
       interval_seconds: f.interval_seconds, timeout_seconds: f.timeout_seconds,
@@ -71,6 +82,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
             <select value={f.type} onChange={(e) => set("type", e.target.value)}>
               <option value="http">HTTP(S)</option>
               <option value="tcp">TCP port</option>
+              <option value="ping">Ping (ICMP)</option>
               <option value="tls">TLS certificate</option>
               <option value="domain">Domain</option>
             </select>
@@ -98,8 +110,21 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <label className="check full"><input type="checkbox" checked={f.verify_tls} onChange={(e) => set("verify_tls", e.target.checked)} /> Verify TLS certificate</label>
             </>
           )}
+          {f.type === "ping" && (
+            <>
+              <label className="field">Packets per check<input type="number" min={1} max={10} value={f.count} onChange={(e) => set("count", Number(e.target.value))} /></label>
+              <label className="field">Warn above (ms, optional)<input type="number" value={f.warn_ms ?? ""} onChange={(e) => set("warn_ms", e.target.value ? Number(e.target.value) : null)} /></label>
+            </>
+          )}
           {(f.type === "tls" || f.type === "domain") && (
             <label className="field">Warn when fewer days left<input type="number" value={f.warn_days} onChange={(e) => set("warn_days", Number(e.target.value))} /></label>
+          )}
+          <label className="check"><input type="checkbox" checked={f.notify} onChange={(e) => set("notify", e.target.checked)} /> Send alerts</label>
+          {f.notify && (
+            <label className="field">
+              Alert after (results in a row)
+              <input type="number" min={1} max={20} value={f.alert_after} onChange={(e) => set("alert_after", Number(e.target.value))} />
+            </label>
           )}
           <label className="check full"><input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} /> Enabled</label>
         </div>

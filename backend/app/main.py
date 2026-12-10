@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -5,14 +6,28 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .config import settings
+from .keys import finish_pending_rotation
 from .monitoring import MonitorRunner
-from .routers import auth, docs, monitors, proxmox, services, settings as settings_router, users, vault, widgets
+from .routers import (
+    auth,
+    backup,
+    docs,
+    monitors,
+    notifications,
+    proxmox,
+    services,
+    settings as settings_router,
+    users,
+    vault,
+    widgets,
+)
 
 logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await asyncio.to_thread(finish_pending_rotation)
     runner = MonitorRunner()
     runner.start()
     yield
@@ -39,5 +54,5 @@ def health():
     return {"ok": True}
 
 
-for module in (auth, users, services, docs, vault, widgets, monitors, proxmox, settings_router):
+for module in (auth, backup, users, services, docs, vault, widgets, monitors, notifications, proxmox, settings_router):
     app.include_router(module.router, prefix="/api")

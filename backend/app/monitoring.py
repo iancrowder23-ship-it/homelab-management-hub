@@ -6,6 +6,8 @@ Types:
   tcp     connect to host:port.
   tls     certificate expiry for host[:port]; warn under config.warn_days (default 14).
   domain  DNS resolves + registration expiry via RDAP (rdap.org); warn under warn_days (default 30).
+  ping    ICMP echo (config.count packets, default 3); down if none answer, warn on any loss
+          or when the average is above config.warn_ms.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import logging
 import random
 import socket
 import ssl
+import struct
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,6 +29,7 @@ from sqlalchemy import delete, select
 from .config import settings
 from .db import SessionLocal
 from .models import Monitor, MonitorResult
+from .notify import Event, dispatch
 
 log = logging.getLogger("hub.monitor")
 
@@ -131,7 +135,84 @@ async def check_domain(m: Snapshot) -> Result:
     return Result(status, latency, f"{dns_msg}; registration expires in {days} days ({expires:%Y-%m-%d})")
 
 
-CHECKS = {"http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain}
+def _open_icmp(family: int) -> tuple[socket.socket, bool]:
+    """An ICMP socket and whether it is raw. Unprivileged "ping sockets" (SOCK_DGRAM) need the
+    process's group inside net.ipv4.ping_group_range, which Docker allows by default; raw
+    sockets are the fallback when running as root."""
+    proto = socket.IPPROTO_ICMP if family == socket.AF_INET else socket.IPPROTO_ICMPV6
+    try:
+        return socket.socket(family, socket.SOCK_DGRAM, proto), False
+    except PermissionError:
+        try:
+            return socket.socket(family, socket.SOCK_RAW, proto), True
+        except PermissionError as exc:
+            raise PermissionError("ICMP not permitted here (allow it with net.ipv4.ping_group_range)") from exc
+
+
+def _icmp_checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    total = (total >> 16) + (total & 0xFFFF)
+    total += total >> 16
+    return ~total & 0xFFFF
+
+
+async def _ping_once(loop, sock: socket.socket, raw: bool, family: int, addr: str, ident: int, seq: int, wait: float) -> float | None:
+    echo_req, echo_rep = (8, 0) if family == socket.AF_INET else (128, 129)
+    payload = struct.pack("!d", time.time()) + b"homelab-hub"
+    header = struct.pack("!BBHHH", echo_req, 0, 0, ident, seq)
+    if raw and family == socket.AF_INET:  # the kernel fills in checksums for ping sockets and ICMPv6
+        header = struct.pack("!BBHHH", echo_req, 0, _icmp_checksum(header + payload), ident, seq)
+    start = time.perf_counter()
+    # Plain sendto: uvloop has no sock_sendto, and a single echo request never blocks.
+    sock.sendto(header + payload, (addr, 0))
+    deadline = start + wait
+    while (left := deadline - time.perf_counter()) > 0:
+        try:
+            data = await asyncio.wait_for(loop.sock_recv(sock, 2048), left)
+        except TimeoutError:
+            return None
+        if raw and family == socket.AF_INET:
+            data = data[(data[0] & 0x0F) * 4 :]  # strip the IPv4 header
+        if len(data) >= 8:
+            rtype, _, _, rid, rseq = struct.unpack("!BBHHH", data[:8])
+            # Ping sockets rewrite the identifier, so only raw sockets can match on it.
+            if rtype == echo_rep and rseq == seq and (not raw or rid == ident):
+                return (time.perf_counter() - start) * 1000
+    return None
+
+
+async def check_ping(m: Snapshot) -> Result:
+    host = _host_port(m.target, 0)[0].strip("[]")
+    count = max(1, min(int(m.config.get("count", 3)), 10))
+    loop = asyncio.get_running_loop()
+    infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_DGRAM), m.timeout)
+    family, addr = infos[0][0], infos[0][4][0]
+    sock, raw = _open_icmp(family)
+    sock.setblocking(False)
+    wait = max(1.0, min(3.0, m.timeout / count))
+    times: list[float] = []
+    try:
+        for seq in range(1, count + 1):
+            rtt = await _ping_once(loop, sock, raw, family, addr, (m.id * 7919) & 0xFFFF, seq, wait)
+            if rtt is not None:
+                times.append(rtt)
+            if seq < count:
+                await asyncio.sleep(0.2)
+    finally:
+        sock.close()
+    if not times:
+        return Result("down", None, f"no reply from {addr} ({count} sent)")
+    avg = sum(times) / len(times)
+    warn_ms = m.config.get("warn_ms")
+    lost = count - len(times)
+    status = "warn" if lost or (warn_ms and avg > float(warn_ms)) else "up"
+    loss = f", {lost * 100 // count}% loss" if lost else ""
+    return Result(status, round(avg), f"{len(times)}/{count} replies from {addr}, avg {avg:.1f} ms{loss}")
+
+
+CHECKS = {"http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping}
 
 
 async def run_check(m: Snapshot) -> Result:
@@ -150,17 +231,52 @@ def snapshot(m: Monitor) -> Snapshot:
     return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {})
 
 
+DEFAULT_ALERT_AFTER = 2  # consecutive results before a state change is notified
+
+
+def alert_for(m: Monitor, res: Result) -> Event | None:
+    """Update the monitor's alert bookkeeping for a new result; return an event to send.
+
+    A change is notified once the new status has been seen ``alert_after`` times in a row
+    (monitor config, default 2), so a single dropped packet doesn't page anyone. ``up`` is
+    only announced as a recovery after a down/warn alert. The first state a new monitor
+    settles into is recorded silently unless it is a problem.
+    """
+    m.consecutive = (m.consecutive or 0) + 1 if res.status == m.status else 1
+    cfg = m.config or {}
+    threshold = max(1, int(cfg.get("alert_after", DEFAULT_ALERT_AFTER)))
+    if res.status == m.alert_state or m.consecutive < threshold:
+        return None
+    previous, m.alert_state = m.alert_state, res.status
+    if cfg.get("notify") is False or (res.status == "up" and previous in (None, "up")):
+        return None
+    where = f" ({m.service.name})" if m.service else ""
+    titles = {"down": f"{m.name} is down", "warn": f"{m.name}: warning", "up": f"{m.name} recovered"}
+    return Event(
+        kind=f"monitor.{res.status}",
+        title=titles[res.status] + where,
+        message=f"{m.type.upper()} {m.target}: {res.message or res.status}",
+        severity={"down": "bad", "warn": "warn", "up": "good"}[res.status],
+        path=f"/s/{m.service.slug}" if m.service else "/monitors",
+        data={"monitor_id": m.id, "name": m.name, "target": m.target, "status": res.status, "previous": previous,
+              "latency_ms": res.latency_ms},
+    )
+
+
 def save_result(monitor_id: int, res: Result) -> None:
     now = datetime.now(UTC)
     with SessionLocal() as db:
         m = db.get(Monitor, monitor_id)
         if not m:
             return
+        event = alert_for(m, res)
         m.status, m.last_latency_ms, m.last_message, m.last_checked = res.status, res.latency_ms, res.message, now
         db.add(MonitorResult(monitor_id=monitor_id, checked_at=now, status=res.status, latency_ms=res.latency_ms, message=res.message))
         if random.random() < 0.02:  # occasional pruning keeps 7 days of history
             db.execute(delete(MonitorResult).where(MonitorResult.checked_at < now - timedelta(days=7)))
         db.commit()
+    if event:
+        dispatch(event)
 
 
 def _due() -> list[Snapshot]:

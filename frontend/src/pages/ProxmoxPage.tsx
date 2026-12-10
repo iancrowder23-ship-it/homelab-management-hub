@@ -6,8 +6,11 @@ import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Empty, Meter, errMsg, usePoll } from "../components/common";
 import { GuestActions } from "../components/GuestPanel";
+import { BackupsView, StorageView, TasksView } from "../components/ProxmoxViews";
 
 type Filter = "all" | "running" | "stopped" | "lxc" | "qemu";
+type View = "guests" | "storage" | "backups" | "tasks";
+const VIEWS: Record<View, string> = { guests: "Guests", storage: "Storage", backups: "Backups", tasks: "Tasks" };
 
 function NodeCard({ conn, node }: { conn: PveConnectionResources; node: PveResource }) {
   const { user } = useAuth();
@@ -36,6 +39,11 @@ export default function ProxmoxPage() {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
+  const [view, setView] = useState<View>(() => (new URLSearchParams(location.search).get("view") as View) || "guests");
+  const pickView = (v: View) => {
+    setView(v);
+    history.replaceState(null, "", v === "guests" ? location.pathname : `?view=${v}`);
+  };
 
   const load = () =>
     api.get<{ connections: PveConnectionResources[] }>("/proxmox/resources")
@@ -69,17 +77,30 @@ export default function ProxmoxPage() {
       <div className="page-head">
         <h1>Proxmox</h1>
         <span className="pill">{running} / {allGuests.length} running</span>
-        <div className="grow" />
-        <input placeholder="Filter guests…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
         <div className="segmented">
-          {(["all", "running", "stopped", "lxc", "qemu"] as Filter[]).map((f) => (
-            <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{f === "qemu" ? "VMs" : f === "lxc" ? "LXC" : f[0].toUpperCase() + f.slice(1)}</button>
+          {(Object.keys(VIEWS) as View[]).map((v) => (
+            <button key={v} className={view === v ? "on" : ""} onClick={() => pickView(v)}>{VIEWS[v]}</button>
           ))}
         </div>
-        <button className="icon" title="Refresh" onClick={load}><RefreshCw /></button>
+        <div className="grow" />
+        {view === "guests" && (
+          <>
+            <input placeholder="Filter guests…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
+            <div className="segmented">
+              {(["all", "running", "stopped", "lxc", "qemu"] as Filter[]).map((f) => (
+                <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{f === "qemu" ? "VMs" : f === "lxc" ? "LXC" : f[0].toUpperCase() + f.slice(1)}</button>
+              ))}
+            </div>
+            <button className="icon" title="Refresh" onClick={load}><RefreshCw /></button>
+          </>
+        )}
       </div>
 
-      {data.map((conn) => (
+      {view === "storage" && <StorageView data={data} />}
+      {view === "backups" && <BackupsView data={data} />}
+      {view === "tasks" && <TasksView data={data} />}
+
+      {view === "guests" && data.map((conn) => (
         <section key={conn.id} style={{ marginBottom: 24 }}>
           {conn.error && <div className="glass panel error-text">{conn.name}: {conn.error}</div>}
           <div className="cards" style={{ "--cols": 3, marginBottom: 16 } as CSSProperties}>
@@ -123,7 +144,7 @@ export default function ProxmoxPage() {
                       </td>
                       <td className="subtle">{on ? formatDuration(g.uptime ?? 0) : ""}</td>
                       <td style={{ textAlign: "right" }}>
-                        {!g.template && <GuestActions link={link} status={g.status} name={g.name ?? String(g.vmid)} onDone={load} />}
+                        {!g.template && <GuestActions link={link} status={g.status} name={g.name ?? String(g.vmid)} onDone={load} withBackup />}
                       </td>
                     </tr>
                   );

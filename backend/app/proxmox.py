@@ -64,6 +64,10 @@ def forget_ticket(conn_id: int) -> None:
     _TICKETS.pop(conn_id, None)
 
 
+def forget_all_tickets() -> None:
+    _TICKETS.clear()
+
+
 def ssl_context(verify: bool) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
     if not verify:

@@ -46,8 +46,10 @@ For installation, see the [README](../README.md); for the rules agents must foll
                      ┌─────────────────────────────────┼────────────────────────────┐
                      ▼                                 ▼                            ▼
               Proxmox VE :8006                Sonarr, Jellyfin,            Monitored hosts
-              (inventory, power,              Pi-hole... (widget           (HTTP/TCP/TLS/
-               termproxy console)              data)                        domain checks)
+              (inventory, power,              Pi-hole... (widget           (HTTP/TCP/ping/
+               backups, consoles)              data)                        TLS/domain checks)
+
+  api also sends alerts to notification channels (ntfy, Discord, email, webhooks, …).
 ```
 
 - The **browser** only ever talks to the `web` container. It never contacts Proxmox or
@@ -55,7 +57,8 @@ For installation, see the [README](../README.md); for the rules agents must foll
 - **`web`** (nginx) serves the compiled React app and forwards everything under `/api/`
   (including WebSockets for the console) to `api`.
 - **`api`** (FastAPI) holds all logic: auth, CRUD, encryption, widget fetching, the
-  Proxmox client, and a background scheduler that runs health checks.
+  Proxmox client, notifications, backup/restore, and a background scheduler that runs
+  health checks.
 - **`db`** (Postgres) stores everything. Secrets in it are encrypted (section 6).
 
 **Why this shape:** one backend that owns every outbound connection keeps secrets
@@ -117,6 +120,7 @@ port), which the console's origin check relies on, and passes an upstream
 | `db_password` | 48 hex chars | 0644 | Postgres password (must be readable by the postgres user, uid 70) |
 | `secret_key` | 64 hex chars | 0600 | signing session cookies (HS256 JWT) |
 | `vault_key` | base64 of 32 random bytes | 0600 | AES-256-GCM key for all encrypted data — the **recovery key** |
+| `vault_key.new` | same | 0600 | only exists while a key rotation is in progress (see §6) |
 
 Files are written atomically (temp file + rename) and **never overwritten** if they already
 contain a value. That is what makes restarts and image updates safe: the CI pipeline
@@ -124,7 +128,8 @@ checks that a `down`/`up` cycle prints "secrets already present".
 
 The API image creates `/secrets` owned by uid 10001 (`hub`). A brand-new named volume
 copies that ownership the first time it is mounted, which is how the non-root `init`
-container can write into it.
+container can write into it. The `api` container mounts the volume read-write (only `db`
+mounts it read-only) because key rotation replaces `vault_key`.
 
 ### Runtime settings — [`app/config.py`](../backend/app/config.py)
 
@@ -264,10 +269,10 @@ Admins cannot demote, disable or delete themselves (prevents locking the hub out
 Code: [`app/crypto.py`](../backend/app/crypto.py).
 
 - **Algorithm:** AES-256-GCM (authenticated encryption) from `cryptography`.
-- **Key:** `vault_key` (32 bytes). Loaded once at import; the app refuses to start if it
-  doesn't decode to exactly 32 bytes.
-- **Format:** `v1:` + base64(12-byte random nonce ‖ ciphertext+tag). The `v1` prefix
-  leaves room for key rotation or algorithm changes later.
+- **Key:** `vault_key` (32 bytes). The app refuses to start if it doesn't decode to exactly
+  32 bytes. Keys live in a `Keyring`: new data is encrypted with the primary key, and
+  decryption tries each key in turn (normally there is only one).
+- **Format:** `v1:` + base64(12-byte random nonce ‖ ciphertext+tag).
 - **Purpose binding:** every call passes a purpose string used as GCM associated data:
 
 | Purpose | What it protects | Column |
@@ -276,6 +281,11 @@ Code: [`app/crypto.py`](../backend/app/crypto.py).
 | `vault` | vault item payloads | `vault_items.encrypted_value` |
 | `widget` | widget API keys / passwords | `widgets.secret_config_enc` |
 | `proxmox` | Proxmox token secret / password | `proxmox_connections.secret_enc` |
+| `notification` | notification channel secrets (tokens, webhook URLs, SMTP password) | `notification_channels.secret_config_enc` |
+
+  The list of encrypted columns lives in `ENCRYPTED_COLUMNS` in
+  [`app/keys.py`](../backend/app/keys.py); rotation and restore both walk it, so a new
+  encrypted column must be added there.
 
   *Why:* a ciphertext copied from one column to another fails to decrypt, so a bug or an
   attacker with write access can't, say, swap a vault blob into the Proxmox password field
@@ -285,12 +295,30 @@ Code: [`app/crypto.py`](../backend/app/crypto.py).
 database backup plus this key restores every secret. Losing it means those secrets are
 gone (passwords and sessions still work, since those are hashed/signed, not encrypted).
 
+### Key rotation — [`app/keys.py`](../backend/app/keys.py)
+
+`POST /auth/recovery-key/rotate` (admin, password + TOTP) generates a new key and:
+
+1. writes it to `vault_key.new`;
+2. in one transaction, locks every table in `ENCRYPTED_COLUMNS` (`EXCLUSIVE` mode, so
+   reads continue but writers wait), decrypts each value with the old key and re-encrypts
+   it with the new one, then commits;
+3. atomically renames `vault_key.new` over `vault_key` and drops the old key from the
+   keyring.
+
+If the process dies between 1 and 3, the next start sees `vault_key.new`, loads both keys
+and finishes the job (`finish_pending_rotation`, run before the monitor scheduler starts);
+re-encrypting is idempotent because decryption accepts either key. A failure before the
+commit rolls back and discards `vault_key.new`. Rotation is refused when the key comes from
+the `VAULT_KEY` environment variable, since the hub can't rewrite that.
+
 ---
 
 ## 7. Data model
 
 Code: [`app/models.py`](../backend/app/models.py); migration
-[`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py).
+[`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py) and
+[`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py).
 
 ```
 users ─┐
@@ -302,6 +330,7 @@ proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard 
  (optional link)            └─< monitors ─< monitor_results
                                  (service_id NULL = standalone monitor)
 app_settings (key → JSONB)
+notification_channels
 ```
 
 | Table | Key columns | Notes |
@@ -312,10 +341,11 @@ app_settings (key → JSONB)
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
 | `vault_items` | service_id, type (password/totp/note), name, encrypted_value | everything but name/type is inside the ciphertext |
 | `widgets` | service_id?, type, title, area (card/header), config (JSONB), secret_config_enc, position | |
-| `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message | latest result denormalised for fast dashboards |
+| `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message, consecutive, alert_state | latest result denormalised for fast dashboards; `consecutive`/`alert_state` drive alerting (§12) |
 | `monitor_results` | monitor_id, checked_at, status, latency_ms, message | 7-day history, indexed on (monitor_id, checked_at) |
 | `proxmox_connections` | name, base_url, auth_mode, token_id, username, secret_enc, verify_tls | |
-| `app_settings` | key, value (JSONB) | currently `appearance` |
+| `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL) |
+| `notification_channels` | name, type, config (JSONB), secret_config_enc, events (JSONB list), enabled, last_sent_at, last_error | |
 | `audit_log` | user_id, action, target, detail (JSONB), ip, created_at | |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
@@ -436,14 +466,25 @@ WidgetDef(
 ```
 
 - **Paths** are dotted: the first segment is the request id, the rest walks the JSON;
-  numeric segments index lists (`endpoints.0.Snapshots.0.RunningContainerCount`).
-- **Functions:** `value`, `count` (list length), `sum:<field>`, `count_where:<field>=<value>`
-  (value coerced to bool/number when it looks like one).
+  numeric segments index lists (`endpoints.0.Snapshots.0.RunningContainerCount`), negative
+  ones count from the end, and `*` maps over every list item or dict value
+  (`routers.*.status`).
+- **Functions:** `value`, `count` (list length, or number of keys of an object),
+  `sum[:<field>]`, `avg[:<field>]`, `count_where:<field>=<value>` (empty field compares the
+  item itself; value coerced to bool/number when it looks like one) and
+  `first_where:<field>=<value>:<path>`.
 - **Formats** (applied in the browser): `number` (compact above 10 000), `text`, `bytes`,
-  `bytes_per_sec`, `percent`, `duration_s`.
-- **Auth styles:** `none`, `header`, `query`, `bearer`, `basic`, plus two login flows:
+  `bytes_per_sec`, `percent`, `ratio` (0–1 shown as a percentage), `duration_s`.
+- **Requests** are a path, or `{path, method, json}` for APIs that need a POST body.
+  Paths are templates: `{field}` is filled from the widget's settings (URL-quoted; a
+  missing value is a clear error), and `defaults` on the definition supply optional ones.
+- **Auth styles:** `none`, `header` (optionally a `template` such as `Token {key}`, or
+  `optional`), `query`, `bearer`, `basic` (optionally `optional`), plus login flows:
   `pihole6` (POST `/api/auth` → `X-FTL-SID`, session deleted afterwards because Pi-hole
-  limits sessions) and `npm` (POST `/api/tokens` → bearer).
+  limits sessions), `npm` (POST `/api/tokens` → bearer), `qbittorrent` (form login → `SID`
+  cookie), `transmission` (fetches the `X-Transmission-Session-Id` from the 409 reply) and
+  `unifi` (UniFi OS login → cookie + CSRF token, falling back to the classic controller
+  login; the right API prefix is exposed to paths as `{_prefix}`).
 
 *Why declarative:* Homepage supports dozens of apps; writing a Python class per app would
 be a lot of near-identical code. With definitions, adding an app is ~10 lines, and the
@@ -452,7 +493,10 @@ frontend change is needed.
 
 **Built-ins:** Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr, Overseerr/Jellyseerr,
 Jellyfin, Emby, Plex, Tautulli, Immich, SABnzbd, Pi-hole v6, AdGuard Home, Nginx Proxy
-Manager, Portainer, Home Assistant, Speedtest Tracker, Custom API, Proxmox summary,
+Manager, Portainer, Home Assistant, Speedtest Tracker, qBittorrent, Transmission, UniFi
+Network, Traefik, Gluetun, Uptime Kuma (status page), Healthchecks.io, Prometheus, Glances,
+Scrutiny, changedetection.io, Proxmox Backup Server, TrueNAS, Nextcloud, Syncthing,
+Paperless-ngx, Frigate, Miniflux, Custom API, Proxmox summary,
 Monitor summary, Clock, Web search, Markdown, Iframe.
 
 **Custom API widget:** you give a full endpoint URL, optional method and headers (headers
@@ -488,9 +532,17 @@ Code: [`app/monitoring.py`](../backend/app/monitoring.py),
 | `tcp` | `host:port` | connection opens | — | `connected to host:port` |
 | `tls` | `host[:port]` (443) | certificate valid | expires in < `warn_days` (14) | days to expiry |
 | `domain` | domain | DNS resolves and registration not expired (RDAP via rdap.org) | expires in < `warn_days` (30) | DNS + days to expiry |
+| `ping` | host or IP | at least one ICMP echo reply | some packets lost, or average > `warn_ms` | loss and average RTT |
 
 Options live in `monitors.config`: `method`, `keyword`, `verify_tls` (http);
-`warn_days` (tls/domain). Every failure (exception, timeout, unknown type) becomes `down`
+`warn_days` (tls/domain); `count` (1–10, default 3) and `warn_ms` (ping); `alert_after` and
+`notify` (all types, see Alerting).
+
+**Ping without root:** the API runs as uid 10001. It opens an unprivileged ICMP socket
+(`SOCK_DGRAM`, `IPPROTO_ICMP`), which Linux allows for groups in
+`net.ipv4.ping_group_range`; `docker-compose.yml` sets that sysctl for the `api` container
+(namespaced, so the host is unaffected). Running as root it falls back to a raw socket.
+Without either, the check reports a clear "ICMP not permitted" message. Every failure (exception, timeout, unknown type) becomes `down`
 with a readable message, so the scheduler never crashes on one bad target.
 
 ### Scheduler
@@ -511,6 +563,30 @@ The trade-off is that you should run a single `api` replica (which is the defaul
 
 Editing a monitor clears `last_checked`, so the new settings are checked on the next tick.
 `POST /monitors/{id}/run` checks immediately.
+
+### Alerting and notifications
+
+Code: [`app/notify.py`](../backend/app/notify.py),
+[`routers/notifications.py`](../backend/app/routers/notifications.py),
+[`components/NotificationSettings.tsx`](../frontend/src/components/NotificationSettings.tsx).
+
+- Each result updates `monitors.consecutive` (how many results in a row had this status).
+  When a non-up status has held for `alert_after` results (default 2) and differs from
+  `alert_state`, a `monitor.down`/`monitor.warn` event fires and `alert_state` records it.
+  Coming back up only notifies (`monitor.up`) if an alert was sent, so flapping single
+  failures stay quiet. `notify: false` on a monitor silences it.
+- `audit()` also turns selected actions into events: `security` (lockouts after repeated
+  failed sign-ins, password/2FA/recovery-key changes, user and Proxmox-connection changes,
+  backup download/restore) and `proxmox` (power actions, backups, console sessions).
+- **Channels** (`notification_channels`, admin): ntfy, Gotify, Discord, Slack/Mattermost,
+  Telegram, webhook (JSON body, optional secret headers) and email (SMTP with STARTTLS,
+  TLS or plain). Their forms are generated from field definitions like widgets; secret
+  fields are encrypted with `purpose="notification"` and returned only as `secrets_set`.
+  Each channel subscribes to a list of event kinds.
+- Delivery happens on a small thread pool (4 workers) after the DB commit, so a slow
+  webhook never delays a check or a request. Each channel records `last_sent_at` or
+  `last_error`; **Test** sends a sample and returns the error inline.
+- `app_settings["notifications"].base_url` (the hub's own URL) turns event paths into links.
 
 ---
 
@@ -533,7 +609,8 @@ encrypted with `purpose="proxmox"`. Saving runs `GET /version` as a connection t
 | `password` | `Cookie: PVEAuthCookie=<ticket>` (+ `CSRFPreventionToken` on writes) | ticket from `/access/ticket`, cached 1 h (they last 2 h), dropped on 401 or when the connection is edited |
 
 Recommended privileges (see README): `VM.Audit`, `Sys.Audit`, `Datastore.Audit`,
-`VM.PowerMgmt`, `VM.Console` on `/`.
+`VM.PowerMgmt`, `VM.Console` on `/`, plus `VM.Backup` and `Datastore.AllocateSpace` for
+starting backups.
 
 TLS verification is off by default because Proxmox ships a self-signed certificate.
 
@@ -549,7 +626,25 @@ TLS verification is off by default because Proxmox ships a self-signed certifica
   `status/<action>`, returns the task UPID, and is audited. The UI asks for confirmation on
   stop/shutdown/reboot.
 - Node names are validated against `^[A-Za-z0-9.-]{1,64}$` and kinds against `lxc|qemu`
-  before they are put into a Proxmox URL.
+  before they are put into a Proxmox URL; storage ids and task UPIDs have their own
+  patterns, and VMIDs are integers in the route.
+
+### Storage, backups and tasks
+
+Code: [`components/ProxmoxViews.tsx`](../frontend/src/components/ProxmoxViews.tsx).
+
+- `GET /proxmox/{conn}/{node}/storage` → `nodes/{node}/storage` (usage, content types).
+- `GET …/storage/{storage}/backups[?vmid=]` → storage `content?content=backup`, newest first.
+  The Backups view reads every active backup-capable storage; the service page shows the
+  linked guest's backups.
+- `POST /proxmox/{conn}/{node}/{kind}/{vmid}/backup` (editor) → `vzdump` with the chosen
+  storage and mode (`snapshot`/`suspend`/`stop`), zstd compression and optional notes.
+  Returns the task UPID and is audited (`proxmox.backup`).
+- `GET /proxmox/{conn}/tasks` → `/cluster/tasks` (recent tasks of all nodes);
+  `GET /proxmox/{conn}/{node}/tasks/{upid}` → task status and log. The Tasks view polls
+  every 5 s; an open log polls every 2 s while the task runs.
+
+The page's view (Guests · Storage · Backups · Tasks) is kept in `?view=`.
 
 ### Console
 
@@ -584,10 +679,40 @@ WS /api/proxmox/…/console ──▶  check cookie: full session,
 - Some PVE versions reject API tokens on `vncwebsocket`; the hub then prints a hint to use
   password auth for that connection.
 
+### Graphical console (noVNC)
+
+VMs open on a **Display** view by default (with a **Serial** toggle for the text console):
+
+```
+Browser (noVNC)                         api                          Proxmox
+───────────────                         ───                          ───────
+POST …/qemu/<vmid>/vnc  ─────────────▶  admin check
+                                        POST …/vncproxy
+                                         websocket=1,
+                                         generate-password=1 ──────▶ {port, ticket, password}
+                        ◀── {session, password}
+                                        keeps {user, conn, path, port, ticket}
+                                        under session (single use, 30 s)
+WS /api/proxmox/vnc/<session> ───────▶  same user, admin, same Origin;
+  (subprotocol "binary")                session popped
+                                        WS …/vncwebsocket?port&vncticket ─▶
+◀──────────────── raw RFB bytes, relayed both ways ─────────────────────▶
+noVNC does the VNC handshake with the one-off password.
+```
+
+- The Proxmox ticket never reaches the browser; the password is a one-off VNC password for
+  that proxy session only (older PVE without `generate-password` uses the ticket, as the
+  Proxmox GUI does).
+- Sessions are audited as `proxmox.console` with `{"type": "vnc"}`.
+- noVNC is loaded on demand in its own chunk. It uses top-level `await`, so the frontend
+  builds for ES2022 (current Chrome, Firefox, Edge; Safari 15+).
+- Ctrl+Alt+Del and fullscreen buttons; the display scales to fit the window.
+
 ### Linking guests to services
 
 A service can store `{connection_id, node, kind, vmid}`. Its page then shows a live guest
-panel (status, CPU/RAM/disk meters, uptime) with the same power buttons and a console link.
+panel (status, CPU/RAM/disk meters, uptime) with the same power buttons and a console link,
+followed by that guest's backups and a **Back up now** button.
 
 ---
 
@@ -608,8 +733,33 @@ Code: [`routers/settings.py`](../backend/app/routers/settings.py).
   predictable beats tuned ranking here.
 - **Audit log** (`GET /audit`, admin): sign-ins and failures, setup, password/2FA changes,
   recovery-key views, user changes, service create/update/delete, vault create/update/
-  delete/reveal, Proxmox connection changes, power actions, console sessions. Each row
+  delete/reveal, Proxmox connection changes, power actions, backups, console sessions,
+  notification channel changes, hub backup downloads and restores, key rotations. Each row
   stores user, action, target, details and client IP.
+
+### Hub backup and restore
+
+Code: [`app/backup.py`](../backend/app/backup.py),
+[`routers/backup.py`](../backend/app/routers/backup.py),
+[`components/BackupSettings.tsx`](../frontend/src/components/BackupSettings.tsx).
+
+- **Download** (`POST /backup`, admin, password + TOTP, audited): a gzipped JSON document
+  `{"format": "homelab-hub-backup", "version": 1, "schema": <alembic revision>,
+  "created_at", "key_fingerprint", "tables": {…}}` with every table's rows. Monitor history
+  is included only when asked. Encrypted columns stay encrypted, so the file is only useful
+  together with the recovery key; `key_fingerprint` is a hash of the key (not the key) that
+  tells a restore which key the file needs.
+- **Inspect** (`POST /backup/inspect`): parses an upload and returns counts, schema,
+  creation time and whether the file was made with a different key.
+- **Restore** (`POST /backup/restore`, admin): the file is validated first (format, schema
+  not newer than this hub, and, if the key differs, that the supplied old recovery key
+  matches the fingerprint and actually decrypts it) so a bad file doesn't use up a TOTP
+  code. Then password + TOTP; then, in one transaction, every table is truncated and
+  refilled, values encrypted under an old key are re-encrypted with the current one, and
+  sequences are reset. Caches (widget data, Proxmox tickets) are cleared. If your account
+  exists in the backup you stay signed in (the TOTP replay counter is carried over);
+  otherwise you sign in again with the restored accounts.
+- nginx accepts request bodies up to 64 MB for restores.
 
 ---
 
@@ -626,7 +776,9 @@ src/
   lib/api.ts        fetch wrapper (same-origin cookies, CSRF header, error messages) + all types
   lib/format.ts     bytes, durations, percentages, "time ago"
   components/       Shell (sidebar, phone tab bar, ⌘K), QuickSearch, ServiceCard, ServiceEditor,
-                    WidgetView/WidgetEditor, MonitorEditor, GuestPanel, DocsPanel, VaultPanel, common
+                    WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
+                    ProxmoxViews (storage, backups, tasks), NotificationSettings, BackupSettings,
+                    DocsPanel, VaultPanel, common
   pages/            AuthScreen, Dashboard, ServicePage, ProxmoxPage, ConsolePage, MonitorsPage, SettingsPage
   styles.css        theme variables, glass surfaces, layout
 ```
@@ -714,6 +866,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/auth/password` | viewer | change own password (signs out other sessions) |
 | POST | `/auth/totp/reset` | viewer | password + code → re-enrol 2FA |
 | POST | `/auth/recovery-key` | admin | password + code → recovery key (audited) |
+| POST | `/auth/recovery-key/rotate` | admin | password + code → re-encrypt everything with a new key; returns it (audited) |
 
 ### Users
 
@@ -784,7 +937,29 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | GET | `/proxmox/resources` | viewer | nodes, guests, storage for all connections |
 | GET | `/proxmox/{conn}/{node}/{kind}/{vmid}` | viewer | status, config, 1 h RRD |
 | POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/action` | editor | power action (audited) |
+| POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/backup` | editor | start vzdump (audited) |
+| POST | `/proxmox/{conn}/{node}/qemu/{vmid}/vnc` | admin | create a single-use VNC session → `{session, password}` |
+| WS | `/proxmox/vnc/{session}` | admin | graphical console relay (audited) |
+| GET | `/proxmox/{conn}/tasks` (`?limit=`) | viewer | recent cluster tasks |
+| GET | `/proxmox/{conn}/{node}/tasks/{upid}` | viewer | task status + log |
+| GET | `/proxmox/{conn}/{node}/storage` | viewer | storages of a node |
+| GET | `/proxmox/{conn}/{node}/storage/{storage}/backups` (`?vmid=`) | viewer | backups on a storage |
 | WS | `/proxmox/{conn}/{node}/{kind}/{vmid}/console` | admin | terminal (audited); `kind=node` for host shell |
+
+### Notifications and backup
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/notifications/types` | admin | channel types + event kinds (drives the form) |
+| GET | `/notifications/channels` | admin | list (no secrets) |
+| POST | `/notifications/channels` | admin | create |
+| PUT | `/notifications/channels/{id}` | admin | update (blank secrets kept) |
+| DELETE | `/notifications/channels/{id}` | admin | delete |
+| POST | `/notifications/channels/{id}/test` | admin | send a test → `{ok, error}` |
+| GET/PUT | `/notifications/settings` | admin | hub base URL for links |
+| POST | `/backup` | admin | password + code → gzipped backup download (audited) |
+| POST | `/backup/inspect` | admin | summary of an uploaded backup |
+| POST | `/backup/restore` | admin | password + code (+ old recovery key) → restore (audited) |
 
 ### Settings, search, audit, health
 
@@ -813,21 +988,27 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | Declarative widgets | dozens of integrations with little code; auto-generated forms | complex APIs (multi-step, cookies) need a new auth type |
 | In-process scheduler | no extra worker container | run one `api` replica |
 | Polling instead of push | simple, cache-friendly | updates are up to 10–30 s old |
-| Proxied console | one login with 2FA, credentials stay server-side | depends on Proxmox's termproxy protocol |
+| Proxied consoles (text and VNC) | one login with 2FA, credentials stay server-side | depends on Proxmox's termproxy/vncproxy protocols |
+| JSON backups instead of `pg_dump` | no Postgres client tools in the image; restore can re-encrypt from an old key | only tables the hub knows about are covered |
 | Prebuilt GHCR images | paste one file and run; CI proves each image works | public images (the code is public anyway; no secrets are baked in) |
 
 ---
 
 ## 19. Known limitations
 
-- **Not yet built:** webhooks/automations, alerts/notifications for monitors, ICMP ping
-  checks, a graphical (noVNC) console for VMs, per-user dashboards, vault key rotation,
-  Proxmox storage/task/backup views, backup/restore from the UI.
+- **Not yet built:** webhooks/automations, per-user dashboards, scheduled automatic hub
+  backups.
+- Notifications are delivered once; a failed send is recorded on the channel but not
+  retried.
+- Ping needs `net.ipv4.ping_group_range` (set in `docker-compose.yml`) or root; IPv6 targets
+  need IPv6 inside the container.
+- Restoring a backup from a newer hub version is refused; upgrade first.
 - Login throttling is in memory and resets on API restart.
 - Widget API paths for some apps vary by version (Speedtest Tracker, Immich, Portainer);
   the error on the card says what failed.
 - The console's token auth depends on the PVE version; password mode is the fallback.
-- One `api` replica is assumed (scheduler, widget cache, throttle are per process).
+- One `api` replica is assumed (scheduler, widget cache, throttle and VNC sessions are per
+  process).
 - Domain monitors call the public `rdap.org` service with the domain name being checked.
 
 ---
@@ -846,8 +1027,12 @@ option + hint in `MonitorEditor.tsx`.
 in a dev environment, review the generated file, and commit both together.
 
 **Store a new kind of secret:** use `encrypt_str`/`encrypt_json` with a new purpose
-string; never return it from a list endpoint; add an explicit, audited reveal if users
+string and add the column to `ENCRYPTED_COLUMNS` in `app/keys.py` (key rotation and backup
+restore re-encrypt from that list); never return it from a list endpoint; add an explicit, audited reveal if users
 need to see it.
+
+**Add a notification channel type:** add a `ChannelType` (fields + a sender function) to
+`TYPES` in `app/notify.py`; the settings form is generated from it.
 
 **Add an API route:** put it in the matching router with a `require_role(...)` dependency;
 call it from the frontend through `lib/api.ts`; add a check to `scripts/smoke_test.py` so CI

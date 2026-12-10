@@ -2,6 +2,41 @@ from fastapi import Request
 from sqlalchemy.orm import Session
 
 from .models import AuditLog, User
+from .notify import Event, dispatch
+
+# Audit actions that are also sent to notification channels subscribed to "security".
+SECURITY_EVENTS = {
+    "auth.recovery_key_shown": "Recovery key viewed",
+    "auth.recovery_key_rotated": "Recovery key rotated",
+    "auth.totp_reset": "2FA re-enrolled",
+    "auth.password_changed": "Password changed",
+    "user.create": "User created",
+    "user.update": "User changed",
+    "user.delete": "User deleted",
+    "proxmox.connection_create": "Proxmox connection added",
+    "proxmox.connection_update": "Proxmox connection changed",
+    "proxmox.connection_delete": "Proxmox connection removed",
+    "backup.download": "Hub backup downloaded",
+    "backup.restore": "Hub restored from a backup",
+}
+# ... and to channels subscribed to "proxmox".
+PROXMOX_EVENTS = {
+    "proxmox.start": "started", "proxmox.stop": "force-stopped", "proxmox.shutdown": "shut down",
+    "proxmox.reboot": "rebooted", "proxmox.suspend": "suspended", "proxmox.resume": "resumed",
+    "proxmox.backup": "backup started", "proxmox.console": "console opened",
+}
+
+
+def _event_for(user: User | None, action: str, target: str | None, detail: dict, ip: str | None) -> Event | None:
+    who = user.username if user else "someone"
+    if action in SECURITY_EVENTS:
+        parts = [f"by {who}"] + ([target] if target else []) + ([f"from {ip}"] if ip else [])
+        return Event("security", SECURITY_EVENTS[action], " · ".join(parts), "warn", "/settings/audit",
+                     {"action": action, "user": who, "target": target, "ip": ip, "detail": detail})
+    if action in PROXMOX_EVENTS:
+        return Event("proxmox", f"Guest {target} {PROXMOX_EVENTS[action]}", f"by {who}", "info", "/proxmox",
+                     {"action": action, "user": who, "target": target, "detail": detail})
+    return None
 
 
 def audit(
@@ -13,14 +48,10 @@ def audit(
     request: Request | None = None,
     commit: bool = True,
 ) -> None:
-    db.add(
-        AuditLog(
-            user_id=user.id if user else None,
-            action=action,
-            target=target,
-            detail=detail or {},
-            ip=request.client.host if request and request.client else None,
-        )
-    )
+    ip = request.client.host if request and request.client else None
+    db.add(AuditLog(user_id=user.id if user else None, action=action, target=target, detail=detail or {}, ip=ip))
     if commit:
         db.commit()
+    event = _event_for(user, action, target, detail or {}, ip)
+    if event:
+        dispatch(event)

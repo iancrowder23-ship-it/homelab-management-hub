@@ -5,6 +5,9 @@ import contextlib
 import json
 import logging
 import re
+import secrets
+import time
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
@@ -34,6 +37,9 @@ router = APIRouter(prefix="/proxmox", tags=["proxmox"])
 log = logging.getLogger("hub.proxmox")
 
 NODE_RE = re.compile(r"^[A-Za-z0-9.-]{1,64}$")
+STORAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# UPID:<node>:<pid>:<pstart>:<starttime>:<type>:<id>:<user>:
+UPID_RE = re.compile(r"^UPID:[A-Za-z0-9.-]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[A-Za-z0-9_-]+:[^/\s:]*:[^/\s:]+:$")
 ACTIONS = ("start", "stop", "shutdown", "reboot", "suspend", "resume")
 
 
@@ -41,6 +47,19 @@ def _guest_path(node: str, kind: str, vmid: int) -> str:
     if not NODE_RE.match(node) or kind not in ("lxc", "qemu"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad node or guest type")
     return f"/nodes/{node}/{kind}/{vmid}"
+
+
+def _node(node: str) -> str:
+    if not NODE_RE.match(node):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad node name")
+    return node
+
+
+async def _pve(client: ProxmoxClient, method: str, path: str, **kw):
+    try:
+        return await client.request(method, path, **kw)
+    except ProxmoxError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
 
 async def _client(conn_id: int) -> ProxmoxClient:
@@ -141,7 +160,7 @@ async def resources(_: User = Depends(require_role("viewer"))):
     return {"connections": await asyncio.gather(*(cluster_resources(c) for c in conns))}
 
 
-@router.get("/{conn_id}/{node}/{kind}/{vmid}")
+@router.get("/{conn_id}/{node}/{kind}/{vmid:int}")
 async def guest_detail(conn_id: int, node: str, kind: str, vmid: int, _: User = Depends(require_role("viewer"))):
     path = _guest_path(node, kind, vmid)
     client = await _client(conn_id)
@@ -160,7 +179,7 @@ class ActionIn(BaseModel):
     action: str
 
 
-@router.post("/{conn_id}/{node}/{kind}/{vmid}/action")
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/action")
 async def guest_action(
     conn_id: int, node: str, kind: str, vmid: int, body: ActionIn, request: Request, user: User = Depends(require_role("editor"))
 ):
@@ -176,6 +195,75 @@ async def guest_action(
     def _audit():
         with SessionLocal() as db:
             audit(db, user, f"proxmox.{body.action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid}, request)
+
+    await run_in_threadpool(_audit)
+    return {"upid": upid}
+
+
+# --- storage, backups, tasks --------------------------------------------------------
+# Read-only views plus "back up now" (vzdump). Restoring and deleting backups, and storage
+# configuration, stay in the Proxmox UI on purpose.
+
+
+@router.get("/{conn_id}/tasks")
+async def cluster_tasks(conn_id: int, limit: int = 50, _: User = Depends(require_role("viewer"))):
+    """Recent and running tasks across the cluster, newest first."""
+    client = await _client(conn_id)
+    tasks = await _pve(client, "GET", "/cluster/tasks") or []
+    tasks.sort(key=lambda t: t.get("starttime", 0), reverse=True)
+    return tasks[: max(1, min(limit, 500))]
+
+
+@router.get("/{conn_id}/{node}/tasks/{upid}")
+async def task_detail(conn_id: int, node: str, upid: str, _: User = Depends(require_role("viewer"))):
+    if not UPID_RE.match(upid):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad task id")
+    client = await _client(conn_id)
+    base = f"/nodes/{_node(node)}/tasks/{quote(upid, safe='')}"
+    st, log_lines = await asyncio.gather(_pve(client, "GET", f"{base}/status"), _pve(client, "GET", f"{base}/log", params={"limit": 1000}))
+    return {"status": st, "log": [line.get("t", "") for line in log_lines or []]}
+
+
+@router.get("/{conn_id}/{node}/storage")
+async def node_storage(conn_id: int, node: str, _: User = Depends(require_role("viewer"))):
+    client = await _client(conn_id)
+    rows = await _pve(client, "GET", f"/nodes/{_node(node)}/storage") or []
+    return sorted(rows, key=lambda r: r.get("storage", ""))
+
+
+@router.get("/{conn_id}/{node}/storage/{storage}/backups")
+async def storage_backups(conn_id: int, node: str, storage: str, vmid: int | None = None, _: User = Depends(require_role("viewer"))):
+    if not STORAGE_RE.match(storage):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad storage name")
+    client = await _client(conn_id)
+    params: dict = {"content": "backup"}
+    if vmid is not None:
+        params["vmid"] = vmid
+    rows = await _pve(client, "GET", f"/nodes/{_node(node)}/storage/{storage}/content", params=params) or []
+    return sorted(rows, key=lambda r: r.get("ctime", 0), reverse=True)
+
+
+class BackupIn(BaseModel):
+    storage: str = Field(pattern=STORAGE_RE.pattern)
+    mode: str = Field(default="snapshot", pattern=r"^(snapshot|suspend|stop)$")
+    notes: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/backup")
+async def backup_now(
+    conn_id: int, node: str, kind: str, vmid: int, body: BackupIn, request: Request, user: User = Depends(require_role("editor"))
+):
+    """Start a vzdump of one guest (needs VM.Backup and Datastore.AllocateSpace in Proxmox)."""
+    _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    data = {"vmid": vmid, "storage": body.storage, "mode": body.mode, "compress": "zstd"}
+    if body.notes:
+        data["notes-template"] = body.notes.replace("\n", " ")
+    upid = await _pve(client, "POST", f"/nodes/{node}/vzdump", data=data)
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, "proxmox.backup", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid, "storage": body.storage, "mode": body.mode}, request)
 
     await run_in_threadpool(_audit)
     return {"upid": upid}
@@ -219,10 +307,11 @@ async def console(ws: WebSocket, conn_id: int, node: str, kind: str, vmid: int):
         upstream = await upstream_cm.__aenter__()
     except Exception as exc:  # noqa: BLE001
         log.warning("console %s failed: %s", target, exc)
-        await ws.send_text(f"\r\n\x1b[31mCould not open console: {exc}\x1b[0m\r\n")
-        if info.auth_mode == "token":
-            await ws.send_text("\x1b[33mTip: some PVE versions only allow consoles with password (ticket) auth.\x1b[0m\r\n")
-        await ws.close()
+        with contextlib.suppress(Exception):  # the browser may already have gone
+            await ws.send_text(f"\r\n\x1b[31mCould not open console: {exc}\x1b[0m\r\n")
+            if info.auth_mode == "token":
+                await ws.send_text("\x1b[33mTip: some PVE versions only allow consoles with password (ticket) auth.\x1b[0m\r\n")
+            await ws.close()
         return
 
     def _audit():
@@ -267,6 +356,110 @@ async def console(ws: WebSocket, conn_id: int, node: str, kind: str, vmid: int):
             exc = t.exception()
             if exc and not isinstance(exc, WebSocketDisconnect):
                 log.info("console %s closed: %s", target, exc)
+    finally:
+        await upstream_cm.__aexit__(None, None, None)
+        with contextlib.suppress(Exception):
+            await ws.close()
+
+
+# --- graphical (noVNC) console -----------------------------------------------------
+#
+# Two steps, so the Proxmox VNC ticket never reaches the browser:
+#   POST …/qemu/<vmid>/vnc   hub calls vncproxy (generate-password), keeps port + ticket under a
+#                            random single-use session id (30 s), returns {session, password}.
+#                            The password is a one-off VNC password for this session only.
+#   WS   /proxmox/vnc/<id>   hub opens vncwebsocket with the ticket and relays raw RFB bytes;
+#                            noVNC in the browser does the VNC handshake with the password.
+
+
+@dataclass
+class _VncSession:
+    user_id: int
+    conn_id: int
+    path: str  # /nodes/<node>/qemu/<vmid>
+    port: str
+    ticket: str
+    expires: float
+
+
+_VNC: dict[str, _VncSession] = {}
+VNC_SESSION_SECONDS = 30
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/vnc")
+async def vnc_session(conn_id: int, node: str, kind: str, vmid: int, user: User = Depends(require_role("admin"))):
+    if kind != "qemu":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "the graphical console is for VMs; containers use the text console")
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    data = await _pve(client, "POST", f"{path}/vncproxy", data={"websocket": 1, "generate-password": 1})
+    now = time.monotonic()
+    for sid in [k for k, v in _VNC.items() if v.expires < now]:
+        del _VNC[sid]
+    sid = secrets.token_urlsafe(24)
+    _VNC[sid] = _VncSession(user.id, conn_id, path, str(data["port"]), data["ticket"], now + VNC_SESSION_SECONDS)
+    # Older PVE versions without generate-password use the ticket itself as the VNC password.
+    return {"session": sid, "password": data.get("password") or data["ticket"]}
+
+
+@router.websocket("/vnc/{sid}")
+async def vnc_relay(ws: WebSocket, sid: str):
+    user = await run_in_threadpool(websocket_user, ws)
+    origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
+    session = _VNC.pop(sid, None)
+    if (
+        not user
+        or ROLE_RANK.get(user.role, -1) < ROLE_RANK["admin"]
+        or origin.split("://", 1)[-1] != host
+        or not session
+        or session.user_id != user.id
+        or session.expires < time.monotonic()
+    ):
+        await ws.close(code=4403)
+        return
+    requested = ws.headers.get("sec-websocket-protocol", "")
+    await ws.accept(subprotocol="binary" if "binary" in requested else None)
+
+    info = await run_in_threadpool(load_conn, session.conn_id)
+    if not info:
+        await ws.close(code=4404)
+        return
+    client = ProxmoxClient(info)
+    target = f"{session.conn_id}{session.path}"
+    try:
+        url = client.ws_url(f"{session.path}/vncwebsocket?port={session.port}&vncticket={quote(session.ticket, safe='')}")
+        headers = await client.auth_headers()
+        ssl_arg = ssl_context(info.verify_tls) if url.startswith("wss://") else None
+        upstream_cm = ws_connect(url, additional_headers=headers, subprotocols=["binary"], ssl=ssl_arg, max_size=None, open_timeout=10)
+        upstream = await upstream_cm.__aenter__()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("vnc %s failed: %s", target, exc)
+        await ws.close(code=4502, reason=str(exc)[:120])
+        return
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, "proxmox.console", target, {"type": "vnc"})
+
+    await run_in_threadpool(_audit)
+
+    async def pve_to_browser():
+        async for msg in upstream:
+            await ws.send_bytes(msg if isinstance(msg, bytes) else msg.encode())
+
+    async def browser_to_pve():
+        while True:
+            await upstream.send(await ws.receive_bytes())
+
+    tasks = [asyncio.create_task(t()) for t in (pve_to_browser, browser_to_pve)]
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in pending:
+            t.cancel()
+        for t in done:
+            exc = t.exception()
+            if exc and not isinstance(exc, WebSocketDisconnect):
+                log.info("vnc %s closed: %s", target, exc)
     finally:
         await upstream_cm.__aexit__(None, None, None)
         with contextlib.suppress(Exception):

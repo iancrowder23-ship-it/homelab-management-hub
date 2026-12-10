@@ -27,7 +27,29 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** POST that returns a file; saves it with the server's filename. */
+async function download(path: string, body: unknown): Promise<void> {
+  const res = await fetch(`/api${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "X-Requested-With": "homelab-hub", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, typeof data?.detail === "string" ? data.detail : res.statusText);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "download";
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const api = {
+  download,
   get: <T>(p: string) => request<T>("GET", p),
   post: <T>(p: string, b?: unknown) => request<T>("POST", p, b ?? {}),
   put: <T>(p: string, b?: unknown) => request<T>("PUT", p, b ?? {}),
@@ -241,3 +263,58 @@ export interface SearchHit {
 
 export const canEdit = (u: User | null) => !!u && (u.role === "editor" || u.role === "admin");
 export const isAdmin = (u: User | null) => !!u && u.role === "admin";
+
+export interface ChannelType {
+  key: string;
+  name: string;
+  description: string;
+  fields: FieldDef[];
+}
+
+export interface NotificationChannel {
+  id: number;
+  name: string;
+  type: string;
+  config: Record<string, unknown>;
+  secrets_set: string[];
+  events: string[];
+  enabled: boolean;
+  last_sent_at: string | null;
+  last_error: string | null;
+}
+
+export interface PveStorage {
+  storage: string;
+  type: string;
+  content: string;
+  active?: number;
+  enabled?: number;
+  shared?: number;
+  used?: number;
+  avail?: number;
+  total?: number;
+}
+
+export interface PveBackup {
+  volid: string;
+  vmid?: number;
+  size: number;
+  ctime: number;
+  notes?: string;
+  protected?: number;
+  format?: string;
+  subtype?: string;
+  storage?: string; // added by the UI
+  node?: string; // added by the UI
+}
+
+export interface PveTask {
+  upid: string;
+  node: string;
+  type: string;
+  id?: string;
+  user: string;
+  starttime: number;
+  endtime?: number;
+  status?: string;
+}
