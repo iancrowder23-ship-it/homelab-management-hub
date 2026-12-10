@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
-import { Link } from "react-router-dom";
-import { RefreshCw, Server, SquareTerminal } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { RefreshCw, Server, SquareTerminal, X } from "lucide-react";
 import { api, isAdmin, type PveConnectionResources, type PveResource } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
@@ -38,12 +38,21 @@ export default function ProxmoxPage() {
   const [data, setData] = useState<PveConnectionResources[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [q, setQ] = useState("");
-  const [view, setView] = useState<View>(() => (new URLSearchParams(location.search).get("view") as View) || "guests");
-  const pickView = (v: View) => {
-    setView(v);
-    history.replaceState(null, "", v === "guests" ? location.pathname : `?view=${v}`);
+  // View, filter text and a single-guest focus (from search) live in the URL, through the router.
+  const [params, setParams] = useSearchParams();
+  const view: View = (params.get("view") as View) in VIEWS ? (params.get("view") as View) : "guests";
+  const q = params.get("q") ?? "";
+  const focus = params.get("vmid"); // "<connection id>:<vmid>", set by search
+  const update = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    setParams(next, { replace: true });
   };
+  const pickView = (v: View) => update({ view: v === "guests" ? null : v });
+  const setQ = (v: string) => update({ q: v || null });
 
   const load = () =>
     api.get<{ connections: PveConnectionResources[] }>("/proxmox/resources")
@@ -65,7 +74,8 @@ export default function ProxmoxPage() {
     );
   }
 
-  const matches = (g: PveResource) =>
+  const matches = (conn: PveConnectionResources, g: PveResource) =>
+    (!focus || focus === `${conn.id}:${g.vmid}`) &&
     (filter === "all" || (filter === "running" ? g.status === "running" : filter === "stopped" ? g.status !== "running" : g.type === filter)) &&
     (!q || `${g.vmid} ${g.name} ${g.tags ?? ""}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -85,6 +95,11 @@ export default function ProxmoxPage() {
         <div className="grow" />
         {view === "guests" && (
           <>
+            {focus && (
+              <button className="toggle-btn on" title="Show all guests" onClick={() => update({ vmid: null })}>
+                Guest {focus.split(":")[1]} <X />
+              </button>
+            )}
             <input placeholder="Filter guests…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
             <div className="segmented">
               {(["all", "running", "stopped", "lxc", "qemu"] as Filter[]).map((f) => (
@@ -123,7 +138,7 @@ export default function ProxmoxPage() {
                 </tr>
               </thead>
               <tbody>
-                {conn.guests.filter(matches).map((g) => {
+                {conn.guests.filter((g) => matches(conn, g)).map((g) => {
                   const link = { connection_id: conn.id, node: g.node, kind: g.type as "lxc" | "qemu", vmid: g.vmid! };
                   const on = g.status === "running";
                   return (

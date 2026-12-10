@@ -3,7 +3,7 @@
     pip install pyotp && python scripts/smoke_test.py [base_url]
 
 Walks the first-visit flow (recovery key, admin, 2FA) and touches every major API:
-services, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
+services, preferences, app routes, docs, vault, monitors, widgets, search, Proxmox, CSRF guard.
 """
 
 import base64
@@ -108,6 +108,24 @@ def main() -> None:
     assert svc["slug"] == "smoke-test", svc
     assert call("GET", "/api/services/smoke-test")["id"] == svc["id"]
     step("service created and fetched by slug")
+
+    # Per-user preferences: pinned services, collapsed groups, view and sort (no schema change).
+    gid = str(dash["groups"][0]["id"])
+    prefs = call("PUT", "/api/me/preferences", {"pinned": [svc["id"], svc["id"]], "collapsed_groups": {gid: True},
+                                                 "services_view": "list", "services_sort": "status"})
+    assert prefs["pinned"] == [svc["id"]] and prefs["collapsed_groups"] == {gid: True}, prefs
+    prefs = call("PUT", "/api/me/preferences", {"hide_header_widgets": True})
+    assert prefs["services_view"] == "list" and prefs["hide_header_widgets"] is True, prefs  # merged, not replaced
+    assert call("GET", "/api/auth/me")["preferences"]["pinned"] == [svc["id"]]
+    call("PUT", "/api/me/preferences", {"services_view": "table"}, expect=422)
+    call("PUT", "/api/me/preferences", {"not_a_pref": 1}, expect=422)
+    step("preferences: pinned, collapsed groups, view and sort saved per user; bad values rejected")
+
+    # New app routes, and the old ones that now redirect in the app, all serve the SPA.
+    for path in ("/services", "/services/smoke-test", "/services/smoke-test/docs?doc=1", "/status", "/vault",
+                 "/proxmox?view=storage", "/s/smoke-test?tab=vault", "/monitors"):
+        assert b'<div id="root">' in call("GET", path, csrf=False), path
+    step("app routes /services, /status, /vault and old /s/… and /monitors links are served")
 
     call("POST", f"/api/services/{svc['id']}/docs", {"title": "Runbook", "content": "# Hello"}, expect=201)
     assert call("GET", f"/api/services/{svc['id']}/docs")[0]["content"] == "# Hello"

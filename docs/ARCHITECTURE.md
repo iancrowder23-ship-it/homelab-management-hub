@@ -15,7 +15,7 @@ the [CHANGELOG](../CHANGELOG.md); for the rules agents must follow, see
 5. [Roles and permissions](#5-roles-and-permissions)
 6. [Encryption at rest](#6-encryption-at-rest)
 7. [Data model](#7-data-model)
-8. [Services, groups and the dashboard layout](#8-services-groups-and-the-dashboard-layout)
+8. [Services, groups and the Services page](#8-services-groups-and-the-services-page)
 9. [Docs](#9-docs)
 10. [Vault](#10-vault)
 11. [Widgets](#11-widgets)
@@ -249,7 +249,7 @@ Three roles, ranked `viewer < editor < admin`, enforced with
 
 | Capability | viewer | editor | admin |
 |---|:-:|:-:|:-:|
-| Dashboard, service pages, docs (read), monitors (read), search | ✓ | ✓ | ✓ |
+| Services page, service sites, docs (read), Status page (read), search | ✓ | ✓ | ✓ |
 | Proxmox inventory and guest status | ✓ | ✓ | ✓ |
 | Create/edit services, groups, layout, docs, widgets, monitors | | ✓ | ✓ |
 | Vault: list, add, edit, reveal, TOTP codes | | ✓ | ✓ |
@@ -358,15 +358,16 @@ integration while the core, queryable fields stay real columns.
 
 ---
 
-## 8. Services, groups and the dashboard layout
+## 8. Services, groups and the Services page
 
 Code: [`routers/services.py`](../backend/app/routers/services.py).
 
 - A **service** is a "site": metadata plus its docs, vault, widgets, monitors and an
   optional link to a Proxmox guest.
 - **Slugs** are generated from the name (`Smoke Test` → `smoke-test`, then `-2`, `-3` on
-  collisions) and regenerated on rename. URLs are `/s/<slug>`; the API accepts either the
-  slug or the numeric id.
+  collisions) and regenerated on rename. Sites live at `/services/<slug>` (tabs at
+  `/services/<slug>/docs` and `/vault`); the API accepts either the slug or the numeric id.
+  Old `/s/<slug>?tab=…` links redirect in the browser.
 - `GET /dashboard` returns all groups, all services (with their monitors' latest status and
   their widgets) and the header widgets in **one request**. *Why:* the dashboard is the most
   visited page; one round trip keeps it fast and avoids N+1 queries (relationships are
@@ -376,8 +377,28 @@ Code: [`routers/services.py`](../backend/app/routers/services.py).
   `position`; a service listed under a group gets that `group_id`. *Why one call:* a drag
   can change positions in two groups; saving the full picture atomically is simpler and
   can't leave half-applied orderings.
-- The dashboard card shows the **worst** status among a service's monitors
+- The card shows the **worst** status among a service's monitors
   (down > warn > unknown > up), its first latency, and the first stats widget.
+- **The Services page** (`/services`, the landing page; `/` redirects there) is the old
+  dashboard. Clicking a card opens the service's site; the ↗ button opens the app's URL.
+  A status summary (`14 up · 1 warn · 1 down`) and the toolbar filter the list by text, tag,
+  group or status ("Needs attention" = down or warn); filters live in the URL query
+  (`?q=&tag=&group=&status=`) so they survive reloads and can be linked to (breadcrumbs
+  link to `/services?group=<id>`). Sorting (manual, name, status) and the grid/list view are
+  per user. Services with `show_on_dashboard = false` ("Hide from Services list") only show
+  while editing.
+- **Groups** have an optional `icon` (same format as service icons) and a `collapsed`
+  default set by editors. Each user's own expanded/collapsed choice overrides that default
+  (`preferences.collapsed_groups`). Groups are added, edited and deleted in dialogs and
+  reordered by dragging; the new order is saved with `PUT /layout`.
+- **Per-user state lives in `users.preferences`** (JSONB, no migration), validated by
+  `PreferencesIn` in [`routers/users.py`](../backend/app/routers/users.py): `pinned`
+  (service ids shown in the sidebar, in pin order), `collapsed_groups` (`{"<group id>": bool}`),
+  `services_view` (`grid`/`list`), `services_sort` (`manual`/`name`/`status`) and
+  `hide_header_widgets`. `PUT /me/preferences` merges the keys sent; unknown keys and bad
+  values get a 422. Ids of deleted services or groups are simply ignored by the UI.
+- **Header widgets** (no service) are an optional strip at the top of the Services page; each
+  user can hide it.
 
 ---
 
@@ -445,7 +466,7 @@ Code: [`widgets/registry.py`](../backend/app/widgets/registry.py),
 | `frontend` | browser only | clock & greeting, web search, markdown, iframe |
 
 Widgets attached to a service show on its card (first one) and its page (all);
-widgets with no service are **header widgets** across the top of the dashboard.
+widgets with no service are **header widgets** in a strip at the top of the Services page.
 
 ### Declarative integrations
 
@@ -729,11 +750,14 @@ Code: [`routers/settings.py`](../backend/app/routers/settings.py).
   colour, wallpaper (preset or image URL), glass blur and opacity, card density, show
   descriptions. Readable by everyone, editable by admins. Unknown keys are dropped. The
   frontend applies changes live as a preview before saving.
-- **Per-user preferences** (`PUT /me/preferences`): JSONB merged into `users.preferences`,
-  reserved for per-user UI options.
+- **Per-user preferences** (`PUT /me/preferences`): validated keys merged into
+  `users.preferences`; see §8 for the list.
 - **Search** (`GET /search?q=`): case-insensitive `ILIKE` over service name/description/
   IP/URL, doc title/content, and vault item **names** (editors+ only). The quick-search
-  palette adds Proxmox guests client-side from one inventory fetch and the app's pages.
+  palette adds Proxmox guests client-side from one inventory fetch and the app's pages, and
+  labels each result with where it lives (`Sonarr › Docs`, `Proxmox`, `Page`). A guest opens
+  its linked service's site when one exists, otherwise `/proxmox?vmid=<connection>:<vmid>`,
+  which shows only that guest.
   *Why ILIKE, not full-text search:* a homelab has hundreds of rows at most; simple and
   predictable beats tuned ranking here.
 - **Audit log** (`GET /audit`, admin): sign-ins and failures, setup, password/2FA changes,
@@ -776,25 +800,41 @@ React 18 + TypeScript, built by Vite into static files; plain CSS, no UI framewo
 src/
   main.tsx          router + AuthProvider
   App.tsx           unauthenticated → AuthScreen; otherwise ThemeProvider + Shell + routes
-  auth.tsx          AuthProvider: GET /auth/status, re-checks on any 401 ("hub:unauthorized" event)
+  auth.tsx          AuthProvider: GET /auth/status, re-checks on any 401 ("hub:unauthorized" event);
+                    prefs + savePrefs (optimistic PUT /me/preferences)
   theme.tsx         ThemeProvider: loads appearance, sets CSS variables, light/dark; Wallpaper
   lib/api.ts        fetch wrapper (same-origin cookies, CSRF header, error messages) + all types
+  lib/services.tsx  ServicesProvider: one shared, polled GET /dashboard for the Services page,
+                    pinned sidebar items, breadcrumbs and search; worst-status helpers
   lib/format.ts     bytes, durations, percentages, "time ago"
-  components/       Shell (sidebar, phone tab bar, ⌘K), QuickSearch, ServiceCard, ServiceEditor,
+  components/       Shell (sidebar, pinned services, phone tab bar, ⌘K), QuickSearch, ServiceCard
+                    (card, list row, pin and ↗ buttons), ServiceEditor, GroupEditor,
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
                     ProxmoxViews (storage, backups, tasks), NotificationSettings, BackupSettings,
-                    DocsPanel, VaultPanel, common
-  pages/            AuthScreen, Dashboard, ServicePage, ProxmoxPage, ConsolePage, MonitorsPage, SettingsPage
+                    DocsPanel, VaultPanel, common (Modal, ConfirmDialog, Breadcrumbs, …)
+  pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage (placeholder),
+                    ProxmoxPage, ConsolePage, SettingsPage
   styles.css        theme variables, glass surfaces, layout
 ```
 
 | Route | Page |
 |---|---|
-| `/` | Dashboard |
-| `/s/:slug` (`?tab=docs\|vault`, `&doc=<id>`) | Service page |
-| `/proxmox` | Nodes and guests |
+| `/services` (`?q=&tag=&group=&status=`) | Services page (the landing page) |
+| `/services/:slug`, `/services/:slug/docs` (`?doc=<id>`), `/services/:slug/vault` | Service site |
+| `/status` | All monitors with history sparkline |
+| `/vault` | Placeholder (editors+) until the full vault page is built |
+| `/proxmox` (`?view=storage\|backups\|tasks`, `&q=`, `&vmid=<conn>:<vmid>`) | Nodes and guests; state is in the URL via the router |
 | `/console/:conn/:node/:kind/:vmid` | Full-page console |
-| `/monitors` | All monitors with history sparkline |
+
+Old addresses still work: `/` → `/services`, `/s/:slug?tab=docs&doc=3` →
+`/services/:slug/docs?doc=3`, `/monitors` → `/status` (redirects in the router, so query
+strings are kept). Notifications link to `/services/<slug>` or `/status`.
+
+**Navigation.** The sidebar lists Search, Services, Status, Vault (editors+), Proxmox, then
+the user's **Pinned** services with their status dots, then Settings. Pages below the top
+level show breadcrumbs (`Services › Media › Sonarr › Docs`; consoles go back through the
+linked service or Proxmox). In-app dialogs (`Modal`, `ConfirmDialog`) replace `prompt()` and
+`confirm()` on the Services page; Escape only closes the topmost dialog.
 | `/settings/{appearance,account,proxmox,notifications,users,backup,audit}` | Settings (all but appearance and account are admin-only) |
 
 **Look and feel.** The "liquid glass" style is one `.glass` class:
@@ -803,21 +843,23 @@ src/
 variable that `ThemeProvider` sets from the appearance settings, which is what makes the
 look customisable from the UI without rebuilding. System font stack starts with SF Pro.
 
-**Dashboard editing** uses `@dnd-kit`: each group is a `SortableContext` with a droppable
-zone (so empty groups accept drops), `onDragOver` moves a card between groups live,
-`onDragEnd` reorders within a group, and the result is saved with `PUT /layout`. Groups are
-reordered with up/down buttons (nested drag-and-drop was not worth the complexity).
-Polling pauses while editing so a refresh can't undo a drag in progress.
+**Services page editing** uses `@dnd-kit` with one `DndContext` for both cards and groups:
+each group is a `SortableContext` with a droppable zone (so empty groups accept drops),
+`onDragOver` moves a card between groups live, and `onDragEnd` reorders within a group. Groups
+are sortable too (ids `group-<id>`, dragged by their handle); a custom collision detector
+lets groups collide only with groups and cards only with cards and zones. Every drop is
+saved with `PUT /layout`. Fresh data from polling doesn't rebuild the layout mid-drag.
+Pointer, touch (press and hold) and keyboard sensors are enabled.
 
 **Polling, not push.** `usePoll` runs a function on an interval only while the tab is
-visible: dashboard 30 s, widgets 30 s, Proxmox page 10 s, guest panel 10 s, monitors 15 s.
+visible: services (shared provider) 30 s, widgets 30 s, Proxmox page 10 s, guest panel 10 s, monitors 15 s.
 *Why:* simpler than WebSockets for every view, and the server caches widget data anyway.
 
 **Service icons** accept an image URL or a [dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
 name (fetched from jsDelivr), falling back to a coloured letter.
 
-**Mobile.** Below 760 px the sidebar becomes a bottom tab bar with only Home, Status and
-Search; Proxmox actions and admin pages are hidden (`.desktop-only`). This matches the
+**Mobile.** Below 760 px the sidebar becomes a bottom tab bar with only Services, Status and
+Search, and the Services toolbar keeps only the filter box and "Needs attention"; Proxmox actions and admin pages are hidden (`.desktop-only`). This matches the
 goal "mobile for status and quick links, desktop for control".
 
 **Type checking** runs in CI (`npm run typecheck`) but not in the Docker build
@@ -838,7 +880,8 @@ Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Runs on eve
 The smoke test walks the real first-visit flow and every major API: SPA served, setup
 required, recovery key offered, CSRF guard, admin creation, enrol-only session blocked,
 TOTP enrolment (computes real codes with `pyotp`), setup endpoints closed afterwards,
-dashboard seed data, services by slug, docs, vault (secret absent from list, reveal works,
+dashboard seed data, services by slug, per-user preferences (merge, dedupe, 422 on bad
+values), the app routes (`/services`, `/status`, `/vault`, old `/s/…` and `/monitors`), docs, vault (secret absent from list, reveal works,
 TOTP codes), HTTP and TCP monitors, widget types, a custom API widget and the monitor
 widget returning data, search, Proxmox inventory, appearance settings, the audit log, and
 logout → password → TOTP prompt.
@@ -881,7 +924,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/users` | admin | create (user enrols 2FA at first sign-in) |
 | PATCH | `/users/{id}` | admin | name, role, active, password, `reset_totp` |
 | DELETE | `/users/{id}` | admin | delete |
-| PUT | `/me/preferences` | viewer | merge own preferences |
+| PUT | `/me/preferences` | viewer | merge own preferences (`pinned`, `collapsed_groups`, `services_view`, `services_sort`, `hide_header_widgets`) |
 
 ### Dashboard, groups, services
 

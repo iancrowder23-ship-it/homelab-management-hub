@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Group, type PveConnectionResources, type Service } from "../lib/api";
-import { Modal, ServiceIcon, errMsg } from "./common";
+import { useAuth } from "../auth";
+import { ConfirmDialog, Modal, ServiceIcon, errMsg } from "./common";
 
 interface Props {
   service?: Service;
@@ -23,6 +24,10 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
     tags: (service?.tags ?? []).join(", "),
     show_on_dashboard: service?.show_on_dashboard ?? true,
   });
+  const { prefs, savePrefs } = useAuth();
+  const wasPinned = !!service && (prefs.pinned ?? []).includes(service.id);
+  const [pin, setPin] = useState(wasPinned);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [guestKey, setGuestKey] = useState(
     service?.proxmox ? `${service.proxmox.connection_id}|${service.proxmox.node}|${service.proxmox.kind}|${service.proxmox.vmid}` : "",
   );
@@ -50,6 +55,10 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
     };
     try {
       const saved = service ? await api.put<Service>(`/services/${service.id}`, body) : await api.post<Service>("/services", body);
+      if (pin !== wasPinned) {
+        const list = (prefs.pinned ?? []).filter((id) => id !== saved.id);
+        await savePrefs({ pinned: pin ? [...list, saved.id] : list }).catch(() => {});
+      }
       onSaved(saved);
     } catch (e) {
       setError(errMsg(e));
@@ -57,8 +66,9 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
   };
 
   const remove = async () => {
-    if (!service || !confirm(`Delete ${service.name}? Its docs, vault items, widgets and monitors are deleted too.`)) return;
+    if (!service) return;
     await api.del(`/services/${service.id}`);
+    if (wasPinned) await savePrefs({ pinned: (prefs.pinned ?? []).filter((id) => id !== service.id) }).catch(() => {});
     onDeleted?.();
   };
 
@@ -101,19 +111,28 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
             <span className="field-help">Shows the container/VM's status and power controls on the service page.</span>
           </label>
           <label className="field full">Notes<textarea value={form.notes} onChange={(e) => set("notes", e.target.value)} rows={3} /></label>
-          <label className="check full">
-            <input type="checkbox" checked={form.show_on_dashboard} onChange={(e) => set("show_on_dashboard", e.target.checked)} />
-            Show on dashboard
+          <label className="check">
+            <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />
+            Pin to my sidebar
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={!form.show_on_dashboard} onChange={(e) => set("show_on_dashboard", !e.target.checked)} />
+            Hide from Services list
           </label>
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row">
-          {service && <button className="danger" onClick={remove}>Delete service</button>}
+          {service && <button className="danger" onClick={() => setConfirmDelete(true)}>Delete service</button>}
           <div style={{ flex: 1 }} />
           <button onClick={onClose}>Cancel</button>
           <button className="primary" disabled={!form.name.trim()} onClick={save}>Save</button>
         </div>
       </div>
+      {confirmDelete && service && (
+        <ConfirmDialog title={`Delete ${service.name}?`} confirmLabel="Delete service" onClose={() => setConfirmDelete(false)} onConfirm={remove}>
+          Its docs, vault items, widgets and monitors are deleted too. This can't be undone.
+        </ConfirmDialog>
+      )}
     </Modal>
   );
 }

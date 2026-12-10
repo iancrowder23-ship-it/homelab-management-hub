@@ -1,0 +1,47 @@
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { api, type Dashboard, type Service } from "./api";
+import { usePoll } from "../components/common";
+
+interface ServicesCtx {
+  /** The last `GET /dashboard` result, or null until the first load. */
+  data: Dashboard | null;
+  reload: () => Promise<void>;
+  bySlug: (slug: string | undefined) => Service | undefined;
+}
+
+const Ctx = createContext<ServicesCtx>(null as unknown as ServicesCtx);
+
+/**
+ * One shared, lightly polled copy of the services and groups. The Services page, the sidebar's
+ * pinned list, breadcrumbs and search all read it, so status dots agree everywhere and the
+ * dashboard is fetched once per refresh instead of once per component.
+ */
+export function ServicesProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<Dashboard | null>(null);
+
+  const reload = useCallback(async () => {
+    setData(await api.get<Dashboard>("/dashboard"));
+  }, []);
+
+  usePoll(() => { reload().catch(() => {}); }, 30000, [reload]);
+
+  const bySlug = useCallback((slug: string | undefined) => data?.services.find((s) => s.slug === slug), [data]);
+
+  return <Ctx.Provider value={{ data, reload, bySlug }}>{children}</Ctx.Provider>;
+}
+
+export const useServices = () => useContext(Ctx);
+
+const ORDER = ["down", "warn", "unknown", "up"];
+
+/** Worst monitor status of a service (down > warn > unknown > up), or null with no monitors. */
+export function worstStatus(s: Service): "up" | "down" | "warn" | "unknown" | null {
+  if (!s.monitors.length) return null;
+  return [...s.monitors].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))[0].status;
+}
+
+/** Sort rank for "sort by status": problems first, services without monitors last. */
+export const statusRank = (s: Service) => {
+  const st = worstStatus(s);
+  return st ? ORDER.indexOf(st) : ORDER.length;
+};

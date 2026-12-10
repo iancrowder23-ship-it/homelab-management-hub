@@ -3,6 +3,48 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-10 — Navigation and the Services page (roadmap Phase 1)
+
+### Changed
+- **The dashboard is now the Services page** at `/services`, and it's the landing page.
+  Clicking a card opens the service's site; a separate ↗ button opens the app itself.
+  Middle-click and ⌘/Ctrl-click open a new tab.
+- **New addresses:** service sites are `/services/<slug>` (with `/docs` and `/vault` tabs),
+  and Monitors is now **Status** at `/status`. Old `/`, `/s/<slug>?tab=…` and `/monitors`
+  links and bookmarks redirect, and notifications link to the new addresses.
+- **Sidebar:** Search · Services · Status · Vault · Proxmox · your pinned services ·
+  Settings. The lone "Infrastructure" heading is gone. The phone tab bar is
+  Services · Status · Search.
+- Groups are added, edited and deleted in proper dialogs instead of browser pop-ups, and
+  reordered by dragging (the up/down buttons are gone). Column count moved into the group
+  dialog. Deleting a service or a widget asks in an in-app dialog too.
+- The service form's "Show on dashboard" is now **Hide from Services list** (same setting,
+  inverted label).
+- Quick search shows where each result lives (`Sonarr › Docs`, `Proxmox`, `Page`), and a
+  Proxmox guest opens its linked service, or the Proxmox page filtered to that guest.
+- The Proxmox page keeps its view and filter in the URL through the app's router.
+
+### Added
+- **Pinned services:** star a service (on its card, its page or in the service form) to
+  keep it in your sidebar with its status dot. Pins are per user.
+- **Services toolbar:** filter box, tag and group filters, a **Needs attention** toggle
+  (down or warn only), manual / name / status sorting, and grid or compact list view. The
+  view and sort are remembered per user; filters are kept in the URL.
+- **Status summary** at the top of Services (`14 up · 1 warn · 1 down`); click a part to
+  filter by it.
+- **Collapsible groups with icons.** Editors set a group's icon and whether it starts
+  collapsed; each person's own collapsed/expanded choice is remembered.
+- **Header widgets** (clock, search, markdown…) are a strip at the top of Services that each
+  person can hide.
+- **Breadcrumbs** on service sites and consoles, e.g. `Services › Media › Sonarr › Docs`.
+- A placeholder **Vault** page (editors and admins) that links to each service's Vault tab
+  until the full vault page arrives.
+- The empty Status page mentions ping checks.
+
+### Upgrading
+- Nothing to do: there is no database migration. Per-user choices are stored in the
+  existing `users.preferences` column.
+
 ## 2026-12-10
 
 ### Added

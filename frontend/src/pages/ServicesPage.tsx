@@ -1,0 +1,451 @@
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  closestCorners,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  AlertTriangle, Check, ChevronDown, Eye, EyeOff, GripVertical, LayoutGrid, List, Pencil, Plus, Trash2,
+} from "lucide-react";
+import { api, canEdit, type Group, type Service, type WidgetT } from "../lib/api";
+import { statusRank, useServices, worstStatus } from "../lib/services";
+import { useAuth } from "../auth";
+import { useTheme } from "../theme";
+import ServiceCard, { ServiceRow } from "../components/ServiceCard";
+import ServiceEditor from "../components/ServiceEditor";
+import GroupEditor from "../components/GroupEditor";
+import WidgetEditor from "../components/WidgetEditor";
+import { HeaderWidget } from "../components/WidgetView";
+import { ConfirmDialog, Dot, Empty, ServiceIcon, errMsg } from "../components/common";
+
+const UNGROUPED = "ungrouped";
+const zoneId = (g: Group) => `g${g.id}`; // card drop zone for a group
+const sortId = (id: number) => `group-${id}`; // the group itself, when reordering groups
+const isGroupDrag = (id: UniqueIdentifier) => typeof id === "string" && id.startsWith("group-");
+type Containers = Record<string, number[]>;
+type StatusFilter = "up" | "warn" | "down" | "attention" | null;
+
+function SortableCard({ service, onEdit }: { service: Service; onEdit: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: service.id });
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={isDragging ? "card dragging" : undefined}>
+      <ServiceCard service={service} editing onEdit={onEdit} dragHandle={{ ...attributes, ...listeners }} />
+    </div>
+  );
+}
+
+function DropZone({ id, cols, children }: { id: string; cols: number; children: ReactNode }) {
+  const { setNodeRef } = useDroppable({ id });
+  return <div ref={setNodeRef} className="cards editing" style={{ "--cols": cols } as CSSProperties}>{children}</div>;
+}
+
+/** A group section that can be dragged by its handle to reorder groups (edit mode only). */
+function SortableGroup({ id, children }: { id: number; children: (handle: ReactNode) => ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sortId(id) });
+  const handle = (
+    <button className="ghost icon drag-handle" title="Drag to reorder groups" {...attributes} {...listeners}><GripVertical /></button>
+  );
+  return (
+    <section ref={setNodeRef} className={`group ${isDragging ? "dragging" : ""}`} style={{ transform: CSS.Translate.toString(transform), transition }}>
+      {children(handle)}
+    </section>
+  );
+}
+
+export default function ServicesPage() {
+  const { user, prefs, savePrefs } = useAuth();
+  const { appearance } = useTheme();
+  const { data, reload } = useServices();
+  const editor = canEdit(user);
+  const [params, setParams] = useSearchParams();
+  const [editing, setEditing] = useState(false);
+  const [containers, setContainers] = useState<Containers>({});
+  const [groupOrder, setGroupOrder] = useState<number[]>([]);
+  const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [serviceModal, setServiceModal] = useState<{ service?: Service; groupId?: number | null } | null>(null);
+  const [widgetModal, setWidgetModal] = useState<{ widget?: WidgetT } | null>(null);
+  const [groupModal, setGroupModal] = useState<{ group?: Group } | null>(null);
+  const [deleting, setDeleting] = useState<Group | null>(null);
+
+  // Filters live in the URL so they survive reloads and can be linked to.
+  const q = params.get("q") ?? "";
+  const tag = params.get("tag") ?? "";
+  const groupFilter = params.get("group") ?? "";
+  const statusFilter = (params.get("status") as StatusFilter) || null;
+  const setParam = (k: string, v: string | null) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const view = prefs.services_view ?? "grid";
+  const sort = prefs.services_sort ?? "manual";
+  const filtering = !editing && !!(q || tag || groupFilter || statusFilter);
+
+  // Rebuild the drag-and-drop containers whenever fresh data arrives (but not mid-drag).
+  useEffect(() => {
+    if (!data || activeId != null) return;
+    const c: Containers = { [UNGROUPED]: [] };
+    for (const g of data.groups) c[zoneId(g)] = [];
+    for (const s of data.services) {
+      const k = s.group_id && c[`g${s.group_id}`] ? `g${s.group_id}` : UNGROUPED;
+      c[k].push(s.id);
+    }
+    setContainers(c);
+    setGroupOrder(data.groups.map((g) => g.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  const byId = useMemo(() => new Map((data?.services ?? []).map((s) => [s.id, s])), [data]);
+  const groupsById = useMemo(() => new Map((data?.groups ?? []).map((g) => [g.id, g])), [data]);
+  const allTags = useMemo(() => [...new Set((data?.services ?? []).flatMap((s) => s.tags))].sort(), [data]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  // Groups only collide with groups; cards only with cards and drop zones.
+  const collision: CollisionDetection = (args) => {
+    const groupDrag = isGroupDrag(args.active.id);
+    const droppableContainers = args.droppableContainers.filter((c) => isGroupDrag(c.id) === groupDrag);
+    return groupDrag ? closestCenter({ ...args, droppableContainers }) : closestCorners({ ...args, droppableContainers });
+  };
+
+  const findContainer = (id: UniqueIdentifier) =>
+    typeof id === "string" && id in containers ? id : Object.keys(containers).find((k) => containers[k].includes(id as number));
+
+  const persist = async (c: Containers, order: number[]) => {
+    try {
+      await api.put("/layout", {
+        groups: order.map((id) => ({ id, service_ids: c[`g${id}`] ?? [] })),
+        ungrouped: c[UNGROUPED] ?? [],
+      });
+      setError(null);
+    } catch (e) {
+      setError(`Couldn't save the new order: ${errMsg(e)}`);
+    }
+  };
+
+  const onDragStart = (e: DragStartEvent) => setActiveId(e.active.id);
+
+  const onDragOver = ({ active, over }: DragOverEvent) => {
+    if (!over || isGroupDrag(active.id)) return;
+    const from = findContainer(active.id);
+    const to = findContainer(over.id);
+    if (!from || !to || from === to) return;
+    setContainers((c) => {
+      const toItems = c[to];
+      const overIndex = toItems.indexOf(over.id as number);
+      const index = overIndex >= 0 ? overIndex : toItems.length;
+      return {
+        ...c,
+        [from]: c[from].filter((i) => i !== active.id),
+        [to]: [...toItems.slice(0, index), active.id as number, ...toItems.slice(index)],
+      };
+    });
+  };
+
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setActiveId(null);
+    if (!over) return;
+    if (isGroupDrag(active.id)) {
+      const oldIndex = groupOrder.indexOf(Number(String(active.id).slice(6)));
+      const newIndex = groupOrder.indexOf(Number(String(over.id).slice(6)));
+      if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+      const order = arrayMove(groupOrder, oldIndex, newIndex);
+      setGroupOrder(order);
+      persist(containers, order);
+      return;
+    }
+    const from = findContainer(active.id);
+    const to = findContainer(over.id);
+    if (!from || !to) return;
+    let next = containers;
+    if (from === to) {
+      const oldIndex = containers[from].indexOf(active.id as number);
+      const newIndex = containers[to].indexOf(over.id as number);
+      if (newIndex >= 0 && oldIndex !== newIndex) next = { ...containers, [to]: arrayMove(containers[to], oldIndex, newIndex) };
+    }
+    setContainers(next);
+    persist(next, groupOrder);
+  };
+
+  if (!data) return <div className="subtle">Loading…</div>;
+
+  // --- what's shown ---------------------------------------------------------------
+  const listed = data.services.filter((s) => s.show_on_dashboard);
+  const counts = { up: 0, warn: 0, down: 0 };
+  for (const s of listed) {
+    const st = worstStatus(s);
+    if (st === "up" || st === "warn" || st === "down") counts[st] += 1;
+  }
+
+  const matches = (s: Service) => {
+    if (!editing && !s.show_on_dashboard) return false;
+    if (!filtering) return true;
+    const st = worstStatus(s);
+    if (statusFilter === "attention" ? st !== "down" && st !== "warn" : statusFilter && st !== statusFilter) return false;
+    if (tag && !s.tags.includes(tag)) return false;
+    if (groupFilter && String(s.group_id ?? UNGROUPED) !== groupFilter) return false;
+    if (q) {
+      const hay = `${s.name} ${s.description ?? ""} ${s.url ?? ""} ${s.ip ?? ""} ${s.tags.join(" ")}`.toLowerCase();
+      if (!hay.includes(q.toLowerCase())) return false;
+    }
+    return true;
+  };
+
+  const ordered = (ids: number[]) => {
+    const items = ids.map((id) => byId.get(id)).filter((s): s is Service => !!s && matches(s));
+    if (editing || sort === "manual") return items;
+    return [...items].sort((a, b) =>
+      sort === "name" ? a.name.localeCompare(b.name) : statusRank(a) - statusRank(b) || a.name.localeCompare(b.name));
+  };
+
+  const isCollapsed = (g: Group) => {
+    if (editing || filtering) return false; // never hide matches or drop targets
+    return prefs.collapsed_groups?.[String(g.id)] ?? g.collapsed;
+  };
+  const toggleCollapsed = (g: Group) =>
+    savePrefs({ collapsed_groups: { ...(prefs.collapsed_groups ?? {}), [String(g.id)]: !isCollapsed(g) } }).catch(() => {});
+
+  const groups = groupOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g);
+  const visibleCount = data.services.filter(matches).length;
+
+  const renderItems = (sectionId: string, items: Service[], cols: number) => {
+    if (editing) {
+      return (
+        <SortableContext items={items.map((s) => s.id)} strategy={rectSortingStrategy}>
+          <DropZone id={sectionId} cols={cols}>
+            {items.map((s) => <SortableCard key={s.id} service={s} onEdit={() => setServiceModal({ service: s })} />)}
+          </DropZone>
+        </SortableContext>
+      );
+    }
+    if (view === "list") return <div className="glass svc-list">{items.map((s) => <ServiceRow key={s.id} service={s} />)}</div>;
+    return <div className="cards" style={{ "--cols": cols } as CSSProperties}>{items.map((s) => <ServiceCard key={s.id} service={s} />)}</div>;
+  };
+
+  const groupHead = (g: Group | null, count: number, collapsed: boolean, handle?: ReactNode) => (
+    <div className="group-head">
+      {editing && handle}
+      {g && !editing ? (
+        <button className={`collapse-btn ${collapsed ? "collapsed" : ""}`} onClick={() => toggleCollapsed(g)} aria-expanded={!collapsed}>
+          <ChevronDown className="chev" />
+          {g.icon && <ServiceIcon icon={g.icon} name={g.name} />}
+          <h2>{g.name}</h2>
+        </button>
+      ) : (
+        <>
+          {g?.icon && <ServiceIcon icon={g.icon} name={g.name} />}
+          <h2>{g ? g.name : "Ungrouped"}</h2>
+        </>
+      )}
+      <span className="count">{count}</span>
+      <div className="grow" />
+      {editing && g && (
+        <>
+          <button className="ghost icon" title="Edit group" onClick={() => setGroupModal({ group: g })}><Pencil /></button>
+          <button className="ghost icon danger" title="Delete group" onClick={() => setDeleting(g)}><Trash2 /></button>
+        </>
+      )}
+      {editing && (
+        <button className="ghost icon" title="Add service here" onClick={() => setServiceModal({ groupId: g?.id ?? null })}><Plus /></button>
+      )}
+    </div>
+  );
+
+  const groupBody = (g: Group, handle?: ReactNode) => {
+    const items = ordered(containers[zoneId(g)] ?? []);
+    const collapsed = isCollapsed(g);
+    return (
+      <>
+        {groupHead(g, items.length, collapsed, handle)}
+        {!collapsed && renderItems(zoneId(g), items, g.columns)}
+      </>
+    );
+  };
+
+  const ungroupedItems = ordered(containers[UNGROUPED] ?? []);
+  const ungrouped = (editing || ungroupedItems.length > 0) && (
+    <section className="group" key={UNGROUPED}>
+      {groupHead(null, ungroupedItems.length, false)}
+      {renderItems(UNGROUPED, ungroupedItems, 4)}
+    </section>
+  );
+
+  const activeService = activeId != null && !isGroupDrag(activeId) ? byId.get(activeId as number) : undefined;
+  const activeGroup = activeId != null && isGroupDrag(activeId) ? groupsById.get(Number(String(activeId).slice(6))) : undefined;
+  const showHeader = data.header_widgets.length > 0 && (editing || !prefs.hide_header_widgets);
+  const summaryBtn = (key: "up" | "warn" | "down", n: number) => (
+    <button className={statusFilter === key ? "on" : ""} aria-pressed={statusFilter === key}
+      onClick={() => setParam("status", statusFilter === key ? null : key)} title={`Show only ${key} services`}>
+      <Dot status={key} /> {n} {key}
+    </button>
+  );
+
+  return (
+    <div className={appearance.card_style === "compact" ? "compact" : ""}>
+      <div className="page-head">
+        <h1>Services</h1>
+        {!editing && (counts.up + counts.warn + counts.down > 0) && (
+          <div className="status-summary">
+            {summaryBtn("up", counts.up)}
+            {counts.warn > 0 && summaryBtn("warn", counts.warn)}
+            {counts.down > 0 && summaryBtn("down", counts.down)}
+          </div>
+        )}
+        <div className="grow" />
+        {editor && editing && (
+          <>
+            <button onClick={() => setWidgetModal({})}><Plus /> Widget</button>
+            <button onClick={() => setGroupModal({})}><Plus /> Group</button>
+            <button onClick={() => setServiceModal({})}><Plus /> Service</button>
+          </>
+        )}
+        {editor && (
+          <button className={`desktop-only ${editing ? "primary" : ""}`} onClick={() => { setEditing(!editing); if (editing) reload(); }}>
+            {editing ? <><Check /> Done</> : <><Pencil /> Edit</>}
+          </button>
+        )}
+      </div>
+
+      {!editing && data.services.length > 0 && (
+        <div className="toolbar">
+          <input type="search" placeholder="Filter services…" value={q} onChange={(e) => setParam("q", e.target.value)} aria-label="Filter services" />
+          {allTags.length > 0 && (
+            <select className="desktop-only" value={tag} onChange={(e) => setParam("tag", e.target.value)} aria-label="Tag">
+              <option value="">All tags</option>
+              {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          )}
+          {data.groups.length > 0 && (
+            <select className="desktop-only" value={groupFilter} onChange={(e) => setParam("group", e.target.value)} aria-label="Group">
+              <option value="">All groups</option>
+              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              <option value={UNGROUPED}>Ungrouped</option>
+            </select>
+          )}
+          <button className={`toggle-btn ${statusFilter === "attention" ? "on" : ""}`} aria-pressed={statusFilter === "attention"}
+            onClick={() => setParam("status", statusFilter === "attention" ? null : "attention")}>
+            <AlertTriangle /> Needs attention
+          </button>
+          {filtering && <button className="ghost" onClick={() => setParams({}, { replace: true })}>Clear</button>}
+          <div className="grow" />
+          <select className="desktop-only" value={sort} onChange={(e) => savePrefs({ services_sort: e.target.value as typeof sort }).catch(() => {})} aria-label="Sort">
+            <option value="manual">Manual order</option>
+            <option value="name">Name</option>
+            <option value="status">Status</option>
+          </select>
+          <div className="segmented desktop-only" role="group" aria-label="View">
+            <button className={view === "grid" ? "on" : ""} title="Grid" aria-pressed={view === "grid"} onClick={() => savePrefs({ services_view: "grid" }).catch(() => {})}><LayoutGrid size={15} /></button>
+            <button className={view === "list" ? "on" : ""} title="List" aria-pressed={view === "list"} onClick={() => savePrefs({ services_view: "list" }).catch(() => {})}><List size={15} /></button>
+          </div>
+          {data.header_widgets.length > 0 && (
+            <button className="ghost icon desktop-only" title={prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets"}
+              onClick={() => savePrefs({ hide_header_widgets: !prefs.hide_header_widgets }).catch(() => {})}>
+              {prefs.hide_header_widgets ? <Eye /> : <EyeOff />}
+            </button>
+          )}
+        </div>
+      )}
+
+      {error && <div className="glass panel error-text">{error}</div>}
+
+      {showHeader && (
+        <div className="header-widgets">
+          {data.header_widgets.map((w) => (
+            <div key={w.id} style={{ position: "relative" }}>
+              <HeaderWidget widget={w} />
+              {editing && (
+                <button className="ghost icon" style={{ position: "absolute", top: 6, right: 6 }} onClick={() => setWidgetModal({ widget: w })}><Pencil /></button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.services.length === 0 && !editing && (
+        <div className="glass panel">
+          <Empty icon={<LayoutGrid />}>
+            No services yet.{" "}
+            {editor ? <a href="#" onClick={(e) => { e.preventDefault(); setEditing(true); setServiceModal({}); }}>Add your first one</a> : "Ask an editor to add some."}
+          </Empty>
+        </div>
+      )}
+
+      {filtering && visibleCount === 0 && (
+        <div className="glass panel"><Empty>No services match these filters.</Empty></div>
+      )}
+
+      {editing ? (
+        <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
+          <SortableContext items={groups.map((g) => sortId(g.id))} strategy={verticalListSortingStrategy}>
+            {groups.map((g) => <SortableGroup key={g.id} id={g.id}>{(handle) => groupBody(g, handle)}</SortableGroup>)}
+          </SortableContext>
+          {ungrouped}
+          <DragOverlay>
+            {activeService ? <ServiceCard service={activeService} editing /> : null}
+            {activeGroup ? <div className="glass panel" style={{ padding: "8px 12px" }}><strong>{activeGroup.name}</strong></div> : null}
+          </DragOverlay>
+        </DndContext>
+      ) : (
+        <>
+          {groups.map((g) => {
+            const items = ordered(containers[zoneId(g)] ?? []);
+            if (items.length === 0) return null;
+            return <section className="group" key={g.id}>{groupBody(g)}</section>;
+          })}
+          {ungrouped}
+        </>
+      )}
+
+      {serviceModal && (
+        <ServiceEditor
+          service={serviceModal.service}
+          groups={data.groups}
+          defaultGroupId={serviceModal.groupId}
+          onClose={() => setServiceModal(null)}
+          onSaved={() => { setServiceModal(null); reload(); }}
+          onDeleted={() => { setServiceModal(null); reload(); }}
+        />
+      )}
+      {widgetModal && (
+        <WidgetEditor serviceId={null} widget={widgetModal.widget} onClose={() => setWidgetModal(null)} onSaved={() => { setWidgetModal(null); reload(); }} />
+      )}
+      {groupModal && (
+        <GroupEditor group={groupModal.group} onClose={() => setGroupModal(null)} onSaved={() => { setGroupModal(null); reload(); }} />
+      )}
+      {deleting && (
+        <ConfirmDialog title={`Delete "${deleting.name}"?`} confirmLabel="Delete group" onClose={() => setDeleting(null)}
+          onConfirm={async () => { await api.del(`/groups/${deleting.id}`); setDeleting(null); await reload(); }}>
+          Its services move to Ungrouped. Nothing else is deleted.
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}

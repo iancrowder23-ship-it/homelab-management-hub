@@ -1,25 +1,38 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Activity, FileText, KeyRound, LayoutGrid, Server, Settings } from "lucide-react";
-import { api, type PveConnectionResources, type SearchHit } from "../lib/api";
+import { api, canEdit, servicePath, type PveConnectionResources, type SearchHit } from "../lib/api";
+import { useAuth } from "../auth";
+import { useServices } from "../lib/services";
 import { ServiceIcon } from "./common";
 
 interface Item extends SearchHit {
   action: () => void;
+  /** Where the result lives, shown on the right, e.g. "Sonarr › Docs" or "Proxmox". */
+  where: string;
+  pageIcon?: ReactNode;
+}
+
+interface GuestHit extends SearchHit {
+  connId: number;
+  vmid: number;
 }
 
 const PAGES = [
-  { title: "Dashboard", path: "/", icon: <LayoutGrid size={18} /> },
-  { title: "Monitors", path: "/monitors", icon: <Activity size={18} /> },
+  { title: "Services", path: "/services", icon: <LayoutGrid size={18} /> },
+  { title: "Status", path: "/status", icon: <Activity size={18} /> },
+  { title: "Vault", path: "/vault", icon: <KeyRound size={18} />, editor: true },
   { title: "Proxmox", path: "/proxmox", icon: <Server size={18} /> },
   { title: "Settings", path: "/settings", icon: <Settings size={18} /> },
 ];
 
 export default function QuickSearch({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
+  const { user } = useAuth();
+  const { data } = useServices();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
-  const [guests, setGuests] = useState<SearchHit[]>([]);
+  const [guests, setGuests] = useState<GuestHit[]>([]);
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -30,7 +43,10 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
       .then((r) =>
         setGuests(
           r.connections.flatMap((c) =>
-            c.guests.map((g) => ({ kind: "guest" as const, title: g.name ?? `${g.vmid}`, subtitle: `${g.type} ${g.vmid} · ${g.node} · ${g.status}` })),
+            c.guests.filter((g) => g.vmid != null).map((g) => ({
+              kind: "guest" as const, title: g.name ?? `${g.vmid}`, subtitle: `${g.type} ${g.vmid} · ${g.node} · ${g.status}`,
+              connId: c.id, vmid: g.vmid!,
+            })),
           ),
         ),
       )
@@ -46,21 +62,35 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
   const items: Item[] = useMemo(() => {
     const go = (path: string) => () => { nav(path); onClose(); };
     const needle = q.toLowerCase();
-    const pages = PAGES.filter((p) => p.title.toLowerCase().includes(needle)).map((p) => ({
-      kind: "service" as const, title: p.title, subtitle: "Go to page", action: go(p.path), pageIcon: p.icon,
+    const pages: Item[] = PAGES.filter((p) => (!p.editor || canEdit(user)) && (!needle || p.title.toLowerCase().includes(needle))).map((p) => ({
+      kind: "service" as const, title: p.title, subtitle: null, action: go(p.path), pageIcon: p.icon, where: "Page",
     }));
-    const res = hits.map((h) => ({
-      ...h,
-      action:
-        h.kind === "doc" ? go(`/s/${h.slug}?tab=docs&doc=${h.doc_id}`)
-        : h.kind === "vault" ? go(`/s/${h.slug}?tab=vault`)
-        : go(`/s/${h.slug}`),
-    }));
-    const g = needle
-      ? guests.filter((x) => `${x.title} ${x.subtitle}`.toLowerCase().includes(needle)).slice(0, 8).map((x) => ({ ...x, action: go("/proxmox") }))
+    const res: Item[] = hits.map((h) => {
+      const name = h.kind === "service" ? h.title : (h.subtitle ?? "").split(" · ")[0];
+      return {
+        ...h,
+        where: h.kind === "doc" ? `${name} › Docs` : h.kind === "vault" ? `${name} › Vault` : "Services",
+        action:
+          h.kind === "doc" ? go(`${servicePath(h.slug!, "docs")}?doc=${h.doc_id}`)
+          : h.kind === "vault" ? go(servicePath(h.slug!, "vault"))
+          : go(servicePath(h.slug!)),
+      };
+    });
+    // A guest opens its linked service's site when it has one, otherwise the Proxmox page focused on it.
+    const linked = (g: GuestHit) =>
+      data?.services.find((s) => s.proxmox?.connection_id === g.connId && s.proxmox.vmid === g.vmid);
+    const g: Item[] = needle
+      ? guests.filter((x) => `${x.title} ${x.subtitle}`.toLowerCase().includes(needle)).slice(0, 8).map((x) => {
+          const svc = linked(x);
+          return {
+            ...x,
+            where: svc ? `${svc.name} › Guest` : "Proxmox",
+            action: go(svc ? servicePath(svc.slug) : `/proxmox?vmid=${x.connId}:${x.vmid}`),
+          };
+        })
       : [];
-    return [...res, ...g, ...(needle ? pages : PAGES.map((p) => ({ kind: "service" as const, title: p.title, subtitle: "Go to page", action: go(p.path), pageIcon: p.icon })))];
-  }, [hits, guests, q, nav, onClose]);
+    return [...res, ...g, ...pages];
+  }, [hits, guests, q, nav, onClose, data, user]);
 
   useEffect(() => setSel(0), [items.length]);
 
@@ -76,7 +106,7 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
     } else if (e.key === "Escape") onClose();
   };
 
-  const icon = (it: Item & { pageIcon?: ReactNode }) =>
+  const icon = (it: Item) =>
     it.pageIcon ? it.pageIcon
     : it.kind === "doc" ? <FileText size={18} />
     : it.kind === "vault" ? <KeyRound size={18} />
@@ -96,7 +126,7 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
                 <div>{it.title}</div>
                 {it.subtitle && <div className="faint" style={{ fontSize: 12 }}>{it.subtitle}</div>}
               </div>
-              <span className="kind faint">{it.kind === "service" && (it as { pageIcon?: unknown }).pageIcon ? "page" : it.kind}</span>
+              <span className="kind faint">{it.where}</span>
             </li>
           ))}
           {items.length === 0 && <li className="faint">No results</li>}

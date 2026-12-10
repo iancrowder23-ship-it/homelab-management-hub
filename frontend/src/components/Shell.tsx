@@ -1,13 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { Activity, LayoutGrid, LogOut, Search, Server, Settings } from "lucide-react";
+import { Activity, KeyRound, LayoutGrid, LogOut, Search, Server, Settings } from "lucide-react";
+import { canEdit, servicePath, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
+import { useServices } from "../lib/services";
+import { serviceStatus } from "./ServiceCard";
+import { Dot, ServiceIcon } from "./common";
 import QuickSearch from "./QuickSearch";
 
 export default function Shell({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, prefs } = useAuth();
   const { appearance } = useTheme();
+  const { data } = useServices();
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
@@ -24,12 +29,16 @@ export default function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const link = (to: string, icon: ReactNode, label: string, end = false) => (
-    <NavLink to={to} end={end} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+  const link = (to: string, icon: ReactNode, label: string) => (
+    <NavLink to={to} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
       {icon}
       {label}
     </NavLink>
   );
+
+  // Pinned services, in the order the user pinned them; deleted services drop out.
+  const byId = new Map((data?.services ?? []).map((s) => [s.id, s]));
+  const pinned = (prefs.pinned ?? []).map((id) => byId.get(id)).filter((s): s is Service => !!s);
 
   return (
     <div className="shell">
@@ -41,10 +50,29 @@ export default function Shell({ children }: { children: ReactNode }) {
         <button className="ghost" style={{ justifyContent: "flex-start", marginBottom: 6 }} onClick={() => setSearchOpen(true)}>
           <Search /> Search <span className="kbd" style={{ marginLeft: "auto" }}>⌘K</span>
         </button>
-        {link("/", <LayoutGrid />, "Dashboard", true)}
-        {link("/monitors", <Activity />, "Monitors")}
-        <div className="section-label">Infrastructure</div>
+        {link("/services", <LayoutGrid />, "Services")}
+        {link("/status", <Activity />, "Status")}
+        {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
         {link("/proxmox", <Server />, "Proxmox")}
+
+        {pinned.length > 0 && (
+          <>
+            <div className="section-label">Pinned</div>
+            <div className="pinned">
+              {pinned.map((s) => {
+                const st = serviceStatus(s);
+                return (
+                  <NavLink key={s.id} to={servicePath(s.slug)} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+                    <ServiceIcon icon={s.icon} name={s.name} />
+                    <span className="name">{s.name}</span>
+                    {st && <Dot status={st.status} title={st.title} />}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </>
+        )}
+
         <div className="spacer" />
         {link("/settings", <Settings />, "Settings")}
         <div className="me">
@@ -57,8 +85,8 @@ export default function Shell({ children }: { children: ReactNode }) {
 
       {/* Phone: only status + quick links. Full control stays desktop-first. */}
       <nav className="tabbar glass">
-        <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : "")}><LayoutGrid size={20} />Home</NavLink>
-        <NavLink to="/monitors" className={({ isActive }) => (isActive ? "active" : "")}><Activity size={20} />Status</NavLink>
+        <NavLink to="/services" className={({ isActive }) => (isActive ? "active" : "")}><LayoutGrid size={20} />Services</NavLink>
+        <NavLink to="/status" className={({ isActive }) => (isActive ? "active" : "")}><Activity size={20} />Status</NavLink>
         <a href="#" onClick={(e) => { e.preventDefault(); setSearchOpen(true); }}><Search size={20} />Search</a>
       </nav>
 

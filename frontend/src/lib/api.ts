@@ -68,9 +68,18 @@ export interface User {
   role: Role;
   totp_enabled: boolean;
   is_active: boolean;
-  preferences: Record<string, unknown>;
+  preferences: Preferences;
   created_at: string;
   last_login_at: string | null;
+}
+
+/** Per-user UI state, stored in `users.preferences` (PUT /me/preferences merges keys). */
+export interface Preferences {
+  pinned?: number[] | null;
+  collapsed_groups?: Record<string, boolean> | null;
+  services_view?: "grid" | "list" | null;
+  services_sort?: "manual" | "name" | "status" | null;
+  hide_header_widgets?: boolean | null;
 }
 
 export interface AuthStatus {
@@ -260,6 +269,10 @@ export interface SearchHit {
   doc_id?: number;
   vault_id?: number;
 }
+
+/** Site URL for a service; `tab` is "docs", "vault", … (Overview has no suffix). */
+export const servicePath = (slug: string, tab?: string | null) =>
+  `/services/${encodeURIComponent(slug)}${tab && tab !== "overview" ? `/${tab}` : ""}`;
 
 export const canEdit = (u: User | null) => !!u && (u.role === "editor" || u.role === "admin");
 export const isAdmin = (u: User | null) => !!u && u.role === "admin";

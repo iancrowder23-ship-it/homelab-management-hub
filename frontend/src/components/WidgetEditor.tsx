@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type WidgetT, type WidgetType } from "../lib/api";
-import { Modal, errMsg } from "./common";
+import { ConfirmDialog, Modal, errMsg } from "./common";
 import ConfigFields from "./ConfigFields";
 
 let typesCache: Promise<WidgetType[]> | null = null;
@@ -59,8 +59,9 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
     }
   };
 
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const remove = async () => {
-    if (!widget || !confirm("Remove this widget?")) return;
+    if (!widget) return;
     await api.del(`/widgets/${widget.id}`);
     onSaved();
   };
@@ -96,12 +97,17 @@ export default function WidgetEditor({ serviceId, widget, onClose, onSaved }: Pr
         )}
         {error && <div className="error-text">{error}</div>}
         <div className="row">
-          {widget && <button className="danger" onClick={remove}>Remove</button>}
+          {widget && <button className="danger" onClick={() => setConfirmRemove(true)}>Remove</button>}
           <div style={{ flex: 1 }} />
           <button onClick={onClose}>Cancel</button>
           <button className="primary" disabled={!type || busy} onClick={save}>Save</button>
         </div>
       </div>
+      {confirmRemove && (
+        <ConfirmDialog title="Remove this widget?" confirmLabel="Remove" onClose={() => setConfirmRemove(false)} onConfirm={remove}>
+          Its settings, including any saved API keys, are deleted.
+        </ConfirmDialog>
+      )}
     </Modal>
   );
 }

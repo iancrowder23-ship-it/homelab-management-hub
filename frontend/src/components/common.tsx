@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { X } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ChevronRight, X } from "lucide-react";
 
 /** Service icon: an image URL, a dashboard-icons name (e.g. "sonarr"), or a letter fallback. */
 export function ServiceIcon({ icon, name, size }: { icon?: string | null; name: string; size?: "lg" }) {
@@ -23,14 +24,19 @@ export function Dot({ status, title }: { status?: string | null; title?: string 
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Only the topmost dialog closes on Escape (a confirm can open on top of an editor).
+    const onKey = (e: KeyboardEvent) => {
+      const overlays = document.querySelectorAll(".overlay");
+      if (e.key === "Escape" && overlays[overlays.length - 1] === ref.current) onClose();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   // Portal to <body>: a glass ancestor's backdrop-filter would otherwise confine position:fixed.
   return createPortal(
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" ref={ref} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal glass ${wide ? "wide" : ""}`} role="dialog" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
@@ -77,4 +83,61 @@ export function usePoll(fn: () => void, ms: number, deps: unknown[] = []) {
 
 export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+export interface Crumb {
+  label: string;
+  to?: string;
+}
+
+/** `Services › Media › Sonarr › Docs`. The last crumb is the current page and isn't a link. */
+export function Breadcrumbs({ items }: { items: Crumb[] }) {
+  return (
+    <nav className="breadcrumbs" aria-label="Breadcrumb">
+      {items.map((c, i) => {
+        const last = i === items.length - 1;
+        return (
+          <span key={`${c.label}-${i}`} className="row" style={{ gap: 4 }}>
+            {i > 0 && <ChevronRight aria-hidden />}
+            {last || !c.to ? <span aria-current={last ? "page" : undefined}>{c.label}</span> : <Link to={c.to}>{c.label}</Link>}
+          </span>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** In-app replacement for `confirm()`. */
+export function ConfirmDialog({ title, children, confirmLabel = "Delete", danger = true, onConfirm, onClose }: {
+  title: string;
+  children: ReactNode;
+  confirmLabel?: string;
+  danger?: boolean;
+  onConfirm: () => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm();
+    } catch (e) {
+      setError(errMsg(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="stack">
+        <div className="subtle">{children}</div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="row end">
+          <button onClick={onClose}>Cancel</button>
+          <button className={danger ? "danger" : "primary"} disabled={busy} onClick={go} autoFocus>{confirmLabel}</button>
+        </div>
+      </div>
+    </Modal>
+  );
 }

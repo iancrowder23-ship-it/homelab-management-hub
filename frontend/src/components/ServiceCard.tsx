@@ -1,17 +1,47 @@
 import type { HTMLAttributes } from "react";
 import { Link } from "react-router-dom";
-import { ExternalLink, GripVertical, Pencil } from "lucide-react";
-import type { Service } from "../lib/api";
+import { ArrowUpRight, GripVertical, Pencil, Star } from "lucide-react";
+import { servicePath, type Service } from "../lib/api";
+import { worstStatus } from "../lib/services";
+import { useAuth } from "../auth";
 import { Dot, ServiceIcon } from "./common";
 import { StatsWidget } from "./WidgetView";
 import { useTheme } from "../theme";
 
 export function serviceStatus(s: Service): { status: string; title: string } | null {
-  if (!s.monitors.length) return null;
-  const order = ["down", "warn", "unknown", "up"];
-  const worst = [...s.monitors].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+  const status = worstStatus(s);
+  if (!status) return null;
+  const worst = s.monitors.find((m) => m.status === status)!;
   const latency = worst.last_latency_ms != null ? ` · ${worst.last_latency_ms} ms` : "";
-  return { status: worst.status, title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${worst.last_message}` : ""}` };
+  return { status, title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${worst.last_message}` : ""}` };
+}
+
+/** Star button that pins or unpins a service in the sidebar (stored per user). */
+export function PinButton({ service, className = "ghost icon" }: { service: Service; className?: string }) {
+  const { prefs, savePrefs } = useAuth();
+  const pinned = (prefs.pinned ?? []).includes(service.id);
+  const toggle = () => {
+    const list = prefs.pinned ?? [];
+    savePrefs({ pinned: pinned ? list.filter((id) => id !== service.id) : [...list, service.id] }).catch(() => {});
+  };
+  return (
+    <button className={`${className} pin ${pinned ? "on" : ""}`} title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+      aria-pressed={pinned} aria-label={pinned ? `Unpin ${service.name}` : `Pin ${service.name}`}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggle(); }}>
+      <Star />
+    </button>
+  );
+}
+
+/** Opens the service's own app (its URL) in a new tab. */
+export function OpenAppButton({ service }: { service: Service }) {
+  if (!service.url) return null;
+  return (
+    <a className="btn ghost icon open-app" href={service.url} target="_blank" rel="noopener noreferrer"
+      title={`Open ${service.url.replace(/^https?:\/\//, "")}`} aria-label={`Open ${service.name}`} onClick={(e) => e.stopPropagation()}>
+      <ArrowUpRight />
+    </a>
+  );
 }
 
 interface Props {
@@ -21,7 +51,10 @@ interface Props {
   dragHandle?: HTMLAttributes<HTMLButtonElement>;
 }
 
-/** Homepage-style card. Click opens the service's URL; the "site" page is one click away. */
+/**
+ * Homepage-style card. Clicking it opens the service's site (a real link, so middle-click and
+ * ⌘/Ctrl-click open a new tab); the ↗ button opens the app itself.
+ */
 export default function ServiceCard({ service: s, editing, onEdit, dragHandle }: Props) {
   const { appearance } = useTheme();
   const st = serviceStatus(s);
@@ -56,18 +89,36 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
   }
 
   return (
-    <div className="card glass">
+    <div className="card glass clickable">
+      <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>{body}</Link>
       <div className="status-corner">
         {latency != null && <span>{latency} ms</span>}
         {st && <Dot status={st.status} title={st.title} />}
       </div>
-      <a href={s.url ?? `/s/${s.slug}`} target={s.url ? "_blank" : undefined} rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "none" }}>
-        {body}
-      </a>
-      <div className="row" style={{ fontSize: 12, marginTop: -4 }}>
-        <Link to={`/s/${s.slug}`} className="faint">Details</Link>
-        {s.ip && <span className="faint">· {s.ip}</span>}
-        {s.url && <ExternalLink size={12} className="faint" style={{ marginLeft: "auto" }} />}
+      <div className="card-actions">
+        <PinButton service={s} />
+        <OpenAppButton service={s} />
+      </div>
+    </div>
+  );
+}
+
+/** One row of the compact list view. */
+export function ServiceRow({ service: s }: { service: Service }) {
+  const st = serviceStatus(s);
+  const latency = s.monitors.find((m) => m.last_latency_ms != null)?.last_latency_ms;
+  return (
+    <div className="svc-row clickable">
+      <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name} />
+      <Dot status={st?.status} title={st?.title ?? "No monitors"} />
+      <ServiceIcon icon={s.icon} name={s.name} />
+      <div className="svc-row-name">{s.name}</div>
+      <div className="svc-row-desc faint">{s.description || s.url?.replace(/^https?:\/\//, "") || ""}</div>
+      <div className="svc-row-meta faint desktop-only">{s.ip}</div>
+      <div className="svc-row-meta faint">{latency != null ? `${latency} ms` : ""}</div>
+      <div className="card-actions">
+        <PinButton service={s} />
+        <OpenAppButton service={s} />
       </div>
     </div>
   );

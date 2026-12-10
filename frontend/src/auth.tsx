@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, type AuthStatus, type User } from "./lib/api";
+import { api, type AuthStatus, type Preferences, type User } from "./lib/api";
 
 interface AuthCtx {
   status: AuthStatus | null;
   user: User | null;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
+  /** The signed-in user's preferences ({} when signed out). */
+  prefs: Preferences;
+  /** Merges `patch` into the user's preferences: applied locally at once, then saved. */
+  savePrefs: (patch: Preferences) => Promise<void>;
 }
 
 const Ctx = createContext<AuthCtx>(null as unknown as AuthCtx);
@@ -22,6 +26,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [refresh]);
 
+  const savePrefs = useCallback(async (patch: Preferences) => {
+    setStatus((s) => (s?.user ? { ...s, user: { ...s.user, preferences: { ...s.user.preferences, ...patch } } } : s));
+    const saved = await api.put<Preferences>("/me/preferences", patch);
+    setStatus((s) => (s?.user ? { ...s, user: { ...s.user, preferences: saved } } : s));
+  }, []);
+
   useEffect(() => {
     refresh();
     const onUnauthorized = () => refresh();
@@ -30,7 +40,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const user = status?.stage === "full" ? status.user : null;
-  return <Ctx.Provider value={{ status, user, refresh, logout }}>{children}</Ctx.Provider>;
+  const prefs = user?.preferences ?? {};
+  return <Ctx.Provider value={{ status, user, refresh, logout, prefs, savePrefs }}>{children}</Ctx.Provider>;
 }
 
 export const useAuth = () => useContext(Ctx);

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Keyboard, Maximize2, RotateCcw } from "lucide-react";
+import { useParams, useSearchParams } from "react-router-dom";
+import { Keyboard, Maximize2, RotateCcw } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { api } from "../lib/api";
+import { api, servicePath } from "../lib/api";
+import { useServices } from "../lib/services";
+import { Breadcrumbs, type Crumb } from "../components/common";
 
 type State = "connecting" | "open" | "closed";
 type Mode = "display" | "serial";
@@ -31,12 +33,18 @@ export default function ConsolePage() {
   }, [conn, node, kind, vmid, attempt, mode]);
 
   const label = kind === "node" ? `Node shell · ${node}` : `${kind === "lxc" ? "Container" : "VM"} ${vmid} · ${node}`;
+  // Breadcrumbs lead back through the linked service when there is one, otherwise to Proxmox.
+  const { data } = useServices();
+  const svc = data?.services.find((s) => s.proxmox?.connection_id === Number(conn) && s.proxmox.vmid === Number(vmid) && kind !== "node");
+  const crumbs: Crumb[] = svc
+    ? [{ label: "Services", to: "/services" }, { label: svc.name, to: servicePath(svc.slug) }, { label: "Console" }]
+    : [{ label: "Proxmox", to: "/proxmox" }, { label: kind === "node" ? `${node} shell` : `${label} · Console` }];
   const setMode = (m: Mode) => setParams(m === "serial" ? { mode: "serial" } : {}, { replace: true });
 
   return (
     <div>
+      <Breadcrumbs items={crumbs} />
       <div className="page-head">
-        <Link className="btn ghost" to="/proxmox"><ArrowLeft /> Proxmox</Link>
         <h2>{label}</h2>
         <span className="pill">{state}</span>
         {kind === "qemu" && (

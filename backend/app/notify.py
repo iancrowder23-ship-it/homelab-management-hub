@@ -52,7 +52,7 @@ class Event:
     title: str
     message: str
     severity: str = "info"  # bad | warn | good | info
-    path: str | None = None  # hub path to link to, e.g. /monitors
+    path: str | None = None  # hub path to link to, e.g. /status or /services/<slug>
     data: dict = field(default_factory=dict)
 
 

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ExternalLink, Pencil, Play, Plus } from "lucide-react";
-import { api, canEdit, type Group, type Monitor, type Service, type WidgetT } from "../lib/api";
+import { api, canEdit, servicePath, type Group, type Monitor, type Service, type WidgetT } from "../lib/api";
+import { useServices } from "../lib/services";
 import { timeAgo } from "../lib/format";
 import { useAuth } from "../auth";
-import { Dot, Markdown, ServiceIcon, errMsg } from "../components/common";
+import { Breadcrumbs, Dot, Markdown, ServiceIcon, errMsg, type Crumb } from "../components/common";
 import ServiceEditor from "../components/ServiceEditor";
 import WidgetEditor from "../components/WidgetEditor";
 import WidgetView from "../components/WidgetView";
@@ -13,13 +14,15 @@ import GuestPanel from "../components/GuestPanel";
 import { GuestBackups } from "../components/ProxmoxViews";
 import DocsPanel from "../components/DocsPanel";
 import VaultPanel from "../components/VaultPanel";
-import { serviceStatus } from "../components/ServiceCard";
+import { PinButton, serviceStatus } from "../components/ServiceCard";
 
 type Tab = "overview" | "docs" | "vault";
+const TABS: Record<Tab, string> = { overview: "Overview", docs: "Docs", vault: "Vault" };
 
 export default function ServicePage() {
-  const { slug } = useParams();
-  const [params, setParams] = useSearchParams();
+  const { slug = "", tab: tabParam } = useParams();
+  const [params] = useSearchParams();
+  const { data: shared, reload: reloadShared } = useServices();
   const nav = useNavigate();
   const { user } = useAuth();
   const editor = canEdit(user);
@@ -30,7 +33,7 @@ export default function ServicePage() {
   const [editing, setEditing] = useState(false);
   const [widgetModal, setWidgetModal] = useState<{ widget?: WidgetT } | null>(null);
   const [monitorModal, setMonitorModal] = useState<{ monitor?: Monitor } | null>(null);
-  const tab = (params.get("tab") as Tab) || "overview";
+  const tab: Tab = tabParam && tabParam in TABS ? (tabParam as Tab) : "overview";
 
   const load = useCallback(async () => {
     try {
@@ -45,11 +48,19 @@ export default function ServicePage() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (editor) api.get<{ groups: Group[] }>("/dashboard").then((d) => setGroups(d.groups)); }, [editor]);
 
+  if (tabParam && !(tabParam in TABS)) return <Navigate to={servicePath(slug)} replace />;
   if (error) return <div className="glass panel error-text">{error}</div>;
   if (!service) return <div className="subtle">Loading…</div>;
 
   const st = serviceStatus(service);
-  const setTab = (t: Tab) => setParams(t === "overview" ? {} : { tab: t });
+  const setTab = (t: Tab) => nav(servicePath(service.slug, t));
+  const group = shared?.groups.find((g) => g.id === service.group_id);
+  const crumbs: Crumb[] = [
+    { label: "Services", to: "/services" },
+    ...(group ? [{ label: group.name, to: `/services?group=${group.id}` }] : []),
+    { label: service.name, to: servicePath(service.slug) },
+    ...(tab !== "overview" ? [{ label: TABS[tab] }] : []),
+  ];
 
   const runMonitor = async (m: Monitor) => {
     await api.post(`/monitors/${m.id}/run`);
@@ -58,6 +69,7 @@ export default function ServicePage() {
 
   return (
     <div>
+      <Breadcrumbs items={crumbs} />
       <div className="page-head">
         <ServiceIcon icon={service.icon} name={service.name} size="lg" />
         <div>
@@ -68,6 +80,7 @@ export default function ServicePage() {
           )}
         </div>
         <div className="grow" />
+        <PinButton service={service} className="icon" />
         {service.url && <a className="btn primary" href={service.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open</a>}
         {editor && <button onClick={() => setEditing(true)}><Pencil /> Edit</button>}
       </div>
@@ -164,8 +177,8 @@ export default function ServicePage() {
           service={service}
           groups={groups}
           onClose={() => setEditing(false)}
-          onSaved={(s) => { setEditing(false); if (s.slug !== slug) nav(`/s/${s.slug}`, { replace: true }); else load(); }}
-          onDeleted={() => nav("/")}
+          onSaved={(s) => { setEditing(false); reloadShared(); if (s.slug !== slug) nav(servicePath(s.slug, tab), { replace: true }); else load(); }}
+          onDeleted={() => { reloadShared(); nav("/services"); }}
         />
       )}
       {widgetModal && (
