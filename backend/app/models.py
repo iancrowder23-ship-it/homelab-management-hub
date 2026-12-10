@@ -1,0 +1,214 @@
+"""Database models. Keep in step with alembic/versions/*."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+ROLES = ("viewer", "editor", "admin")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    display_name: Mapped[str | None] = mapped_column(String(128))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    # Encrypted with VAULT_KEY. While totp_enabled is false it holds a pending enrolment secret.
+    totp_secret_enc: Mapped[str | None] = mapped_column(Text)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Last accepted TOTP time-step, so a code cannot be replayed.
+    totp_last_counter: Mapped[int | None] = mapped_column(BigInteger)
+    role: Mapped[str] = mapped_column(String(16), default="viewer", server_default="viewer")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Bumped on password change / 2FA reset to invalidate existing sessions.
+    session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    preferences: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ServiceGroup(Base):
+    __tablename__ = "service_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    icon: Mapped[str | None] = mapped_column(String(255))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    collapsed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    columns: Mapped[int] = mapped_column(Integer, default=4, server_default="4")
+
+    services: Mapped[list[Service]] = relationship(back_populates="group", order_by="Service.position")
+
+
+class ProxmoxConnection(Base):
+    __tablename__ = "proxmox_connections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    base_url: Mapped[str] = mapped_column(String(255))  # https://pve.lan:8006
+    auth_mode: Mapped[str] = mapped_column(String(16), default="token")  # token | password
+    token_id: Mapped[str | None] = mapped_column(String(255))  # user@realm!tokenname
+    username: Mapped[str | None] = mapped_column(String(255))  # user@realm (password mode)
+    secret_enc: Mapped[str] = mapped_column(Text)  # token secret or password, encrypted
+    verify_tls: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Service(Base):
+    __tablename__ = "services"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("service_groups.id", ondelete="SET NULL"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    slug: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    icon: Mapped[str | None] = mapped_column(String(512))
+    url: Mapped[str | None] = mapped_column(String(1024))
+    description: Mapped[str | None] = mapped_column(Text)
+    ip: Mapped[str | None] = mapped_column(String(255))
+    notes: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    show_on_dashboard: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Optional link to the Proxmox guest that runs this service.
+    proxmox_connection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("proxmox_connections.id", ondelete="SET NULL")
+    )
+    proxmox_node: Mapped[str | None] = mapped_column(String(128))
+    proxmox_kind: Mapped[str | None] = mapped_column(String(8))  # lxc | qemu
+    proxmox_vmid: Mapped[int | None] = mapped_column(Integer)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    group: Mapped[ServiceGroup | None] = relationship(back_populates="services")
+    docs: Mapped[list[Doc]] = relationship(back_populates="service", cascade="all, delete-orphan")
+    vault_items: Mapped[list[VaultItem]] = relationship(back_populates="service", cascade="all, delete-orphan")
+    widgets: Mapped[list[Widget]] = relationship(back_populates="service", cascade="all, delete-orphan")
+    monitors: Mapped[list[Monitor]] = relationship(back_populates="service", cascade="all, delete-orphan")
+
+
+class Doc(Base):
+    __tablename__ = "docs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    service: Mapped[Service] = relationship(back_populates="docs")
+
+
+class VaultItem(Base):
+    __tablename__ = "vault_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(16))  # password | totp | note
+    name: Mapped[str] = mapped_column(String(255))
+    # Encrypted JSON: {"username": ..., "secret": ..., "url": ..., "notes": ...}
+    encrypted_value: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    service: Mapped[Service | None] = relationship(back_populates="vault_items")
+
+
+class Widget(Base):
+    __tablename__ = "widgets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Null for dashboard-level ("info") widgets.
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(64))  # key from app.widgets.registry
+    title: Mapped[str | None] = mapped_column(String(128))
+    area: Mapped[str] = mapped_column(String(16), default="card", server_default="card")  # card | header
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Fields the widget type marks as secret (API keys...), encrypted JSON.
+    secret_config_enc: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    service: Mapped[Service | None] = relationship(back_populates="widgets")
+
+
+class Monitor(Base):
+    __tablename__ = "monitors"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain
+    target: Mapped[str] = mapped_column(String(1024))
+    interval_seconds: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    expected_status: Mapped[int | None] = mapped_column(Integer)
+    # Extra per-type options: method, keyword, verify_tls, warn_days...
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    status: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")  # up|down|warn|unknown
+    last_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_latency_ms: Mapped[int | None] = mapped_column(Integer)
+    last_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    service: Mapped[Service | None] = relationship(back_populates="monitors")
+
+
+class MonitorResult(Base):
+    __tablename__ = "monitor_results"
+    __table_args__ = (Index("ix_monitor_results_monitor_time", "monitor_id", "checked_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    monitor_id: Mapped[int] = mapped_column(ForeignKey("monitors.id", ondelete="CASCADE"))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[str] = mapped_column(String(16))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    message: Mapped[str | None] = mapped_column(Text)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str | None] = mapped_column(String(255))
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

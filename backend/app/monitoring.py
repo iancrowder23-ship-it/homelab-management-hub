@@ -1,0 +1,216 @@
+"""Health checks and the background scheduler that runs them.
+
+Types:
+  http    GET (or config.method) a URL; up if status matches expected_status (default <400)
+          and, if config.keyword is set, the body contains it.
+  tcp     connect to host:port.
+  tls     certificate expiry for host[:port]; warn under config.warn_days (default 14).
+  domain  DNS resolves + registration expiry via RDAP (rdap.org); warn under warn_days (default 30).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import socket
+import ssl
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
+
+import httpx
+from sqlalchemy import delete, select
+
+from .config import settings
+from .db import SessionLocal
+from .models import Monitor, MonitorResult
+
+log = logging.getLogger("hub.monitor")
+
+
+@dataclass
+class Snapshot:
+    id: int
+    type: str
+    target: str
+    timeout: int
+    expected_status: int | None
+    config: dict
+
+
+@dataclass
+class Result:
+    status: str  # up | down | warn
+    latency_ms: int | None
+    message: str | None
+
+
+def _host_port(target: str, default_port: int) -> tuple[str, int]:
+    if "://" in target:
+        u = urlparse(target)
+        return u.hostname or "", u.port or default_port
+    if target.startswith("["):  # [ipv6]:port
+        host, _, rest = target[1:].partition("]")
+        return host, int(rest.lstrip(":") or default_port)
+    host, sep, port = target.rpartition(":")
+    if sep and port.isdigit() and ":" not in host:
+        return host, int(port)
+    return target, default_port
+
+
+async def check_http(m: Snapshot) -> Result:
+    cfg = m.config
+    start = time.perf_counter()
+    async with httpx.AsyncClient(timeout=m.timeout, verify=cfg.get("verify_tls", True), follow_redirects=True) as c:
+        r = await c.request(cfg.get("method", "GET"), m.target)
+    latency = int((time.perf_counter() - start) * 1000)
+    ok = r.status_code == m.expected_status if m.expected_status else r.status_code < 400
+    if not ok:
+        return Result("down", latency, f"HTTP {r.status_code}")
+    keyword = cfg.get("keyword")
+    if keyword and keyword not in r.text:
+        return Result("down", latency, f"keyword {keyword!r} not found")
+    return Result("up", latency, f"HTTP {r.status_code}")
+
+
+async def check_tcp(m: Snapshot) -> Result:
+    host, port = _host_port(m.target, 80)
+    start = time.perf_counter()
+    _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), m.timeout)
+    latency = int((time.perf_counter() - start) * 1000)
+    writer.close()
+    await writer.wait_closed()
+    return Result("up", latency, f"connected to {host}:{port}")
+
+
+async def check_tls(m: Snapshot) -> Result:
+    host, port = _host_port(m.target, 443)
+    ctx = ssl.create_default_context()
+    start = time.perf_counter()
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=ctx, server_hostname=host), m.timeout)
+    except ssl.SSLCertVerificationError as exc:
+        return Result("down", None, f"certificate invalid: {exc.verify_message}")
+    latency = int((time.perf_counter() - start) * 1000)
+    cert = writer.get_extra_info("peercert")
+    writer.close()
+    await writer.wait_closed()
+    expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), UTC)
+    days = (expires - datetime.now(UTC)).days
+    warn_days = int(m.config.get("warn_days", 14))
+    status = "down" if days < 0 else "warn" if days < warn_days else "up"
+    return Result(status, latency, f"certificate expires in {days} days ({expires:%Y-%m-%d})")
+
+
+async def check_domain(m: Snapshot) -> Result:
+    domain = _host_port(m.target, 0)[0].lower().strip(".")
+    start = time.perf_counter()
+    loop = asyncio.get_running_loop()
+    try:
+        await asyncio.wait_for(loop.getaddrinfo(domain, None, type=socket.SOCK_STREAM), m.timeout)
+        dns_msg = "resolves"
+    except (OSError, TimeoutError):
+        dns_msg = "does not resolve"
+    latency = int((time.perf_counter() - start) * 1000)
+
+    async with httpx.AsyncClient(timeout=m.timeout, follow_redirects=True) as c:
+        r = await c.get(f"https://rdap.org/domain/{domain}")
+    if r.status_code != 200:
+        return Result("warn" if dns_msg == "resolves" else "down", latency, f"{dns_msg}; RDAP lookup failed ({r.status_code})")
+    expiry = next(
+        (e.get("eventDate") for e in r.json().get("events", []) if e.get("eventAction") == "expiration"), None
+    )
+    if not expiry:
+        return Result("up" if dns_msg == "resolves" else "down", latency, f"{dns_msg}; registry publishes no expiry")
+    expires = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+    days = (expires - datetime.now(UTC)).days
+    warn_days = int(m.config.get("warn_days", 30))
+    status = "down" if days < 0 or dns_msg != "resolves" else "warn" if days < warn_days else "up"
+    return Result(status, latency, f"{dns_msg}; registration expires in {days} days ({expires:%Y-%m-%d})")
+
+
+CHECKS = {"http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain}
+
+
+async def run_check(m: Snapshot) -> Result:
+    fn = CHECKS.get(m.type)
+    if not fn:
+        return Result("down", None, f"unknown monitor type {m.type!r}")
+    try:
+        return await asyncio.wait_for(fn(m), m.timeout + 5)
+    except TimeoutError:
+        return Result("down", None, "timed out")
+    except Exception as exc:  # noqa: BLE001 - every failure is a "down" with a message
+        return Result("down", None, f"{exc.__class__.__name__}: {exc}"[:500])
+
+
+def snapshot(m: Monitor) -> Snapshot:
+    return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {})
+
+
+def save_result(monitor_id: int, res: Result) -> None:
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        m = db.get(Monitor, monitor_id)
+        if not m:
+            return
+        m.status, m.last_latency_ms, m.last_message, m.last_checked = res.status, res.latency_ms, res.message, now
+        db.add(MonitorResult(monitor_id=monitor_id, checked_at=now, status=res.status, latency_ms=res.latency_ms, message=res.message))
+        if random.random() < 0.02:  # occasional pruning keeps 7 days of history
+            db.execute(delete(MonitorResult).where(MonitorResult.checked_at < now - timedelta(days=7)))
+        db.commit()
+
+
+def _due() -> list[Snapshot]:
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        monitors = db.scalars(select(Monitor).where(Monitor.enabled)).all()
+        return [
+            snapshot(m)
+            for m in monitors
+            if m.last_checked is None or m.last_checked + timedelta(seconds=max(m.interval_seconds, 10)) <= now
+        ]
+
+
+class MonitorRunner:
+    def __init__(self) -> None:
+        self._stop = asyncio.Event()
+        self._inflight: set[int] = set()
+        self._sem = asyncio.Semaphore(20)
+        self._task: asyncio.Task | None = None
+        self._running: set[asyncio.Task] = set()  # strong refs so checks are not garbage-collected
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._loop(), name="monitor-runner")
+
+    async def stop(self) -> None:
+        self._stop.set()
+        if self._task:
+            await self._task
+
+    async def _one(self, m: Snapshot) -> None:
+        async with self._sem:
+            try:
+                res = await run_check(m)
+                await asyncio.to_thread(save_result, m.id, res)
+            finally:
+                self._inflight.discard(m.id)
+
+    async def _loop(self) -> None:
+        log.info("monitor runner started")
+        while not self._stop.is_set():
+            try:
+                for m in await asyncio.to_thread(_due):
+                    if m.id not in self._inflight:
+                        self._inflight.add(m.id)
+                        task = asyncio.create_task(self._one(m))
+                        self._running.add(task)
+                        task.add_done_callback(self._running.discard)
+            except Exception:  # noqa: BLE001 - keep the loop alive (e.g. DB restarting)
+                log.exception("monitor tick failed")
+            try:
+                await asyncio.wait_for(self._stop.wait(), settings.monitor_tick_seconds)
+            except TimeoutError:
+                pass

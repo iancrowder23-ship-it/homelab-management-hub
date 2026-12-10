@@ -1,0 +1,255 @@
+"""Sign-in flow: password -> TOTP (or TOTP enrolment on first sign-in) -> full session.
+
+Every account must have 2FA. A user without it gets an "enroll" session that can only
+reach the enrolment endpoints below.
+"""
+
+import time
+from collections import defaultdict, deque
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..config import settings
+from ..crypto import decrypt_str, encrypt_str
+from ..db import get_db
+from ..deps import client_ip, get_current_user, get_session
+from ..models import ServiceGroup, User, Widget
+from ..security import (
+    DUMMY_HASH,
+    SESSION_COOKIE,
+    create_session_token,
+    hash_password,
+    new_totp_secret,
+    totp_uri,
+    verify_password,
+    verify_totp,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+TOTP_PURPOSE = "user-totp"
+
+# --- simple in-memory throttle (single API process) --------------------------
+_ATTEMPTS: dict[str, deque] = defaultdict(deque)
+_WINDOW, _MAX = 300, 10
+
+
+def _throttle(*keys: str) -> None:
+    now = time.monotonic()
+    for key in keys:
+        q = _ATTEMPTS[key]
+        while q and now - q[0] > _WINDOW:
+            q.popleft()
+        if len(q) >= _MAX:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many attempts, wait a few minutes")
+    for key in keys:
+        _ATTEMPTS[key].append(now)
+
+
+def _set_session(response: Response, user: User, stage: str) -> None:
+    token, max_age = create_session_token(user.id, user.session_version, stage)
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=max_age,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def user_out(user: User) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name,
+        "role": user.role,
+        "totp_enabled": user.totp_enabled,
+        "is_active": user.is_active,
+        "preferences": user.preferences or {},
+        "created_at": user.created_at,
+        "last_login_at": user.last_login_at,
+    }
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=10)
+
+
+class SetupIn(BaseModel):
+    username: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=10, max_length=256)
+    display_name: str | None = None
+    setup_token: str | None = None
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=10, max_length=256)
+
+
+@router.get("/status")
+def auth_status(db: Session = Depends(get_db), session=Depends(get_session)):
+    has_users = db.scalar(select(func.count(User.id))) > 0
+    return {
+        "setup_required": not has_users,
+        "setup_token_required": bool(settings.setup_token),
+        "stage": session[1] if session else None,
+        "user": user_out(session[0]) if session else None,
+    }
+
+
+@router.post("/setup")
+def first_run_setup(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    """Create the first admin. Only works while no users exist."""
+    if db.scalar(select(func.count(User.id))) > 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "setup already completed")
+    if settings.setup_token and body.setup_token != settings.setup_token:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "invalid setup token")
+    user = User(
+        username=body.username,
+        display_name=body.display_name,
+        password_hash=hash_password(body.password),
+        role="admin",
+    )
+    db.add(user)
+    if not db.scalar(select(func.count(ServiceGroup.id))):
+        db.add(ServiceGroup(name="Infrastructure", position=0))
+        db.add(ServiceGroup(name="Media", position=1))
+        db.add(Widget(type="clock", area="header", position=0))
+    db.commit()
+    audit(db, user, "auth.setup", request=request)
+    _set_session(response, user, "enroll")
+    return {"next": "enroll"}
+
+
+@router.post("/login")
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    _throttle(f"ip:{client_ip(request)}", f"user:{body.username.lower()}")
+    user = db.scalar(select(User).where(func.lower(User.username) == body.username.lower()))
+    if not user:
+        verify_password(DUMMY_HASH, body.password)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid username or password")
+    if not verify_password(user.password_hash, body.password) or not user.is_active:
+        audit(db, user, "auth.login_failed", request=request)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid username or password")
+    stage = "mfa" if user.totp_enabled else "enroll"
+    _set_session(response, user, stage)
+    return {"next": "totp" if stage == "mfa" else "enroll"}
+
+
+@router.post("/login/totp")
+def login_totp(body: CodeIn, request: Request, response: Response, db: Session = Depends(get_db), session=Depends(get_session)):
+    if not session or session[1] != "mfa":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in with your password first")
+    user = session[0]
+    _throttle(f"totp:{user.id}")
+    secret = decrypt_str(user.totp_secret_enc, TOTP_PURPOSE)
+    counter = verify_totp(secret, body.code, user.totp_last_counter)
+    if counter is None:
+        audit(db, user, "auth.totp_failed", request=request)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid code")
+    user.totp_last_counter = counter
+    user.last_login_at = datetime.now(UTC)
+    db.commit()
+    audit(db, user, "auth.login", request=request)
+    _set_session(response, user, "full")
+    return {"user": user_out(user)}
+
+
+@router.post("/totp/setup")
+def totp_setup(db: Session = Depends(get_db), session=Depends(get_session)):
+    """Start enrolment: returns a fresh secret + otpauth URI for the QR code."""
+    if not session or session[1] not in ("enroll",):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "enrolment session required")
+    user = session[0]
+    if user.totp_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "2FA already enabled")
+    secret = new_totp_secret()
+    user.totp_secret_enc = encrypt_str(secret, TOTP_PURPOSE)
+    db.commit()
+    return {"secret": secret, "otpauth_uri": totp_uri(secret, user.username)}
+
+
+@router.post("/totp/enable")
+def totp_enable(body: CodeIn, request: Request, response: Response, db: Session = Depends(get_db), session=Depends(get_session)):
+    if not session or session[1] != "enroll":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "enrolment session required")
+    user = session[0]
+    if not user.totp_secret_enc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "call /auth/totp/setup first")
+    _throttle(f"totp:{user.id}")
+    counter = verify_totp(decrypt_str(user.totp_secret_enc, TOTP_PURPOSE), body.code, None)
+    if counter is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "code did not match, check your authenticator's clock")
+    user.totp_enabled = True
+    user.totp_last_counter = counter
+    user.last_login_at = datetime.now(UTC)
+    db.commit()
+    audit(db, user, "auth.totp_enabled", request=request)
+    _set_session(response, user, "full")
+    return {"user": user_out(user)}
+
+
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user: User = Depends(get_current_user)):
+    return user_out(user)
+
+
+@router.post("/password")
+def change_password(
+    body: PasswordChangeIn,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if not verify_password(user.password_hash, body.current_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "current password is wrong")
+    user.password_hash = hash_password(body.new_password)
+    user.session_version += 1  # sign out other sessions
+    db.commit()
+    audit(db, user, "auth.password_changed", request=request)
+    _set_session(response, user, "full")
+    return {"ok": True}
+
+
+class ResetTotpIn(BaseModel):
+    password: str
+    code: str
+
+
+@router.post("/totp/reset")
+def reset_own_totp(
+    body: ResetTotpIn, request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    """Re-enrol 2FA (new phone). Requires password and a current code."""
+    if not verify_password(user.password_hash, body.password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "wrong password")
+    if verify_totp(decrypt_str(user.totp_secret_enc, TOTP_PURPOSE), body.code, user.totp_last_counter) is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid code")
+    user.totp_enabled = False
+    user.totp_secret_enc = None
+    user.totp_last_counter = None
+    user.session_version += 1
+    db.commit()
+    audit(db, user, "auth.totp_reset", request=request)
+    _set_session(response, user, "enroll")
+    return {"next": "enroll"}

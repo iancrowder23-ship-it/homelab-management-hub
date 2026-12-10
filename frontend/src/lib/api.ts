@@ -1,0 +1,243 @@
+// Thin fetch wrapper + shared types for the hub API.
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: {
+      "X-Requested-With": "homelab-hub",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = data?.detail;
+    const msg = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((d: { msg: string }) => d.msg).join("; ") : res.statusText;
+    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("hub:unauthorized"));
+    throw new ApiError(res.status, msg);
+  }
+  return data as T;
+}
+
+export const api = {
+  get: <T>(p: string) => request<T>("GET", p),
+  post: <T>(p: string, b?: unknown) => request<T>("POST", p, b ?? {}),
+  put: <T>(p: string, b?: unknown) => request<T>("PUT", p, b ?? {}),
+  patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b ?? {}),
+  del: <T = void>(p: string) => request<T>("DELETE", p),
+};
+
+// --- types -------------------------------------------------------------------
+
+export type Role = "viewer" | "editor" | "admin";
+
+export interface User {
+  id: number;
+  username: string;
+  display_name: string | null;
+  role: Role;
+  totp_enabled: boolean;
+  is_active: boolean;
+  preferences: Record<string, unknown>;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface AuthStatus {
+  setup_required: boolean;
+  setup_token_required: boolean;
+  stage: "mfa" | "enroll" | "full" | null;
+  user: User | null;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  icon: string | null;
+  position: number;
+  collapsed: boolean;
+  columns: number;
+}
+
+export interface MonitorBrief {
+  id: number;
+  name: string;
+  type: string;
+  status: "up" | "down" | "warn" | "unknown";
+  last_latency_ms: number | null;
+  last_checked: string | null;
+  last_message: string | null;
+}
+
+export interface Monitor extends MonitorBrief {
+  service_id: number | null;
+  target: string;
+  interval_seconds: number;
+  timeout_seconds: number;
+  expected_status: number | null;
+  config: Record<string, unknown>;
+  enabled: boolean;
+}
+
+export interface WidgetT {
+  id: number;
+  service_id: number | null;
+  type: string;
+  title: string | null;
+  area: "card" | "header";
+  position: number;
+  config: Record<string, unknown>;
+  secrets_set: string[];
+}
+
+export interface ProxmoxLink {
+  connection_id: number;
+  node: string;
+  kind: "lxc" | "qemu";
+  vmid: number;
+}
+
+export interface Service {
+  id: number;
+  group_id: number | null;
+  name: string;
+  slug: string;
+  icon: string | null;
+  url: string | null;
+  description: string | null;
+  ip: string | null;
+  tags: string[];
+  position: number;
+  show_on_dashboard: boolean;
+  proxmox: ProxmoxLink | null;
+  monitors: MonitorBrief[];
+  widgets: WidgetT[];
+  notes?: string | null;
+  updated_at?: string;
+}
+
+export interface Dashboard {
+  groups: Group[];
+  services: Service[];
+  header_widgets: WidgetT[];
+}
+
+export interface Doc {
+  id: number;
+  service_id: number;
+  title: string;
+  content: string;
+  updated_at: string;
+}
+
+export interface VaultItem {
+  id: number;
+  service_id: number;
+  type: "password" | "totp" | "note";
+  name: string;
+  username: string | null;
+  url: string | null;
+  notes: string | null;
+  issuer?: string | null;
+  updated_at: string;
+}
+
+export interface FieldDef {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  kind: "text" | "url" | "json" | "stats" | "textarea" | "bool" | "number";
+  placeholder: string | null;
+  help: string | null;
+}
+
+export interface WidgetType {
+  key: string;
+  name: string;
+  category: string;
+  kind: "api" | "internal" | "frontend";
+  description: string;
+  icon: string | null;
+  fields: FieldDef[];
+  stats: { label: string; path: string; fn: string; fmt: string }[];
+}
+
+export interface WidgetItem {
+  label: string;
+  value: unknown;
+  fmt: string;
+  tone?: "good" | "warn" | "bad";
+}
+
+export interface PveResource {
+  id: string;
+  type: "node" | "lxc" | "qemu" | "storage";
+  node: string;
+  status: string;
+  name?: string;
+  vmid?: number;
+  cpu?: number;
+  maxcpu?: number;
+  mem?: number;
+  maxmem?: number;
+  disk?: number;
+  maxdisk?: number;
+  uptime?: number;
+  template?: number;
+  tags?: string;
+  storage?: string;
+}
+
+export interface PveConnectionResources {
+  id: number;
+  name: string;
+  base_url: string;
+  error: string | null;
+  nodes: PveResource[];
+  guests: PveResource[];
+  storage: PveResource[];
+}
+
+export interface PveConnection {
+  id: number;
+  name: string;
+  base_url: string;
+  auth_mode: "token" | "password";
+  token_id: string | null;
+  username: string | null;
+  verify_tls: boolean;
+}
+
+export interface Appearance {
+  title: string;
+  theme: "auto" | "light" | "dark";
+  accent: string;
+  wallpaper: string;
+  glass_blur: number;
+  glass_opacity: number;
+  card_style: "compact" | "comfortable";
+  show_descriptions: boolean;
+}
+
+export interface SearchHit {
+  kind: "service" | "doc" | "vault" | "guest";
+  title: string;
+  subtitle?: string | null;
+  slug?: string;
+  icon?: string | null;
+  url?: string | null;
+  doc_id?: number;
+  vault_id?: number;
+}
+
+export const canEdit = (u: User | null) => !!u && (u.role === "editor" || u.role === "admin");
+export const isAdmin = (u: User | null) => !!u && u.role === "admin";

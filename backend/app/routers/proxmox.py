@@ -1,0 +1,273 @@
+"""Proxmox: connections (admin), inventory, power actions and the xterm.js console proxy."""
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from websockets.asyncio.client import connect as ws_connect
+
+from ..audit import audit
+from ..crypto import encrypt_str
+from ..db import SessionLocal, get_db
+from ..deps import ROLE_RANK, require_role, websocket_user
+from ..models import ProxmoxConnection, User
+from ..proxmox import (
+    PURPOSE,
+    ProxmoxClient,
+    ProxmoxError,
+    cluster_resources,
+    forget_ticket,
+    load_all_conns,
+    load_conn,
+    ssl_context,
+)
+
+router = APIRouter(prefix="/proxmox", tags=["proxmox"])
+log = logging.getLogger("hub.proxmox")
+
+NODE_RE = re.compile(r"^[A-Za-z0-9.-]{1,64}$")
+ACTIONS = ("start", "stop", "shutdown", "reboot", "suspend", "resume")
+
+
+def _guest_path(node: str, kind: str, vmid: int) -> str:
+    if not NODE_RE.match(node) or kind not in ("lxc", "qemu"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad node or guest type")
+    return f"/nodes/{node}/{kind}/{vmid}"
+
+
+async def _client(conn_id: int) -> ProxmoxClient:
+    info = await run_in_threadpool(load_conn, conn_id)
+    if not info:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "connection not found")
+    return ProxmoxClient(info)
+
+
+# --- connections (admin) ----------------------------------------------------------
+
+
+class ConnectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    base_url: str = Field(pattern=r"^https?://")
+    auth_mode: str = Field(default="token", pattern=r"^(token|password)$")
+    token_id: str | None = None
+    username: str | None = None
+    secret: str | None = None  # omit on update to keep
+    verify_tls: bool = False
+
+
+def connection_out(c: ProxmoxConnection) -> dict:
+    return {
+        "id": c.id,
+        "name": c.name,
+        "base_url": c.base_url,
+        "auth_mode": c.auth_mode,
+        "token_id": c.token_id,
+        "username": c.username,
+        "verify_tls": c.verify_tls,
+    }
+
+
+@router.get("/connections")
+def list_connections(db: Session = Depends(get_db), _: User = Depends(require_role("viewer"))):
+    return [connection_out(c) for c in db.scalars(select(ProxmoxConnection).order_by(ProxmoxConnection.name))]
+
+
+@router.post("/connections", status_code=201)
+def create_connection(body: ConnectionIn, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
+    if not body.secret:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "secret is required")
+    c = ProxmoxConnection(**body.model_dump(exclude={"secret"}), secret_enc=encrypt_str(body.secret, PURPOSE))
+    c.base_url = c.base_url.rstrip("/")
+    db.add(c)
+    db.commit()
+    audit(db, admin, "proxmox.connection_create", c.name, request=request)
+    return connection_out(c)
+
+
+@router.put("/connections/{conn_id}")
+def update_connection(
+    conn_id: int, body: ConnectionIn, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))
+):
+    c = db.get(ProxmoxConnection, conn_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    for k, v in body.model_dump(exclude={"secret"}).items():
+        setattr(c, k, v)
+    c.base_url = c.base_url.rstrip("/")
+    if body.secret:
+        c.secret_enc = encrypt_str(body.secret, PURPOSE)
+    db.commit()
+    forget_ticket(c.id)
+    audit(db, admin, "proxmox.connection_update", c.name, request=request)
+    return connection_out(c)
+
+
+@router.delete("/connections/{conn_id}", status_code=204)
+def delete_connection(conn_id: int, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
+    c = db.get(ProxmoxConnection, conn_id)
+    if not c:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    name = c.name
+    db.delete(c)
+    db.commit()
+    forget_ticket(conn_id)
+    audit(db, admin, "proxmox.connection_delete", name, request=request)
+
+
+@router.post("/connections/{conn_id}/test")
+async def test_connection(conn_id: int, _: User = Depends(require_role("admin"))):
+    client = await _client(conn_id)
+    try:
+        version = await client.request("GET", "/version")
+    except (ProxmoxError, OSError, Exception) as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "version": version}
+
+
+# --- inventory ----------------------------------------------------------------------
+
+
+@router.get("/resources")
+async def resources(_: User = Depends(require_role("viewer"))):
+    conns = await run_in_threadpool(load_all_conns)
+    return {"connections": await asyncio.gather(*(cluster_resources(c) for c in conns))}
+
+
+@router.get("/{conn_id}/{node}/{kind}/{vmid}")
+async def guest_detail(conn_id: int, node: str, kind: str, vmid: int, _: User = Depends(require_role("viewer"))):
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    try:
+        current, config, rrd = await asyncio.gather(
+            client.request("GET", f"{path}/status/current"),
+            client.request("GET", f"{path}/config"),
+            client.request("GET", f"{path}/rrddata", params={"timeframe": "hour", "cf": "AVERAGE"}),
+        )
+    except ProxmoxError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    return {"status": current, "config": config, "rrd": rrd}
+
+
+class ActionIn(BaseModel):
+    action: str
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid}/action")
+async def guest_action(
+    conn_id: int, node: str, kind: str, vmid: int, body: ActionIn, request: Request, user: User = Depends(require_role("editor"))
+):
+    if body.action not in ACTIONS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"action must be one of {ACTIONS}")
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    try:
+        upid = await client.request("POST", f"{path}/status/{body.action}")
+    except ProxmoxError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, f"proxmox.{body.action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid}, request)
+
+    await run_in_threadpool(_audit)
+    return {"upid": upid}
+
+
+# --- console ------------------------------------------------------------------------
+#
+# Browser <-> hub: JSON text frames {"type":"data","data":"..."} / {"type":"resize","cols":..,"rows":..}
+# Hub <-> Proxmox: the termproxy protocol used by Proxmox's own xterm.js console:
+#   first frame "<user>:<ticket>\n", then "0:<bytelen>:<data>" (input), "1:<cols>:<rows>:" (resize), "2" (ping).
+
+
+@router.websocket("/{conn_id}/{node}/{kind}/{vmid}/console")
+async def console(ws: WebSocket, conn_id: int, node: str, kind: str, vmid: int):
+    user = await run_in_threadpool(websocket_user, ws)
+    origin, host = ws.headers.get("origin", ""), ws.headers.get("host", "")
+    same_origin = origin.split("://", 1)[-1] == host
+    if not user or ROLE_RANK.get(user.role, -1) < ROLE_RANK["admin"] or not same_origin:
+        await ws.close(code=4403)
+        return
+    if not NODE_RE.match(node) or kind not in ("lxc", "qemu", "node"):
+        await ws.close(code=4400)
+        return
+    await ws.accept()
+
+    info = await run_in_threadpool(load_conn, conn_id)
+    if not info:
+        await ws.send_text("\r\n\x1b[31mconnection not found\x1b[0m\r\n")
+        await ws.close()
+        return
+    client = ProxmoxClient(info)
+    base = f"/nodes/{node}" if kind == "node" else f"/nodes/{node}/{kind}/{vmid}"
+    target = f"{conn_id}/{node}/{kind}/{vmid}"
+
+    try:
+        tp = await client.request("POST", f"{base}/termproxy")
+        url = client.ws_url(f"{base}/vncwebsocket?port={tp['port']}&vncticket={quote(tp['ticket'], safe='')}")
+        headers = await client.auth_headers()
+        ssl_arg = ssl_context(info.verify_tls) if url.startswith("wss://") else None
+        upstream_cm = ws_connect(url, additional_headers=headers, subprotocols=["binary"], ssl=ssl_arg, max_size=None, open_timeout=10)
+        upstream = await upstream_cm.__aenter__()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("console %s failed: %s", target, exc)
+        await ws.send_text(f"\r\n\x1b[31mCould not open console: {exc}\x1b[0m\r\n")
+        if info.auth_mode == "token":
+            await ws.send_text("\x1b[33mTip: some PVE versions only allow consoles with password (ticket) auth.\x1b[0m\r\n")
+        await ws.close()
+        return
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, "proxmox.console", target)
+
+    await run_in_threadpool(_audit)
+
+    try:
+        await upstream.send(f"{tp['user']}:{tp['ticket']}\n")
+
+        async def pve_to_browser():
+            first = True
+            async for msg in upstream:
+                data = msg if isinstance(msg, bytes) else msg.encode()
+                if first:
+                    first = False
+                    if data.startswith(b"OK"):
+                        data = data[2:]
+                if data:
+                    await ws.send_bytes(data)
+
+        async def browser_to_pve():
+            while True:
+                msg = json.loads(await ws.receive_text())
+                if msg.get("type") == "data":
+                    d = str(msg.get("data", ""))
+                    await upstream.send(f"0:{len(d.encode())}:{d}")
+                elif msg.get("type") == "resize":
+                    await upstream.send(f"1:{int(msg['cols'])}:{int(msg['rows'])}:")
+
+        async def keepalive():
+            while True:
+                await asyncio.sleep(30)
+                await upstream.send("2")
+
+        tasks = [asyncio.create_task(t()) for t in (pve_to_browser, browser_to_pve, keepalive)]
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in pending:
+            t.cancel()
+        for t in done:
+            exc = t.exception()
+            if exc and not isinstance(exc, WebSocketDisconnect):
+                log.info("console %s closed: %s", target, exc)
+    finally:
+        await upstream_cm.__aexit__(None, None, None)
+        with contextlib.suppress(Exception):
+            await ws.close()

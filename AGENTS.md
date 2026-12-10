@@ -1,0 +1,25 @@
+# Rules for agents working on Homelab Hub
+
+These are standing requirements. Read README.md for layout and setup.
+
+## Product
+- Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must always work with `docker compose up -d --build`.
+- Strictly local / Tailscale access. Never add public exposure, tunnels or third-party auth.
+- Multi-user, and every account must use TOTP 2FA (Google / Microsoft Authenticator compatible).
+- Built-in encrypted vault for passwords, TOTP seeds and notes.
+- Homepage-style dashboard, fully customisable in the UI (not only config files).
+- Proxmox day-to-day control: resources, start/stop, console. Skip clustering and advanced storage.
+- Each service is a "site": metadata, docs, vault, widgets, monitors.
+- Homepage's common widgets as built-ins, plus easy custom widgets.
+- Clean modern macOS look with liquid-glass accents.
+- Mobile: status and quick links only; full control is desktop-first.
+- Postgres.
+
+## Engineering
+- Prefer clear, maintainable code over cleverness.
+- Any secret stored in the database goes through `app/crypto.py` with its own purpose string.
+  Never return secret values from list endpoints; reveals are explicit and audited.
+- Role checks use `require_role("viewer"|"editor"|"admin")` from `app/deps.py`.
+- State-changing frontend calls go through `src/lib/api.ts` (it sends the CSRF header).
+- Schema changes: update `models.py` and add an Alembic migration in the same change.
+- New integrations: add a `WidgetDef` in `app/widgets/registry.py` before writing custom code.
