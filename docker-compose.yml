@@ -52,9 +52,10 @@ services:
     volumes:
       # Read-write so an admin can rotate the vault (recovery) key from Settings.
       - secrets:/secrets
-    # Lets the non-root API send ICMP echo for ping monitors (Docker's default, made explicit).
+    # Lets the non-root API send ICMP echo for ping monitors. Kept to gids 0-65535 so it also
+    # works in an unprivileged Proxmox LXC, which only maps that range.
     sysctls:
-      net.ipv4.ping_group_range: "0 2147483647"
+      net.ipv4.ping_group_range: "0 65535"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 15s

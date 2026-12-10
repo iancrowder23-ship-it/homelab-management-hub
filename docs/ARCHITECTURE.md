@@ -541,9 +541,13 @@ Options live in `monitors.config`: `method`, `keyword`, `verify_tls` (http);
 **Ping without root:** the API runs as uid 10001. It opens an unprivileged ICMP socket
 (`SOCK_DGRAM`, `IPPROTO_ICMP`), which Linux allows for groups in
 `net.ipv4.ping_group_range`; `docker-compose.yml` sets that sysctl for the `api` container
-(namespaced, so the host is unaffected). Running as root it falls back to a raw socket.
-Without either, the check reports a clear "ICMP not permitted" message. Every failure (exception, timeout, unknown type) becomes `down`
-with a readable message, so the scheduler never crashes on one bad target.
+(namespaced, so the host is unaffected). The range is `0 65535` rather than Linux's "all
+groups" because an unprivileged LXC only maps gids 0–65535 and Docker refuses to start the
+container with an unmapped range. Running as root it falls back to a raw socket. Without
+either, the check reports a clear "ICMP not permitted" message.
+
+Every failure (exception, timeout, unknown type) becomes `down` with a readable message,
+so the scheduler never crashes on one bad target.
 
 ### Scheduler
 
