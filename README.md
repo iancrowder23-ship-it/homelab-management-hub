@@ -2,7 +2,8 @@
 
 A self-hosted portal for a Proxmox homelab: a Homepage-style dashboard, a "site" per service
 (docs, encrypted vault, monitors, live widgets), and day-to-day Proxmox control (resources,
-power actions, web console). Multi-user with mandatory TOTP 2FA. Built to live **inside your
+power actions, backups, storage and task views, text and graphical consoles), alerting and
+encrypted backups of the hub itself. Multi-user with mandatory TOTP 2FA. Built to live **inside your
 tailnet only**.
 
 **How it works:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for every component, data flow, API route and design decision.
@@ -10,7 +11,7 @@ tailnet only**.
 | Layer    | Choice                                                                 |
 |----------|------------------------------------------------------------------------|
 | Backend  | FastAPI, SQLAlchemy 2, Alembic, Postgres 16                            |
-| Frontend | React 18 + Vite + TypeScript, dnd-kit, xterm.js, plain CSS (glass UI)  |
+| Frontend | React 18 + Vite + TypeScript, dnd-kit, xterm.js, noVNC, plain CSS (glass UI) |
 | Runtime  | Docker Compose: `db` (Postgres), `api` (uvicorn), `web` (nginx + SPA)  |
 
 ---
@@ -87,7 +88,7 @@ Then add your Proxmox connection in Settings → Proxmox.
 `HUB_BIND=<the LXC's tailscale ip>` and run `docker compose up -d` again.
 
 **Backups:** back up the Docker volumes `homelab-hub_db-data` and `homelab-hub_secrets`
-(or Proxmox-backup the whole LXC).
+(or Proxmox-backup the whole LXC), or download a hub backup from Settings → Backup.
 
 ### Optional: HTTPS with `tailscale serve`
 
@@ -108,11 +109,14 @@ Settings → Proxmox → Add. Two auth modes:
 - **API token** (recommended). On the Proxmox host:
 
   ```bash
-  pveum role add HomelabHub -privs "VM.Audit VM.PowerMgmt VM.Console Sys.Audit Datastore.Audit"
+  pveum role add HomelabHub -privs "VM.Audit VM.PowerMgmt VM.Console VM.Backup Sys.Audit Datastore.Audit Datastore.AllocateSpace"
   pveum user add hub@pve --comment "Homelab Hub"
   pveum aclmod / -user hub@pve -role HomelabHub
   pveum user token add hub@pve hub --privsep 0     # prints the secret once
   ```
+
+  `VM.Backup` and `Datastore.AllocateSpace` are only needed for **Back up now**; leave them out
+  if you don't want the hub to start backups.
 
   Token ID `hub@pve!hub`. With privilege separation on, assign the role to the token itself.
   Read-only: use `PVEAuditor` instead.
@@ -121,9 +125,15 @@ Settings → Proxmox → Add. Two auth modes:
 
 Leave *Verify TLS* off for Proxmox's default self-signed certificate.
 
-**Console** (admins only): LXC consoles and node shells use the same termproxy/xterm.js
-protocol as the Proxmox GUI. VMs need a serial console (`qm set <id> -serial0 socket` and
-`console=ttyS0` in the guest). The node shell requires `Sys.Console` on the node.
+**Console** (admins only): VMs open on a graphical **Display** (noVNC, with Ctrl+Alt+Del and
+fullscreen); the Proxmox VNC ticket stays on the hub, which relays the stream. LXC consoles,
+node shells and a VM's **Serial** view use the same termproxy/xterm.js protocol as the
+Proxmox GUI. A VM's serial view needs `qm set <id> -serial0 socket` and `console=ttyS0` in
+the guest. The node shell requires `Sys.Console` on the node.
+
+**Storage, backups and tasks**: the Proxmox page has Guests · Storage · Backups · Tasks views.
+Backups lists vzdump/PBS backups on every backup-capable storage; editors can start a backup
+of any guest (snapshot, suspend or stop mode, zstd). Click a task to follow its log.
 
 ---
 
@@ -137,12 +147,26 @@ protocol as the Proxmox GUI. VMs need a serial console (`qm set <id> -serial0 so
   notes; editors and admins only, reveals are audited).
 - **Widgets**: built-in integrations for Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr,
   Overseerr/Jellyseerr, Jellyfin, Emby, Plex, Tautulli, Immich, SABnzbd, Pi-hole v6, AdGuard
-  Home, Nginx Proxy Manager, Portainer, Home Assistant, Speedtest Tracker, plus Proxmox and
+  Home, Nginx Proxy Manager, Portainer, Home Assistant, Speedtest Tracker, qBittorrent,
+  Transmission, UniFi Network, Traefik, Gluetun, Uptime Kuma, Healthchecks, Prometheus,
+  Glances, Scrutiny, changedetection.io, Proxmox Backup Server, TrueNAS, Nextcloud,
+  Syncthing, Paperless-ngx, Frigate, Miniflux, plus Proxmox and
   monitor summaries, clock, web search, markdown and iframe. **Custom API** turns any JSON
-  endpoint into a widget: give the URL and a list of `{"label", "path", "fn", "fmt"}`.
+  endpoint into a widget: give the URL and a list of `{"label", "path", "fn", "fmt"}`
+  (paths support `*` wildcards and negative indexes; functions include `count`, `sum`, `avg`,
+  `count_where` and `first_where`).
   API keys are encrypted at rest and never sent back to the browser.
-- **Monitors**: HTTP (status + optional keyword), TCP, TLS-certificate expiry, and domain
-  (DNS + registration expiry via RDAP). Results are kept 7 days.
+- **Monitors**: HTTP (status + optional keyword), TCP, ICMP ping (loss and latency), TLS
+  certificate expiry, and domain (DNS + registration expiry via RDAP). Results are kept 7 days.
+- **Notifications** (Settings → Notifications, admin): ntfy, Gotify, Discord, Slack/Mattermost,
+  Telegram, generic webhook and email (SMTP). Each channel picks its events: monitor down /
+  degraded / recovered (after *N* consecutive failures, default 2, set per monitor), security
+  events (failed-sign-in lockouts, user and 2FA changes, key rotation, restores) and Proxmox
+  actions. Set the hub's own URL there so messages link back.
+- **Backup & restore** (Settings → Backup, admin): download a gzipped snapshot of the hub
+  database (optionally with monitor history). Secrets stay encrypted in the file, so keep the
+  recovery key with it. Restoring a backup made with an older key asks for that key and
+  re-encrypts everything under the current one. Both need your password and a TOTP code.
 - **Roles**: viewer (dashboard, docs, status) · editor (+ edit, vault, power actions) ·
   admin (+ users, Proxmox connections, consoles, appearance, audit log).
 - **Phones**: the dashboard, monitors and search work on mobile; Proxmox and settings are
@@ -159,6 +183,9 @@ protocol as the Proxmox GUI. VMs need a serial console (`qm set <id> -serial0 so
 - State-changing API calls require an `X-Requested-With` header (CSRF guard).
 - Secrets at rest: AES-256-GCM with the generated vault (recovery) key, purpose-bound (a vault ciphertext can't be
   swapped in as, say, a Proxmox password).
+- **Key rotation** (Settings → Account → Rotate key): re-encrypts every stored secret under a
+  new recovery key in one transaction; an interrupted rotation is finished on the next start.
+  Old backups still restore with the old key.
 - Audit log for sign-ins, vault reveals/changes, power actions, consoles and admin changes.
 
 ---
@@ -197,11 +224,15 @@ backend/
     bootstrap.py       first-start secret generation (the `init` service)
     models.py          SQLAlchemy models
     security.py        Argon2, session tokens, TOTP
-    crypto.py          AES-GCM for secrets at rest
+    crypto.py          AES-GCM keyring for secrets at rest
+    keys.py            registry of encrypted columns + vault key rotation
+    backup.py          hub database export / restore
+    notify.py          notification channels and delivery
     proxmox.py         Proxmox API client
     monitoring.py      health checks + scheduler
     widgets/           registry (definitions) + engine (fetch & extract)
-    routers/           auth, users, services, docs, vault, widgets, monitors, proxmox, settings
+    routers/           auth, users, services, docs, vault, widgets, monitors, proxmox,
+                       notifications, backup, settings
   alembic/             migrations
 frontend/
   src/
@@ -212,6 +243,5 @@ frontend/
 
 ## Roadmap
 
-Webhooks and automations, ping (ICMP) monitors and notifications, backup/restore of the hub
-database, noVNC graphical console for VMs, per-user dashboards, vault key rotation, storage
-and task views for Proxmox, more integrations (qBittorrent, UniFi, Uptime Kuma, …).
+Per-user dashboards, scheduled automatic hub backups, webhooks and automations, more
+integrations.
