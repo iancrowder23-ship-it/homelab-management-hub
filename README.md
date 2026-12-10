@@ -7,6 +7,7 @@ encrypted backups of the hub itself. Multi-user with mandatory TOTP 2FA. Built t
 tailnet only**.
 
 **How it works:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for every component, data flow, API route and design decision.
+**What's new:** see [CHANGELOG.md](CHANGELOG.md).
 
 | Layer    | Choice                                                                 |
 |----------|------------------------------------------------------------------------|
@@ -82,7 +83,24 @@ key into the `secrets` volume. Open `http://<lxc-ip>:8080` and the site walks yo
 
 Then add your Proxmox connection in Settings → Proxmox.
 
-**Updating:** `docker compose pull && docker compose up -d`.
+**Updating:** see [CHANGELOG.md](CHANGELOG.md) for what changed. Images are published when
+a change reaches `main`. Download the compose file again in case it changed, then pull and
+restart (migrations run automatically):
+
+```bash
+cd /opt/homelab-hub
+curl -fsSLO https://raw.githubusercontent.com/iancrowder23-ship-it/homelab-management-hub/main/docker-compose.yml
+docker compose pull
+docker compose up -d
+```
+
+Your `.env` is a separate file and is kept. If you created the Proxmox role before backups
+were added, give it the two new privileges on the Proxmox host:
+`pveum role modify HomelabHub -privs "VM.Backup Datastore.AllocateSpace" -append`.
+
+*`api` won't start with "failed to write sysctl net.ipv4.ping_group_range … invalid
+argument":* your compose file is from before the fix for unprivileged LXCs; download it
+again as above (or change that value to `"0 65535"`).
 
 **Tailnet only:** to keep the hub off your LAN, create `/opt/homelab-hub/.env` with
 `HUB_BIND=<the LXC's tailscale ip>` and run `docker compose up -d` again.

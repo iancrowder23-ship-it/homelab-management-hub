@@ -2,7 +2,8 @@
 
 This document explains every part of Homelab Hub: what each piece does, how the pieces
 talk to each other, and *why* they were built that way. Read it before changing the code.
-For installation, see the [README](../README.md); for the rules agents must follow, see
+For installation, see the [README](../README.md); for what changed between versions, see
+the [CHANGELOG](../CHANGELOG.md); for the rules agents must follow, see
 [AGENTS.md](../AGENTS.md).
 
 **Contents**
