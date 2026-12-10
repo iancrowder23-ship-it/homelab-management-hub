@@ -34,6 +34,9 @@ router = APIRouter(prefix="/proxmox", tags=["proxmox"])
 log = logging.getLogger("hub.proxmox")
 
 NODE_RE = re.compile(r"^[A-Za-z0-9.-]{1,64}$")
+STORAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# UPID:<node>:<pid>:<pstart>:<starttime>:<type>:<id>:<user>:
+UPID_RE = re.compile(r"^UPID:[A-Za-z0-9.-]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[0-9A-Fa-f]+:[A-Za-z0-9_-]+:[^/\s:]*:[^/\s:]+:$")
 ACTIONS = ("start", "stop", "shutdown", "reboot", "suspend", "resume")
 
 
@@ -41,6 +44,19 @@ def _guest_path(node: str, kind: str, vmid: int) -> str:
     if not NODE_RE.match(node) or kind not in ("lxc", "qemu"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad node or guest type")
     return f"/nodes/{node}/{kind}/{vmid}"
+
+
+def _node(node: str) -> str:
+    if not NODE_RE.match(node):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad node name")
+    return node
+
+
+async def _pve(client: ProxmoxClient, method: str, path: str, **kw):
+    try:
+        return await client.request(method, path, **kw)
+    except ProxmoxError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
 
 async def _client(conn_id: int) -> ProxmoxClient:
@@ -141,7 +157,7 @@ async def resources(_: User = Depends(require_role("viewer"))):
     return {"connections": await asyncio.gather(*(cluster_resources(c) for c in conns))}
 
 
-@router.get("/{conn_id}/{node}/{kind}/{vmid}")
+@router.get("/{conn_id}/{node}/{kind}/{vmid:int}")
 async def guest_detail(conn_id: int, node: str, kind: str, vmid: int, _: User = Depends(require_role("viewer"))):
     path = _guest_path(node, kind, vmid)
     client = await _client(conn_id)
@@ -160,7 +176,7 @@ class ActionIn(BaseModel):
     action: str
 
 
-@router.post("/{conn_id}/{node}/{kind}/{vmid}/action")
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/action")
 async def guest_action(
     conn_id: int, node: str, kind: str, vmid: int, body: ActionIn, request: Request, user: User = Depends(require_role("editor"))
 ):
@@ -176,6 +192,75 @@ async def guest_action(
     def _audit():
         with SessionLocal() as db:
             audit(db, user, f"proxmox.{body.action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid}, request)
+
+    await run_in_threadpool(_audit)
+    return {"upid": upid}
+
+
+# --- storage, backups, tasks --------------------------------------------------------
+# Read-only views plus "back up now" (vzdump). Restoring and deleting backups, and storage
+# configuration, stay in the Proxmox UI on purpose.
+
+
+@router.get("/{conn_id}/tasks")
+async def cluster_tasks(conn_id: int, limit: int = 50, _: User = Depends(require_role("viewer"))):
+    """Recent and running tasks across the cluster, newest first."""
+    client = await _client(conn_id)
+    tasks = await _pve(client, "GET", "/cluster/tasks") or []
+    tasks.sort(key=lambda t: t.get("starttime", 0), reverse=True)
+    return tasks[: max(1, min(limit, 500))]
+
+
+@router.get("/{conn_id}/{node}/tasks/{upid}")
+async def task_detail(conn_id: int, node: str, upid: str, _: User = Depends(require_role("viewer"))):
+    if not UPID_RE.match(upid):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad task id")
+    client = await _client(conn_id)
+    base = f"/nodes/{_node(node)}/tasks/{quote(upid, safe='')}"
+    st, log_lines = await asyncio.gather(_pve(client, "GET", f"{base}/status"), _pve(client, "GET", f"{base}/log", params={"limit": 1000}))
+    return {"status": st, "log": [line.get("t", "") for line in log_lines or []]}
+
+
+@router.get("/{conn_id}/{node}/storage")
+async def node_storage(conn_id: int, node: str, _: User = Depends(require_role("viewer"))):
+    client = await _client(conn_id)
+    rows = await _pve(client, "GET", f"/nodes/{_node(node)}/storage") or []
+    return sorted(rows, key=lambda r: r.get("storage", ""))
+
+
+@router.get("/{conn_id}/{node}/storage/{storage}/backups")
+async def storage_backups(conn_id: int, node: str, storage: str, vmid: int | None = None, _: User = Depends(require_role("viewer"))):
+    if not STORAGE_RE.match(storage):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "bad storage name")
+    client = await _client(conn_id)
+    params: dict = {"content": "backup"}
+    if vmid is not None:
+        params["vmid"] = vmid
+    rows = await _pve(client, "GET", f"/nodes/{_node(node)}/storage/{storage}/content", params=params) or []
+    return sorted(rows, key=lambda r: r.get("ctime", 0), reverse=True)
+
+
+class BackupIn(BaseModel):
+    storage: str = Field(pattern=STORAGE_RE.pattern)
+    mode: str = Field(default="snapshot", pattern=r"^(snapshot|suspend|stop)$")
+    notes: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/backup")
+async def backup_now(
+    conn_id: int, node: str, kind: str, vmid: int, body: BackupIn, request: Request, user: User = Depends(require_role("editor"))
+):
+    """Start a vzdump of one guest (needs VM.Backup and Datastore.AllocateSpace in Proxmox)."""
+    _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    data = {"vmid": vmid, "storage": body.storage, "mode": body.mode, "compress": "zstd"}
+    if body.notes:
+        data["notes-template"] = body.notes.replace("\n", " ")
+    upid = await _pve(client, "POST", f"/nodes/{node}/vzdump", data=data)
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, "proxmox.backup", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid, "storage": body.storage, "mode": body.mode}, request)
 
     await run_in_threadpool(_audit)
     return {"upid": upid}

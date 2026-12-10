@@ -5,6 +5,7 @@ import { api, canEdit, isAdmin, type ProxmoxLink } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Meter, errMsg, usePoll } from "./common";
+import { BackupButton } from "./ProxmoxViews";
 
 interface GuestStatus {
   status: string;
@@ -30,7 +31,7 @@ export async function guestAction(link: ProxmoxLink, action: string, name: strin
   return true;
 }
 
-export function GuestActions({ link, status, name, onDone }: { link: ProxmoxLink; status: string; name: string; onDone: () => void }) {
+export function GuestActions({ link, status, name, onDone, withBackup }: { link: ProxmoxLink; status: string; name: string; onDone: () => void; withBackup?: boolean }) {
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   if (!canEdit(user)) return null;
@@ -56,6 +57,7 @@ export function GuestActions({ link, status, name, onDone }: { link: ProxmoxLink
       {isAdmin(user) && running && (
         <Link className="btn" to={`/console/${link.connection_id}/${link.node}/${link.kind}/${link.vmid}`}><SquareTerminal /> Console</Link>
       )}
+      {withBackup && <BackupButton link={link} name={name} compact />}
     </div>
   );
 }

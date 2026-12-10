@@ -10,6 +10,7 @@ import WidgetEditor from "../components/WidgetEditor";
 import WidgetView from "../components/WidgetView";
 import MonitorEditor from "../components/MonitorEditor";
 import GuestPanel from "../components/GuestPanel";
+import { GuestBackups } from "../components/ProxmoxViews";
 import DocsPanel from "../components/DocsPanel";
 import VaultPanel from "../components/VaultPanel";
 import { serviceStatus } from "../components/ServiceCard";
@@ -141,6 +142,7 @@ export default function ServicePage() {
 
           <div>
             {service.proxmox && <GuestPanel link={service.proxmox} />}
+            {service.proxmox && <GuestBackups link={service.proxmox} />}
             <div className="glass panel">
               <h3 style={{ marginBottom: 12 }}>Details</h3>
               <dl className="kv">

@@ -260,3 +260,39 @@ export interface NotificationChannel {
   last_sent_at: string | null;
   last_error: string | null;
 }
+
+export interface PveStorage {
+  storage: string;
+  type: string;
+  content: string;
+  active?: number;
+  enabled?: number;
+  shared?: number;
+  used?: number;
+  avail?: number;
+  total?: number;
+}
+
+export interface PveBackup {
+  volid: string;
+  vmid?: number;
+  size: number;
+  ctime: number;
+  notes?: string;
+  protected?: number;
+  format?: string;
+  subtype?: string;
+  storage?: string; // added by the UI
+  node?: string; // added by the UI
+}
+
+export interface PveTask {
+  upid: string;
+  node: string;
+  type: string;
+  id?: string;
+  user: string;
+  starttime: number;
+  endtime?: number;
+  status?: string;
+}
