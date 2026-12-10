@@ -202,6 +202,8 @@ export interface Service {
   last_updated_on?: string | null;
   update_notes?: string | null;
   dependents?: { id: number; name: string; slug: string; kind: DependencyKind }[];
+  grafana?: ServiceGrafana | Record<string, never>;
+  grafana_alerts?: GrafanaAlert[];
   updated_at?: string;
   created_at?: string;
 }
@@ -419,4 +421,61 @@ export interface PveTask {
   starttime: number;
   endtime?: number;
   status?: string;
+}
+
+// --- Grafana and Prometheus (Phase 3) -------------------------------------------------------
+
+/** GET /integrations/grafana/embed: what the browser needs to embed panels. */
+export interface GrafanaEmbed {
+  connected: boolean;
+  mode?: "proxy" | "direct";
+  /** "/grafana" (through the hub) or Grafana's own address. */
+  base?: string;
+  metrics_dashboards?: DashboardRef[];
+}
+
+export interface DashboardRef {
+  uid: string;
+  title: string;
+  vars: Record<string, string>;
+}
+
+export interface ServiceGrafana {
+  dashboard_uid: string;
+  dashboard_title: string | null;
+  vars: Record<string, string>;
+}
+
+export interface GrafanaAlert {
+  name: string;
+  summary: string | null;
+  severity: string | null;
+  url: string | null;
+  starts_at: string | null;
+}
+
+export interface GrafanaSettings {
+  configured: boolean;
+  url?: string;
+  mode?: "proxy" | "direct";
+  browser_url?: string | null;
+  prometheus_url?: string | null;
+  verify_tls?: boolean;
+  admin_as_editor?: boolean;
+  token_set?: boolean;
+  metrics_dashboards?: DashboardRef[];
+}
+
+export interface GrafanaDashboard {
+  uid: string;
+  title: string;
+  folder: string | null;
+  tags: string[];
+}
+
+export interface GrafanaDashboardDetail {
+  uid: string;
+  title: string;
+  panels: { id: number; title: string; type: string | null }[];
+  variables: string[];
 }

@@ -17,7 +17,7 @@ export default function ConfigFields({ fields, config, setField, secretsSet = []
       {fields.map((f) => {
         const raw = config[f.name];
         const isSet = secretsSet.includes(f.name);
-        const placeholder = f.secret && isSet ? "•••••• (stored — leave blank to keep)" : kindPlaceholders[f.kind] ?? f.placeholder ?? undefined;
+        const placeholder = f.secret && isSet ? "•••••• (stored — leave blank to keep)" : f.placeholder ?? kindPlaceholders[f.kind] ?? undefined;
         if (f.kind === "bool") {
           return (
             <label key={f.name} className="check full">

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, type WidgetItem, type WidgetT } from "../lib/api";
+import { api, type Service, type WidgetItem, type WidgetT } from "../lib/api";
+import { serviceValues } from "../lib/grafana";
+import { GrafanaFrame } from "./Grafana";
 import { formatValue } from "../lib/format";
 import { useAuth } from "../auth";
 import { Markdown, usePoll } from "./common";
 
-const FRONTEND_TYPES = new Set(["clock", "search", "markdown", "iframe"]);
+const FRONTEND_TYPES = new Set(["clock", "search", "markdown", "iframe", "grafana_panel"]);
 
 /** Stats-row widget (API/internal). Polls its backend data endpoint. */
 export function StatsWidget({ widget, interval = 30000 }: { widget: WidgetT; interval?: number }) {
@@ -58,8 +60,9 @@ function WebSearch({ engine }: { engine?: string }) {
   );
 }
 
-/** Renders any widget type. Header widgets get a glass container. */
-export default function WidgetView({ widget }: { widget: WidgetT }) {
+/** Renders any widget type. Header widgets get a glass container. ``service`` fills {{ip}}-style
+ *  values in a Grafana panel's variables. */
+export default function WidgetView({ widget, service }: { widget: WidgetT; service?: Service }) {
   const c = widget.config as Record<string, string | number | boolean | undefined>;
   if (!FRONTEND_TYPES.has(widget.type)) return <StatsWidget widget={widget} />;
   switch (widget.type) {
@@ -71,6 +74,12 @@ export default function WidgetView({ widget }: { widget: WidgetT }) {
       return <Markdown>{String(c.content ?? "")}</Markdown>;
     case "iframe":
       return <iframe src={String(c.src ?? "")} style={{ width: "100%", height: Number(c.height) || 240, border: 0, borderRadius: 10 }} title={widget.title ?? "embed"} />;
+    case "grafana_panel":
+      return c.dashboard_uid ? (
+        <GrafanaFrame uid={String(c.dashboard_uid)} panelId={c.panel_id == null ? null : Number(c.panel_id)} range={c.range as string | undefined}
+          vars={(widget.config.vars ?? {}) as Record<string, string>} values={serviceValues(service)} height={Number(c.height) || undefined}
+          title={widget.title ?? "Grafana panel"} />
+      ) : <div className="subtle">Pick a dashboard and panel.</div>;
     default:
       return null;
   }

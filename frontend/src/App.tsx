@@ -12,6 +12,8 @@ import ConsolePage from "./pages/ConsolePage";
 import StatusPage from "./pages/StatusPage";
 import SettingsPage from "./pages/SettingsPage";
 import VaultPage from "./pages/VaultPage";
+import MetricsPage from "./pages/MetricsPage";
+import { GrafanaProvider } from "./lib/grafana";
 
 /** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
 function LegacyServiceRedirect() {
@@ -47,6 +49,7 @@ export default function App() {
     <ThemeProvider enabled>
       <Wallpaper />
       <ServicesProvider>
+        <GrafanaProvider>
         <Shell>
           <Routes>
             <Route path="/" element={<KeepQueryRedirect to="/services" />} />
@@ -56,6 +59,7 @@ export default function App() {
             <Route path="/status" element={<StatusPage />} />
             <Route path="/vault" element={<VaultPage />} />
             <Route path="/proxmox" element={<ProxmoxPage />} />
+            <Route path="/metrics" element={<MetricsPage />} />
             <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
             <Route path="/settings/*" element={<SettingsPage />} />
             {/* Old addresses keep working. */}
@@ -64,6 +68,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/services" replace />} />
           </Routes>
         </Shell>
+        </GrafanaProvider>
       </ServicesProvider>
     </ThemeProvider>
   );

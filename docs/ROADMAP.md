@@ -72,8 +72,8 @@ shown.
 **Goal:** the app has a clear structure. Services is the home page, and every service is one
 click from anywhere.
 
-**Shipped:** everything in this phase, except the sidebar's Metrics link, which arrives with
-the Grafana connection in Phase 3. Service tabs already use paths (`/services/:slug/docs`,
+**Shipped:** everything in this phase. The sidebar's Metrics link arrived with the Grafana
+connection in Phase 3. Service tabs already use paths (`/services/:slug/docs`,
 `/vault`), so Phase 2 only adds more of them.
 
 ### Sidebar
@@ -235,6 +235,19 @@ Settings**. The Vault and Settings tabs are only shown to editors and above. Pha
 **Goal:** Grafana does the graphing. The hub decides what's up or down, shows the right Grafana
 panels in the right place, and gives Grafana its own data to graph.
 
+**Shipped:** everything in this phase, including the optional Grafana alerts (item 9). Notes on
+how it was built:
+- There is one Grafana connection per hub. Its token is encrypted with purpose `integration`
+  (the `integrations.secret_config_enc` column, which also holds the hub's scrape and webhook
+  tokens), not `grafana`.
+- Through the hub, users are sent to Grafana as `hub-<username>`. Without the prefix a hub user
+  called `admin` would be signed in as Grafana's built-in server admin.
+- Metric names follow Prometheus' base units so `promtool check metrics` passes:
+  `hub_monitor_latency_seconds` and `hub_monitor_cert_expiry_seconds` instead of `_ms` and
+  `_days_left`.
+- The Metrics page's dashboards live in the Grafana connection's config, not a new table.
+- CI starts a real Grafana and Prometheus (`scripts/grafana-test/`) and checks both modes.
+
 ### The approach
 
 | Job | Who does it | Why |
@@ -333,11 +346,11 @@ per-connection option, off by default.
 `config`).
 
 **Done when:**
-- a panel embeds in both modes
-- the panel picker lists real dashboards
-- `/api/metrics` scrapes cleanly with `promtool check metrics`
-- a PromQL monitor drives a service's status
-- the README has a "Connecting Grafana" section like "Connecting Proxmox"
+- [x] a panel embeds in both modes
+- [x] the panel picker lists real dashboards
+- [x] `/api/metrics` scrapes cleanly with `promtool check metrics`
+- [x] a PromQL monitor drives a service's status
+- [x] the README has a "Connecting Grafana" section like "Connecting Proxmox"
 
 ---
 

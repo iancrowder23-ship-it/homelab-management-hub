@@ -153,6 +153,90 @@ the guest. The node shell requires `Sys.Console` on the node.
 Backups lists vzdump/PBS backups on every backup-capable storage; editors can start a backup
 of any guest (snapshot, suspend or stop mode, zstd). Click a task to follow its log.
 
+## Connecting Grafana
+
+Grafana draws the graphs; the hub's own monitors still decide what's up or down and send the
+alerts. Once Grafana is connected you get Grafana panel widgets, a **Metrics** tab on every
+service, a **Metrics** page in the sidebar, PromQL widgets and monitors, and Grafana alerts on
+your services.
+
+**1. Prometheus and Grafana** (for example in their own LXC). Have Prometheus scrape:
+
+- `node_exporter` on each host or LXC
+- [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter) for
+  Proxmox (nodes, guests, storage)
+- `cadvisor` on Docker hosts, and optionally `blackbox_exporter` for probes
+- the hub itself (step 4)
+
+Add Prometheus as a data source in Grafana. Build dashboards with an `instance` or `job`
+**variable** so one dashboard serves many services. Good starting points from grafana.com:
+*Node Exporter Full* (1860), *Proxmox via Prometheus* (10347), *cAdvisor* (14282).
+
+**2. A token for the hub.** In Grafana: Administration → Users and access → Service accounts
+→ Add, role **Viewer**, then Add service account token.
+
+**3. Connect it.** Settings → Integrations → Grafana: Grafana's URL (as the hub reaches it,
+e.g. `http://10.0.0.30:3000`) and the token. Pick how browsers load Grafana:
+
+- **Through the hub (recommended):** the hub serves Grafana at `/grafana/` after checking your
+  hub session, so there's one login with the hub's 2FA. In `grafana.ini` (or the matching
+  `GF_…` environment variables):
+
+  ```ini
+  [server]
+  root_url = http://<hub address>:8080/grafana/
+  serve_from_sub_path = true
+
+  [auth.proxy]
+  enabled = true
+  header_name = X-WEBAUTH-USER
+  header_property = username
+  auto_sign_up = true
+  headers = Name:X-WEBAUTH-NAME Role:X-WEBAUTH-ROLE
+  whitelist = <IP of the hub's LXC>
+  ```
+
+  The `whitelist` is essential: Grafana must only accept the sign-in header from the hub,
+  otherwise anyone who can reach Grafana could claim to be any user. Hub users appear in
+  Grafana as `hub-<username>` with the Viewer role (hub admins can be Editors, an option on
+  the connection).
+- **Direct, anonymous viewer:** panels load from Grafana's own address. Set
+  `[security] allow_embedding = true` and `[auth.anonymous] enabled = true`,
+  `org_role = Viewer`. Simpler, but anyone who can reach Grafana can view its dashboards.
+
+**Save & test** checks Grafana's health, the token and that Prometheus answers. PromQL goes
+through Grafana's Prometheus data source unless you fill in a Prometheus URL.
+
+**4. The hub's data in Prometheus.** Settings → Integrations → *Show scrape token and webhook
+URL* gives a ready scrape job for `/api/metrics` (monitor up/down, latency, certificate
+expiry, maintenance, failed notifications), protected by a generated token:
+
+```yaml
+scrape_configs:
+  - job_name: homelab-hub
+    metrics_path: /api/metrics
+    authorization:
+      credentials: <scrape token>
+    static_configs:
+      - targets: ["<hub address>:8080"]
+```
+
+**5. Grafana alerts in the hub (optional).** Add a **Webhook** contact point in Grafana with
+the webhook URL from the same place, and put a `service="<hub slug>"` label on alert rules
+(or scrape jobs). Firing alerts then show on that service and in its Activity, and go to
+notification channels that subscribe to *Grafana alerts*.
+
+**Using it:**
+- *Metrics tab:* on a service, **Link a dashboard** and map its variables, e.g.
+  `instance` = `{{ip}}:9100`. `{{ip}}`, `{{host}}`, `{{slug}}`, `{{name}}`, `{{vmid}}` and
+  `{{node}}` are filled from the service.
+- *Grafana panel widget:* Add widget → Grafana panel, then pick a dashboard and panel.
+- *PromQL widget:* e.g. label `CPU`, query
+  `100 - avg(rate(node_cpu_seconds_total{mode="idle",instance="{{ip}}:9100"}[5m]))*100`,
+  format `percent`. Shows on the card.
+- *PromQL monitor:* "up when the query is above x", e.g. `up{job="sonarr"}` above 0, so
+  something Prometheus already watches drives the status dot and alerts.
+
 ---
 
 ## Using it

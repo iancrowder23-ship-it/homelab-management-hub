@@ -6,12 +6,13 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from ..audit import audit
 from ..db import get_db
 from ..deps import get_current_user, require_role
 from ..models import Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
+from .hub_metrics import firing_alerts
 from .widgets import widget_out
 
 router = APIRouter(tags=["services"])
@@ -114,6 +115,8 @@ def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None
                 {"id": o.id, "name": o.name, "slug": o.slug, "kind": d.kind}
                 for o in by_id.values() for d in o.dependencies if d.depends_on_id == s.id
             ],
+            grafana=s.grafana or {},
+            grafana_alerts=firing_alerts(object_session(s), s.id),
             updated_at=s.updated_at,
             created_at=s.created_at,
         )

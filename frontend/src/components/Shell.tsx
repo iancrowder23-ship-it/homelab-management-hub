@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { Activity, KeyRound, LayoutGrid, LogOut, Search, Server, Settings } from "lucide-react";
+import { Activity, KeyRound, LayoutGrid, LineChart, LogOut, Search, Server, Settings } from "lucide-react";
 import { canEdit, servicePath, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
 import { useServices } from "../lib/services";
+import { useGrafana } from "../lib/grafana";
 import { serviceStatus } from "./ServiceCard";
 import { Dot, ServiceIcon } from "./common";
 import QuickSearch from "./QuickSearch";
@@ -13,6 +14,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const { user, logout, prefs } = useAuth();
   const { appearance } = useTheme();
   const { data } = useServices();
+  const { embed } = useGrafana();
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
@@ -54,6 +56,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         {link("/status", <Activity />, "Status")}
         {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
         {link("/proxmox", <Server />, "Proxmox")}
+        {embed.connected && link("/metrics", <LineChart />, "Metrics")}
 
         {pinned.length > 0 && (
           <>

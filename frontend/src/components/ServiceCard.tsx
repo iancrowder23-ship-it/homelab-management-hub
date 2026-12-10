@@ -76,7 +76,8 @@ interface Props {
 export default function ServiceCard({ service: s, editing, onEdit, dragHandle }: Props) {
   const { appearance } = useTheme();
   const st = serviceStatus(s);
-  const cardWidgets = s.widgets.filter((w) => w.type !== "markdown");
+  // Cards show one stats widget. Grafana panels are iframes, too heavy for a grid of cards.
+  const cardWidgets = s.widgets.filter((w) => w.type !== "markdown" && w.type !== "grafana_panel");
   const latency = s.monitors.find((m) => m.last_latency_ms != null)?.last_latency_ms;
 
   const body = (

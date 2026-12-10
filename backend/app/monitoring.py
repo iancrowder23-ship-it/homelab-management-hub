@@ -8,6 +8,9 @@ Types:
   domain  DNS resolves + registration expiry via RDAP (rdap.org); warn under warn_days (default 30).
   ping    ICMP echo (config.count packets, default 3); down if none answer, warn on any loss
           or when the average is above config.warn_ms.
+  promql  a Prometheus instant query (the target; {{ip}}, {{slug}}… are filled from the
+          service) through the Grafana connection; up when every series it returns is above
+          config.above (default 0), down when one isn't or it returns nothing.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from sqlalchemy import delete, select
 
 from .config import settings
 from .db import SessionLocal
+from .grafana import GrafanaError, fill, load_conn, prom_query, service_vars
 from .models import AuditLog, Monitor, MonitorResult, Service
 from .notify import Event, dispatch
 
@@ -42,6 +46,7 @@ class Snapshot:
     timeout: int
     expected_status: int | None
     config: dict
+    values: dict | None = None  # the service's template values, for promql
 
 
 @dataclass
@@ -212,7 +217,28 @@ async def check_ping(m: Snapshot) -> Result:
     return Result(status, round(avg), f"{len(times)}/{count} replies from {addr}, avg {avg:.1f} ms{loss}")
 
 
-CHECKS = {"http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping}
+async def check_promql(m: Snapshot) -> Result:
+    conn = await asyncio.to_thread(load_conn)
+    if not conn:
+        return Result("down", None, "Grafana is not connected (Settings → Integrations)")
+    above = float(m.config.get("above", 0))
+    start = time.perf_counter()
+    try:
+        series = await prom_query(conn, fill(m.target, m.values or {}))
+    except GrafanaError as exc:
+        return Result("down", None, str(exc)[:500])
+    latency = int((time.perf_counter() - start) * 1000)
+    if not series:
+        return Result("down", latency, "the query returned no data")
+    values = [v for _, v in series]
+    low = min(values)
+    shown = ", ".join(f"{v:g}" for v in values[:5]) + (f" (+{len(values) - 5} more)" if len(values) > 5 else "")
+    if low > above:
+        return Result("up", latency, f"{shown} (above {above:g})")
+    return Result("down", latency, f"{shown} (needs to be above {above:g})")
+
+
+CHECKS = {"promql": check_promql, "http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping}
 
 
 async def run_check(m: Snapshot) -> Result:
@@ -228,7 +254,10 @@ async def run_check(m: Snapshot) -> Result:
 
 
 def snapshot(m: Monitor) -> Snapshot:
-    return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {})
+    values = None
+    if m.type == "promql":
+        values = service_vars(m.service)
+    return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {}, values)
 
 
 HISTORY_DAYS = 31  # 30-day uptime is worked out from monitor_results

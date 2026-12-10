@@ -2,6 +2,7 @@
 sent back to the browser; the form only learns which ones are set."""
 
 import asyncio
+import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from ..crypto import decrypt_json, encrypt_json
 from ..db import SessionLocal, get_db
 from ..deps import get_current_user, require_role
+from ..grafana import GrafanaError, fill, load_conn, prom_query, service_vars
 from ..models import Monitor, Service, User, Widget
 from ..proxmox import cluster_resources, load_all_conns
 from ..widgets.engine import WidgetError, run_api_widget
@@ -132,16 +134,42 @@ def delete_widget(widget_id: int, db: Session = Depends(get_db), _: User = Depen
 # --- data -----------------------------------------------------------------------
 
 
-def _load_for_run(widget_id: int) -> tuple[str, dict] | None:
+def _load_for_run(widget_id: int) -> tuple[str, dict, dict] | None:
+    """(type, merged config, the service's template values)."""
     with SessionLocal() as db:
         w = db.get(Widget, widget_id)
         if not w:
             return None
         cfg = {**(w.config or {}), **(decrypt_json(w.secret_config_enc, PURPOSE, {}) or {})}
-        if not cfg.get("url") and w.service_id:
-            svc = db.get(Service, w.service_id)
-            cfg["url"] = svc.url if svc else None
-        return w.type, cfg
+        svc = db.get(Service, w.service_id) if w.service_id else None
+        if not cfg.get("url") and svc:
+            cfg["url"] = svc.url
+        return w.type, cfg, service_vars(svc)
+
+
+async def _promql(cfg: dict, values: dict) -> list[dict]:
+    """The PromQL widget: one value per query; several series are added up."""
+    conn = await run_in_threadpool(load_conn)
+    if not conn:
+        raise WidgetError("Grafana is not connected (Settings → Integrations)")
+    more = cfg.get("more") or []
+    if isinstance(more, str):
+        more = json.loads(more or "[]")
+    specs = [{"label": cfg.get("label") or "Value", "query": cfg.get("query"), "fmt": cfg.get("fmt")}, *more]
+    items = []
+    for spec in specs[:6]:
+        if not spec.get("query"):
+            raise WidgetError("no query set")
+        try:
+            series = await prom_query(conn, fill(str(spec["query"]), values))
+        except GrafanaError as exc:
+            raise WidgetError(str(exc)) from exc
+        value = sum(v for _, v in series) if series else None
+        fmt = spec.get("fmt") or "number"
+        if isinstance(value, float) and fmt in ("number", "percent"):
+            value = round(value, 2 if abs(value) < 10 else 1)
+        items.append({"label": spec.get("label") or "Value", "value": value, "fmt": fmt})
+    return items
 
 
 def _monitor_counts() -> list[dict]:
@@ -184,7 +212,7 @@ async def widget_data(widget_id: int, _: User = Depends(get_current_user)):
     loaded = await run_in_threadpool(_load_for_run, widget_id)
     if not loaded:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
-    wtype, cfg = loaded
+    wtype, cfg, values = loaded
     defn = REGISTRY.get(wtype)
     if not defn:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown widget type {wtype!r}")
@@ -193,6 +221,8 @@ async def widget_data(widget_id: int, _: User = Depends(get_current_user)):
             items = await run_api_widget(defn, cfg)
         elif wtype == "proxmox":
             items = await _proxmox_summary(cfg)
+        elif wtype == "promql":
+            items = await _promql(cfg, values)
         elif wtype == "monitors":
             items = await run_in_threadpool(_monitor_counts)
         else:

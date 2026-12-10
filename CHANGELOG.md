@@ -3,6 +3,43 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-10 — Grafana and Prometheus (roadmap Phase 3)
+
+### Added
+- **Grafana connection** in Settings → Integrations (admins): Grafana's URL and a Viewer
+  service-account token (stored encrypted), an optional Prometheus URL, and **Save & test**
+  (health, token, Prometheus).
+- **Grafana through the hub** (the default): the hub serves Grafana at `/grafana/` after
+  checking your hub session and signs you in with Grafana's auth proxy, so there's one login
+  with the hub's 2FA. Grafana Live works through it too. Hub users appear in Grafana as
+  `hub-<username>`, with the Viewer role (hub admins can be Editors). **Direct, anonymous
+  viewer** mode is the simple fallback. The settings page shows the `grafana.ini` lines for
+  the mode you pick.
+- **Grafana panel widget:** pick a dashboard and panel from your Grafana instead of pasting
+  URLs. Time range switch (1 h / 6 h / 24 h / 7 d), follows the hub's light or dark theme, and
+  dashboard variables can use the service's values (`{{ip}}`, `{{host}}`, `{{slug}}`,
+  `{{name}}`, `{{vmid}}`, `{{node}}`).
+- **Metrics tab** on every service (once Grafana is connected): a whole Grafana dashboard in
+  kiosk mode with its variables filled from the service, plus "Open in Grafana".
+- **Metrics page** in the sidebar (once Grafana is connected): dashboards an admin picks, one
+  per tab.
+- **PromQL widget:** label + query + format (for example CPU %), with optional extra values.
+  Works on cards and in the header strip.
+- **PromQL monitor:** up when a Prometheus query is above a threshold, so things Prometheus
+  already watches can drive a service's status dot and alerts.
+- **`/api/metrics`** for Prometheus: monitor up/down, latency, last check, certificate expiry,
+  maintenance, firing Grafana alerts and failed notifications. Protected by a generated scrape
+  token that admins can view and rotate; Settings shows a ready scrape job.
+- **Grafana alerts in the hub:** a Grafana webhook contact point posts to the hub; alerts
+  with a `service="<hub slug>"` label show as a banner on that service and in its Activity,
+  and go to notification channels subscribed to the new **Grafana alerts** event.
+
+### Upgrade notes
+- Migration `0004` runs on start (adds `integrations`, `grafana_alerts` and
+  `services.grafana`). Nothing else to do; Grafana is optional.
+- If you put your own reverse proxy in front of the hub's web container, also forward
+  `/grafana/` (with websocket upgrades) to it, the same as `/api/`.
+
 ## 2026-12-10 — Services as full sites (roadmap Phase 2)
 
 ### Added

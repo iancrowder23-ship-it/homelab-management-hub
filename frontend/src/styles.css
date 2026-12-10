@@ -457,3 +457,13 @@ tr.clickable:hover td { background: var(--fill); }
 .template-grid button { display: flex; align-items: center; gap: 8px; justify-content: flex-start; text-align: left; padding: 8px; }
 .template-grid button.on { outline: 2px solid var(--accent); }
 @media (max-width: 760px) { .uptime { grid-template-columns: repeat(3, minmax(0, 1fr)); } .timeline li { grid-template-columns: 14px 1fr; } .timeline .when { grid-column: 2; } }
+
+/* --- Grafana and integrations (Phase 3) --- */
+.code-block { position: relative; background: var(--fill); border-radius: 10px; }
+.code-block pre { margin: 0; padding: 10px 44px 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+.code-block button { position: absolute; top: 6px; right: 6px; }
+.check-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 4px; font-size: 13px; }
+.check-list li::before { content: "●"; margin-right: 8px; }
+.check-list li.good::before { color: var(--good); }
+.check-list li.bad::before { color: var(--bad); }
+.grafana-frame iframe { display: block; }

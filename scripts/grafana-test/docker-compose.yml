@@ -1,0 +1,50 @@
+# Grafana and Prometheus next to the hub, for CI and local testing of the Grafana integration
+# (Phase 3). Not needed to run the hub.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml \
+#     -f scripts/grafana-test/docker-compose.yml up -d --build
+#   SMOKE_GRAFANA=http://127.0.0.1:3000 python scripts/smoke_test.py
+#
+# Grafana trusts the auth-proxy header from the api container only (pinned to 172.30.0.10
+# below; nginx and everything else on the network are refused), serves from /grafana/ like a real "through the hub" setup, and also allows anonymous
+# viewers so the direct mode can be tested against the same instance.
+
+services:
+  api:
+    networks:
+      default:
+        ipv4_address: 172.30.0.10
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    volumes:
+      - ./scripts/grafana-test/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    depends_on:
+      - prometheus
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: smoke-admin
+      GF_SERVER_ROOT_URL: http://127.0.0.1:8080/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_HEADER_NAME: X-WEBAUTH-USER
+      GF_AUTH_PROXY_HEADERS: "Name:X-WEBAUTH-NAME Role:X-WEBAUTH-ROLE"
+      GF_AUTH_PROXY_WHITELIST: 172.30.0.10
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./scripts/grafana-test/provisioning:/etc/grafana/provisioning:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

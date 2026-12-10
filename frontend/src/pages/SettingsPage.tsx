@@ -9,6 +9,7 @@ import { Modal, errMsg } from "../components/common";
 import { downloadRecoveryKey } from "./AuthScreen";
 import NotificationSettings from "../components/NotificationSettings";
 import BackupSettings from "../components/BackupSettings";
+import IntegrationsSettings from "../components/IntegrationsSettings";
 
 // --- appearance ----------------------------------------------------------------
 
@@ -410,6 +411,7 @@ export default function SettingsPage() {
         {tab("appearance", "Appearance")}
         {tab("account", "Account")}
         {admin && tab("proxmox", "Proxmox")}
+        {admin && tab("integrations", "Integrations")}
         {admin && tab("notifications", "Notifications")}
         {admin && tab("users", "Users")}
         {admin && tab("backup", "Backup")}
@@ -420,6 +422,7 @@ export default function SettingsPage() {
         <Route path="appearance" element={<AppearanceSettings />} />
         <Route path="account" element={<AccountSettings />} />
         {admin && <Route path="proxmox" element={<ProxmoxSettings />} />}
+        {admin && <Route path="integrations" element={<IntegrationsSettings />} />}
         {admin && <Route path="notifications" element={<NotificationSettings />} />}
         {admin && <Route path="users" element={<UsersSettings />} />}
         {admin && <Route path="backup" element={<BackupSettings />} />}
