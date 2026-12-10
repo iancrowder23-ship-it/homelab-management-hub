@@ -5,15 +5,25 @@ and which values to pull out of the JSON. Adding a new Homepage-style integratio
 is usually just another ``WidgetDef`` below; no new code.
 
 Stat paths are dotted: the first segment names a request, the rest walks the JSON
-(numeric segments index lists), e.g. ``"queue.totalCount"`` or ``"endpoints.0.Name"``.
+(numeric segments index lists, -1 is the last item), e.g. ``"queue.totalCount"`` or
+``"endpoints.0.Name"``. A ``*`` segment maps the rest of the path over every item of a list
+or value of an object and yields a list: ``"hb.heartbeatList.*.-1.status"``.
 
-Stat functions:
-  value              the value at the path
-  count              len() of the list at the path
-  sum:<field>        sum of <field> over the list at the path
-  count_where:<f>=<v>  number of list items whose <f> equals <v> (true/false/number/string)
+Stat functions (lists; objects are treated as the list of their values):
+  value                     the value at the path
+  count                     number of items
+  sum[:<field>]             sum of <field> (or of the items themselves)
+  avg[:<field>]             average, likewise
+  count_where:<f>=<v>       items whose <f> equals <v> (true/false/number/string); an empty
+                            <f> compares the item itself (``count_where:=1``)
+  first_where:<f>=<v>:<p>   <p> inside the first item whose <f> equals <v>
 
-Formats (applied in the browser): number, text, bytes, bytes_per_sec, percent, duration_s.
+Request paths may contain ``{field}`` placeholders filled from the widget's settings
+(``defaults`` supplies values for optional fields). A request can also be
+``{"path": ..., "method": "POST", "json": {...}}`` for JSON-RPC style APIs.
+
+Formats (applied in the browser): number, text, bytes, bytes_per_sec, percent (0-100),
+ratio (0-1 shown as a percentage), duration_s.
 
 ``kind``:
   api       fetched by the backend with the engine in engine.py
@@ -53,15 +63,15 @@ class WidgetDef:
     icon: str | None = None
     fields: list[FieldDef] = field(default_factory=list)
     auth: dict = field(default_factory=lambda: {"type": "none"})
-    requests: dict[str, str] = field(default_factory=dict)
+    requests: dict[str, str | dict] = field(default_factory=dict)
     stats: list[Stat] = field(default_factory=list)
     headers: dict[str, str] = field(default_factory=dict)
+    defaults: dict[str, str] = field(default_factory=dict)  # values for optional fields used in paths
 
     def meta(self) -> dict:
         d = asdict(self)
-        d.pop("requests")
-        d.pop("auth")
-        d.pop("headers")
+        for internal in ("requests", "auth", "headers", "defaults"):
+            d.pop(internal)
         return d
 
 
@@ -69,8 +79,12 @@ URL = FieldDef("url", "URL", kind="url", required=False, placeholder="defaults t
 INSECURE = FieldDef("insecure", "Skip TLS verification", kind="bool", required=False)
 
 
-def api_key(label: str = "API key") -> FieldDef:
-    return FieldDef("key", label, secret=True)
+def api_key(label: str = "API key", **kw) -> FieldDef:
+    return FieldDef("key", label, secret=True, **kw)
+
+
+USERNAME_OPT = FieldDef("username", "Username", required=False)
+PASSWORD_OPT = FieldDef("password", "Password", secret=True, required=False)
 
 
 ARR_AUTH = {"type": "header", "name": "X-Api-Key", "field": "key"}
@@ -184,6 +198,31 @@ DEFS: list[WidgetDef] = [
             Stat("Time left", "queue.queue.timeleft", fmt="text"),
         ],
     ),
+    WidgetDef(
+        "qbittorrent", "qBittorrent", "downloads", icon="qbittorrent",
+        fields=[URL, FieldDef("username", "Username", required=False, help="Leave blank if the WebUI bypasses auth for the hub's subnet"),
+                PASSWORD_OPT, INSECURE],
+        auth={"type": "qbittorrent"},
+        requests={"transfer": "/api/v2/transfer/info", "torrents": "/api/v2/torrents/info"},
+        stats=[
+            Stat("Down", "transfer.dl_info_speed", fmt="bytes_per_sec"),
+            Stat("Up", "transfer.up_info_speed", fmt="bytes_per_sec"),
+            Stat("Downloading", "torrents", "count_where:state=downloading"),
+            Stat("Torrents", "torrents", "count"),
+        ],
+    ),
+    WidgetDef(
+        "transmission", "Transmission", "downloads", icon="transmission",
+        fields=[URL, USERNAME_OPT, PASSWORD_OPT, FieldDef("rpc_path", "RPC path", required=False, placeholder="/transmission/rpc"), INSECURE],
+        auth={"type": "transmission"}, defaults={"rpc_path": "/transmission/rpc"},
+        requests={"stats": {"path": "{rpc_path}", "method": "POST", "json": {"method": "session-stats"}}},
+        stats=[
+            Stat("Down", "stats.arguments.downloadSpeed", fmt="bytes_per_sec"),
+            Stat("Up", "stats.arguments.uploadSpeed", fmt="bytes_per_sec"),
+            Stat("Active", "stats.arguments.activeTorrentCount"),
+            Stat("Torrents", "stats.arguments.torrentCount"),
+        ],
+    ),
     # --- network ---------------------------------------------------------------
     WidgetDef(
         "pihole", "Pi-hole (v6)", "network", icon="pi-hole",
@@ -218,6 +257,176 @@ DEFS: list[WidgetDef] = [
             Stat("Enabled", "proxies", "count_where:enabled=true"),
             Stat("Certificates", "certs", "count"),
         ],
+    ),
+    WidgetDef(
+        "unifi", "UniFi Network", "network", icon="unifi",
+        description="UniFi OS consoles and self-hosted controllers.",
+        fields=[URL, FieldDef("username", "Username", help="A local UniFi account (no 2FA), read-only is enough"),
+                FieldDef("password", "Password", secret=True), FieldDef("site", "Site", required=False, placeholder="default"), INSECURE],
+        auth={"type": "unifi"}, defaults={"site": "default"},
+        requests={"health": "{prefix}/api/s/{site}/stat/health"},
+        stats=[
+            Stat("Wi-Fi clients", "health.data", "first_where:subsystem=wlan:num_user"),
+            Stat("Wired clients", "health.data", "first_where:subsystem=lan:num_user"),
+            Stat("APs", "health.data", "first_where:subsystem=wlan:num_ap"),
+            Stat("WAN", "health.data", "first_where:subsystem=wan:status", fmt="text"),
+        ],
+    ),
+    WidgetDef(
+        "traefik", "Traefik", "network", icon="traefik",
+        fields=[URL, USERNAME_OPT, PASSWORD_OPT, INSECURE],
+        auth={"type": "basic", "user_field": "username", "pass_field": "password", "optional": True},
+        requests={"overview": "/api/overview"},
+        stats=[
+            Stat("Routers", "overview.http.routers.total"),
+            Stat("Services", "overview.http.services.total"),
+            Stat("Errors", "overview.http.routers.errors"),
+        ],
+    ),
+    WidgetDef(
+        "gluetun", "Gluetun", "network", icon="gluetun",
+        description="VPN public IP from the Gluetun control server (port 8000).",
+        fields=[URL, api_key("API key", required=False, help="If the control server requires one"), INSECURE],
+        auth={"type": "header", "name": "X-API-Key", "field": "key", "optional": True},
+        requests={"ip": "/v1/publicip/ip"},
+        stats=[Stat("Public IP", "ip.public_ip", fmt="text"), Stat("Country", "ip.country", fmt="text")],
+    ),
+    # --- monitoring --------------------------------------------------------------
+    WidgetDef(
+        "uptimekuma", "Uptime Kuma", "monitoring", icon="uptime-kuma",
+        description="Reads a public status page.",
+        fields=[URL, FieldDef("slug", "Status page slug", placeholder="default"), INSECURE],
+        requests={"hb": "/api/status-page/heartbeat/{slug}"},
+        stats=[
+            Stat("Up", "hb.heartbeatList.*.-1.status", "count_where:=1"),
+            Stat("Down", "hb.heartbeatList.*.-1.status", "count_where:=0"),
+            Stat("Uptime 24h", "hb.uptimeList", "avg", fmt="ratio"),
+        ],
+    ),
+    WidgetDef(
+        "healthchecks", "Healthchecks", "monitoring", icon="healthchecks",
+        fields=[URL, api_key("API key (read-only works)"), INSECURE],
+        auth={"type": "header", "name": "X-Api-Key", "field": "key"},
+        requests={"checks": "/api/v3/checks/"},
+        stats=[
+            Stat("Up", "checks.checks", "count_where:status=up"),
+            Stat("Down", "checks.checks", "count_where:status=down"),
+            Stat("Late", "checks.checks", "count_where:status=grace"),
+        ],
+    ),
+    WidgetDef(
+        "prometheus", "Prometheus", "monitoring", icon="prometheus",
+        fields=[URL, INSECURE],
+        requests={"targets": "/api/v1/targets?state=active"},
+        stats=[
+            Stat("Targets", "targets.data.activeTargets", "count"),
+            Stat("Up", "targets.data.activeTargets", "count_where:health=up"),
+            Stat("Down", "targets.data.activeTargets", "count_where:health=down"),
+        ],
+    ),
+    WidgetDef(
+        "glances", "Glances", "monitoring", icon="glances",
+        fields=[URL, FieldDef("api_version", "API version", required=False, placeholder="4", help="3 for Glances 3.x"),
+                USERNAME_OPT, PASSWORD_OPT, INSECURE],
+        auth={"type": "basic", "user_field": "username", "pass_field": "password", "optional": True},
+        defaults={"api_version": "4"},
+        requests={"quick": "/api/{api_version}/quicklook"},
+        stats=[
+            Stat("CPU", "quick.cpu", fmt="percent"),
+            Stat("RAM", "quick.mem", fmt="percent"),
+            Stat("Swap", "quick.swap", fmt="percent"),
+        ],
+    ),
+    WidgetDef(
+        "scrutiny", "Scrutiny", "monitoring", icon="scrutiny",
+        fields=[URL, INSECURE],
+        requests={"summary": "/api/summary"},
+        stats=[
+            Stat("Drives", "summary.data.summary", "count"),
+            Stat("Passed", "summary.data.summary.*.device.device_status", "count_where:=0"),
+            Stat("Failed", "summary.data.summary.*.device.device_status", "count_where:=1"),
+        ],
+    ),
+    WidgetDef(
+        "changedetection", "Changedetection.io", "monitoring", icon="changedetection",
+        fields=[URL, api_key(help="Settings → API"), INSECURE],
+        auth={"type": "header", "name": "x-api-key", "field": "key"},
+        requests={"watches": "/api/v1/watch"},
+        stats=[Stat("Watches", "watches", "count"), Stat("Unviewed", "watches.*.viewed", "count_where:=false")],
+    ),
+    # --- storage & files ---------------------------------------------------------
+    WidgetDef(
+        "pbs", "Proxmox Backup Server", "storage", icon="proxmox",
+        fields=[URL, FieldDef("token_id", "Token ID", placeholder="hub@pbs!widget"), api_key("Token secret"), INSECURE],
+        auth={"type": "header", "name": "Authorization", "field": "key", "template": "PBSAPIToken={token_id}:{key}"},
+        requests={"usage": "/api2/json/status/datastore-usage"},
+        stats=[
+            Stat("Datastores", "usage.data", "count"),
+            Stat("Used", "usage.data", "sum:used", fmt="bytes"),
+            Stat("Free", "usage.data", "sum:avail", fmt="bytes"),
+        ],
+    ),
+    WidgetDef(
+        "truenas", "TrueNAS", "storage", icon="truenas",
+        fields=[URL, api_key(), INSECURE],
+        auth={"type": "bearer", "field": "key"},
+        requests={"info": "/api/v2.0/system/info", "pools": "/api/v2.0/pool", "alerts": "/api/v2.0/alert/list"},
+        stats=[
+            Stat("Pools", "pools", "count"),
+            Stat("Healthy", "pools", "count_where:healthy=true"),
+            Stat("Alerts", "alerts", "count_where:dismissed=false"),
+            Stat("Uptime", "info.uptime_seconds", fmt="duration_s"),
+        ],
+    ),
+    WidgetDef(
+        "nextcloud", "Nextcloud", "storage", icon="nextcloud",
+        fields=[URL, FieldDef("key", "Serverinfo token", secret=True, help="occ config:app:set serverinfo token --value <token>"), INSECURE],
+        auth={"type": "header", "name": "NC-Token", "field": "key"},
+        headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+        requests={"info": "/ocs/v2.php/apps/serverinfo/api/v1/info?format=json"},
+        stats=[
+            Stat("Active 24h", "info.ocs.data.activeUsers.last24hours"),
+            Stat("Users", "info.ocs.data.nextcloud.storage.num_users"),
+            Stat("Files", "info.ocs.data.nextcloud.storage.num_files"),
+            Stat("Free", "info.ocs.data.nextcloud.system.freespace", fmt="bytes"),
+        ],
+    ),
+    WidgetDef(
+        "syncthing", "Syncthing", "storage", icon="syncthing",
+        fields=[URL, api_key(help="Actions → Settings → API key"), INSECURE],
+        auth={"type": "header", "name": "X-API-Key", "field": "key"},
+        requests={"conns": "/rest/system/connections", "folders": "/rest/config/folders", "status": "/rest/system/status"},
+        stats=[
+            Stat("Devices online", "conns.connections.*.connected", "count_where:=true"),
+            Stat("Folders", "folders", "count"),
+            Stat("Uptime", "status.uptime", fmt="duration_s"),
+        ],
+    ),
+    WidgetDef(
+        "paperless", "Paperless-ngx", "storage", icon="paperless-ngx",
+        fields=[URL, api_key("API token", help="Profile → API auth token"), INSECURE],
+        auth={"type": "header", "name": "Authorization", "field": "key", "template": "Token {key}"},
+        requests={"stats": "/api/statistics/"},
+        stats=[Stat("Documents", "stats.documents_total"), Stat("Inbox", "stats.documents_inbox")],
+    ),
+    # --- home & media extras --------------------------------------------------------
+    WidgetDef(
+        "frigate", "Frigate", "infrastructure", icon="frigate",
+        description="Use the unauthenticated internal port (5000) or put credentials in a custom API widget.",
+        fields=[URL, INSECURE],
+        requests={"stats": "/api/stats"},
+        stats=[
+            Stat("Cameras", "stats.cameras", "count"),
+            Stat("Detect FPS", "stats.detection_fps"),
+            Stat("Uptime", "stats.service.uptime", fmt="duration_s"),
+        ],
+    ),
+    WidgetDef(
+        "miniflux", "Miniflux", "info", icon="miniflux",
+        fields=[URL, api_key("API token"), INSECURE],
+        auth={"type": "header", "name": "X-Auth-Token", "field": "key"},
+        requests={"counters": "/v1/feeds/counters", "feeds": "/v1/feeds"},
+        stats=[Stat("Unread", "counters.unreads", "sum"), Stat("Feeds", "feeds", "count")],
     ),
     # --- infrastructure ----------------------------------------------------------
     WidgetDef(
@@ -260,7 +469,9 @@ DEFS: list[WidgetDef] = [
             FieldDef("headers", "Headers (JSON)", secret=True, required=False, kind="json", placeholder='{"Authorization": "Bearer ..."}'),
             FieldDef(
                 "stats", "Values", kind="stats",
-                help='List of {"label", "path", "fn", "fmt"}; paths are dotted into the JSON response, e.g. "data.users.0.name".',
+                help='List of {"label", "path", "fn", "fmt"}. Paths are dotted into the JSON response ("data.users.0.name", '
+                     '-1 = last item, * = every item). fn: value, count, sum, avg, count_where:field=value, '
+                     'first_where:field=value:path. fmt: number, text, bytes, bytes_per_sec, percent, ratio, duration_s.',
             ),
             INSECURE,
         ],

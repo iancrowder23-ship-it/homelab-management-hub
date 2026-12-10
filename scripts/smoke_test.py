@@ -124,6 +124,15 @@ def main() -> None:
     }, expect=201)
     data = call("GET", f"/api/widgets/{w['id']}/data")
     assert data["error"] is None and data["items"][0]["value"] is True, data
+    oa = call("POST", "/api/widgets", {
+        "type": "custom_api", "service_id": svc["id"],
+        "config": {"url": "http://api:8000/api/openapi.json", "stats": [
+            {"label": "Routes", "path": "paths", "fn": "count"},
+            {"label": "Auth routes", "path": "paths.*.post.tags.0", "fn": "count_where:=auth"},
+        ]},
+    }, expect=201)
+    routes, auth_routes = (i["value"] for i in call("GET", f"/api/widgets/{oa['id']}/data")["items"])
+    assert routes > 30 and auth_routes >= 5, (routes, auth_routes)
     mw = call("POST", "/api/widgets", {"type": "monitors", "config": {}}, expect=201)
     assert call("GET", f"/api/widgets/{mw['id']}/data")["items"][0]["value"] >= 2
     step(f"{len(types)} widget types; custom API and monitor widgets return data")
