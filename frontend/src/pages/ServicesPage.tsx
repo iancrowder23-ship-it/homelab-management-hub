@@ -27,7 +27,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  AlertTriangle, Check, ChevronDown, Eye, EyeOff, GripVertical, LayoutGrid, List, Pencil, Plus, Trash2,
+  AlertTriangle, Check, ChevronDown, Eye, EyeOff, GripVertical, LayoutGrid, List, Pencil, Plus, SlidersHorizontal, Trash2,
 } from "lucide-react";
 import { api, canEdit, servicePath, type Group, type Service, type WidgetT } from "../lib/api";
 import { isDegraded, statusRank, useServices, worstStatus } from "../lib/services";
@@ -39,6 +39,7 @@ import GroupEditor from "../components/GroupEditor";
 import WidgetEditor from "../components/WidgetEditor";
 import { HeaderWidget } from "../components/WidgetView";
 import { BookmarkSection } from "../components/Bookmarks";
+import LayoutCustomizer, { personalGroupOrder } from "../components/LayoutCustomizer";
 import { ConfirmDialog, Dot, Empty, ServiceIcon, errMsg } from "../components/common";
 
 const UNGROUPED = "ungrouped";
@@ -91,6 +92,7 @@ export default function ServicesPage() {
   const [widgetModal, setWidgetModal] = useState<{ widget?: WidgetT } | null>(null);
   const [groupModal, setGroupModal] = useState<{ group?: Group } | null>(null);
   const [deleting, setDeleting] = useState<Group | null>(null);
+  const [customizing, setCustomizing] = useState(false);
 
   // Filters live in the URL so they survive reloads and can be linked to.
   const q = params.get("q") ?? "";
@@ -200,15 +202,16 @@ export default function ServicesPage() {
   if (!data) return <div className="subtle">Loading…</div>;
 
   // --- what's shown ---------------------------------------------------------------
-  const listed = data.services.filter((s) => s.show_on_dashboard);
+  const listed = data.services.filter((s) => s.show_on_dashboard && !(prefs.hidden_services ?? []).includes(s.id));
   const counts = { up: 0, warn: 0, down: 0 };
   for (const s of listed) {
     const st = worstStatus(s);
     if (st === "up" || st === "warn" || st === "down") counts[st] += 1;
   }
 
+  const hidden = new Set(prefs.hidden_services ?? []);
   const matches = (s: Service) => {
-    if (!editing && !s.show_on_dashboard) return false;
+    if (!editing && (!s.show_on_dashboard || hidden.has(s.id))) return false;
     if (!filtering) return true;
     const st = worstStatus(s);
     if (statusFilter === "attention" ? st !== "down" && st !== "warn" && !isDegraded(s) : statusFilter && st !== statusFilter) return false;
@@ -235,7 +238,9 @@ export default function ServicesPage() {
   const toggleCollapsed = (g: Group) =>
     savePrefs({ collapsed_groups: { ...(prefs.collapsed_groups ?? {}), [String(g.id)]: !isCollapsed(g) } }).catch(() => {});
 
-  const groups = groupOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g);
+  // Editing shows the shared order; otherwise each user's own order (Customize my view) applies.
+  const viewOrder = editing ? groupOrder : personalGroupOrder(groupOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g), prefs.group_order);
+  const groups = viewOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g);
   const visibleCount = data.services.filter(matches).length;
 
   const renderItems = (sectionId: string, items: Service[], cols: number) => {
@@ -372,6 +377,8 @@ export default function ServicesPage() {
             <button className={view === "grid" ? "on" : ""} title="Grid" aria-pressed={view === "grid"} onClick={() => savePrefs({ services_view: "grid" }).catch(() => {})}><LayoutGrid size={15} /></button>
             <button className={view === "list" ? "on" : ""} title="List" aria-pressed={view === "list"} onClick={() => savePrefs({ services_view: "list" }).catch(() => {})}><List size={15} /></button>
           </div>
+          <button className={`ghost icon ${(prefs.hidden_services?.length || prefs.group_order?.length) ? "on" : ""}`}
+            title="Customize my view (only you see it)" onClick={() => setCustomizing(true)}><SlidersHorizontal /></button>
           {data.header_widgets.length > 0 && (
             <button className="ghost icon desktop-only" title={prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets"}
               onClick={() => savePrefs({ hide_header_widgets: !prefs.hide_header_widgets }).catch(() => {})}>
@@ -449,6 +456,7 @@ export default function ServicesPage() {
       {groupModal && (
         <GroupEditor group={groupModal.group} onClose={() => setGroupModal(null)} onSaved={() => { setGroupModal(null); reload(); }} />
       )}
+      {customizing && <LayoutCustomizer data={data} onClose={() => setCustomizing(false)} />}
       {deleting && (
         <ConfirmDialog title={`Delete "${deleting.name}"?`} confirmLabel="Delete group" onClose={() => setDeleting(null)}
           onConfirm={async () => { await api.del(`/groups/${deleting.id}`); setDeleting(null); await reload(); }}>

@@ -220,3 +220,23 @@ async def run_api_widget(defn: WidgetDef, cfg: dict) -> list[dict]:
                 pass
 
     return [{"label": s.label, "value": compute(s, results), "fmt": s.fmt} for s in stats]
+
+
+async def fetch_json(defn: WidgetDef, cfg: dict, path: str) -> Any:
+    """One authenticated GET against a widget's API, for features that need the raw list rather
+    than a few stats: the Docker containers on a service's Infrastructure tab, UniFi clients for
+    the network inventory. ``path`` may use the same {placeholders} as request paths."""
+    cfg = {**defn.defaults, **{k: v for k, v in cfg.items() if v not in (None, "")}}
+    base = (cfg.get("url") or "").rstrip("/")
+    if not base:
+        raise WidgetError("no URL configured (set one on the widget or the service)")
+    async with httpx.AsyncClient(timeout=8, verify=not cfg.get("insecure"), follow_redirects=True) as client:
+        auth_headers, params, path_vars = await _auth(client, defn.auth, base, cfg)
+        r = await client.get(base + render_path(path, {**cfg, **path_vars}), headers={**defn.headers, **auth_headers}, params=params)
+        if r.status_code in (401, 403):
+            raise WidgetError(f"{r.status_code}: check the API key / credentials")
+        r.raise_for_status()
+        try:
+            return r.json()
+        except ValueError as exc:
+            raise WidgetError(f"{path} did not return JSON") from exc

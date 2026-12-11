@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, isAdmin } from "../../lib/api";
+import { KeyRound, Trash2 } from "lucide-react";
+import { api, isAdmin, type Passkey } from "../../lib/api";
+import { createPasskey, passkeysAvailable } from "../../lib/webauthn";
 import { timeAgo } from "../../lib/format";
 import { useAuth } from "../../auth";
-import { errMsg } from "../../components/common";
+import { ConfirmDialog, errMsg } from "../../components/common";
 import { downloadRecoveryKey } from "../AuthScreen";
 
 export default function AccountSettings() {
@@ -43,6 +45,7 @@ export default function AccountSettings() {
       </div>
       {msg && <div className="subtle" style={{ marginTop: 12 }}>{msg}</div>}
       {error && <div className="error-text" style={{ marginTop: 12 }}>{error}</div>}
+      <PasskeysSection />
       <SessionsSection />
       {isAdmin(user) && <RecoveryKeySection />}
     </div>
@@ -138,3 +141,73 @@ function RecoveryKeySection() {
   );
 }
 
+
+
+/** Passkeys: a faster second step at sign-in. TOTP stays required and keeps working. */
+function PasskeysSection() {
+  const [rows, setRows] = useState<Passkey[] | null>(null);
+  const [adding, setAdding] = useState<{ name: string; code: string } | null>(null);
+  const [removing, setRemoving] = useState<Passkey | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const available = passkeysAvailable();
+  const load = () => api.get<Passkey[]>("/auth/passkeys").then(setRows).catch((e) => setError(errMsg(e)));
+  useEffect(() => { load(); }, []);
+
+  const add = async () => {
+    if (!adding) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const options = await api.post<Record<string, unknown>>("/auth/passkeys/options");
+      const credential = await createPasskey(options);
+      await api.post("/auth/passkeys", { name: adding.name.trim(), code: adding.code, credential });
+      setAdding(null);
+      load();
+    } catch (e) {
+      setError(e instanceof DOMException && e.name === "NotAllowedError" ? "The passkey prompt was cancelled." : errMsg(e));
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="stack" style={{ marginTop: 24, paddingTop: 16, borderTop: "1px solid var(--hairline)" }}>
+      <h3>Passkeys</h3>
+      <div className="subtle" style={{ fontSize: 13 }}>
+        After your password, a passkey (Touch ID, Face ID, Windows Hello, a security key) can stand in for the 6-digit code.
+        Your authenticator app stays set up and keeps working.
+        {!available && " Passkeys need the hub on HTTPS (for example through tailscale serve) or on localhost, in a browser that supports them."}
+      </div>
+      {rows && rows.length > 0 && (
+        <table className="list">
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.id}>
+                <td><KeyRound size={14} /> {p.name}</td>
+                <td className="subtle" style={{ fontSize: 12.5 }}>added {timeAgo(p.created_at)}{p.last_used_at ? ` · last used ${timeAgo(p.last_used_at)}` : " · not used yet"}</td>
+                <td style={{ textAlign: "right" }}><button className="ghost icon danger" title="Remove passkey" onClick={() => setRemoving(p)}><Trash2 /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {available && !adding && <div><button onClick={() => setAdding({ name: "", code: "" })}><KeyRound /> Add a passkey</button></div>}
+      {adding && (
+        <div className="form-grid">
+          <label className="field">Name<input value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="MacBook Touch ID" maxLength={64} autoFocus /></label>
+          <label className="field">Current 2FA code<input inputMode="numeric" maxLength={6} value={adding.code} onChange={(e) => setAdding({ ...adding, code: e.target.value.replace(/\D/g, "") })} /></label>
+          <div className="row full">
+            <button onClick={() => setAdding(null)}>Cancel</button>
+            <button className="primary" disabled={busy || !adding.name.trim() || adding.code.length !== 6} onClick={add}>Continue</button>
+          </div>
+        </div>
+      )}
+      {error && <div className="error-text">{error}</div>}
+      {removing && (
+        <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove passkey" onClose={() => setRemoving(null)}
+          onConfirm={async () => { await api.del(`/auth/passkeys/${removing.id}`); setRemoving(null); load(); }}>
+          You can still sign in with your 2FA code.
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}

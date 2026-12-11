@@ -3,6 +3,51 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Add-ons, the rest (roadmap Phase 5)
+
+### Added
+- **Network page** (sidebar → Network):
+  - **Inventory:** every service's IP, host, ports and MAC in one table. Services sharing an
+    address and two services on the same address and port are flagged. **Fill in from Proxmox
+    and UniFi** (editors) suggests missing IPs and MACs from linked Proxmox guests and the UniFi
+    widget's client list, and changes nothing until you apply.
+  - **Certificates and domains:** every TLS and domain monitor on one page, sorted by days left.
+  - **Dependency map:** the runs-on and depends-on links drawn as a graph, coloured by status.
+- **Wake-on-LAN:** give a service a MAC address (and optionally a broadcast address) and a
+  **Wake** button appears on its site and in ⌘K. Editors only, audited.
+- **Status board** (`/board`, from the Status page): a full-screen page of big up/down tiles for
+  a wall tablet or family. Still needs a signed-in user; keeps the screen awake.
+- **Installable app:** a web app manifest and icons, so phones can "Add to Home Screen" and the
+  hub opens full-screen.
+- **Customize my view** on the Services page: each user can hide services and reorder groups for
+  themselves without changing the shared layout. The status board follows it.
+- **Docs:** version history with a diff and restore (the last 50 versions per page),
+  `[[Service/Doc]]` links between pages, file attachments (up to 5 MB each and 25 MB per page,
+  stored in the database, included in backups, always downloaded rather than opened) and a
+  Print button with print styles.
+- **Passkeys** (Settings → Account): add a passkey with a TOTP code, then use it instead of the
+  code after your password. TOTP stays required on every account. Passkeys need the hub to be
+  opened over HTTPS (or on `localhost`).
+- **Docker containers:** new **Docker** (Docker Engine API through a socket proxy or TLS) and
+  **Portainer containers** widgets, and a container list on a site's Infrastructure tab. The hub
+  never mounts its own Docker socket.
+- **Automations** (Settings → Automations, admins): call a URL when a monitor goes down or
+  recovers (secret headers are stored encrypted and never shown again), or back up a Proxmox
+  guest daily or weekly. Every run is in the audit log, and there's a Run now button.
+
+### Fixed
+- Editing a service from the Services page could clear its notes, ports, commands, owner and
+  "how to update" fields, because the dialog started from the card's short data. It now loads
+  the whole service first.
+
+### Upgrade notes
+- Adds migration `0007_add_ons`, applied automatically on start.
+- Wake-on-LAN broadcasts from the api container go out through Docker's bridge network, which
+  usually doesn't reach your LAN's broadcast address. Sending to the device's own IP works on
+  many networks; otherwise set the broadcast address to a relay or run the api with
+  `network_mode: host`.
+- `cryptography` is now 51.0.1 and the backend adds `webauthn` 3.0.1.
+
 ## 2026-12-11 — Add-ons, part 1: switching from Homepage (roadmap Phase 5)
 
 ### Added

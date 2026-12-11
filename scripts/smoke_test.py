@@ -16,15 +16,21 @@ connection, panel picker, embedding in both modes, PromQL widgets and monitors).
 Phase 4 (finishing): the Vault page and shared items, guest snapshots, hub-wide maintenance,
 the notification delivery log, scheduled backups, audit log filters and CSV, and "sign out
 everywhere else".
+Phase 5 (add-ons): bookmarks, Homepage import and export, network inventory, certificates,
+Wake-on-LAN, Docker containers, doc history/links/attachments, per-user layouts, automations
+and passkeys (with a small software authenticator; needs cryptography and cbor2).
 """
 
 import base64
+import gzip
+import hashlib
 import http.cookiejar
 import json
 import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pyotp
@@ -252,6 +258,7 @@ def main() -> None:
     grafana_and_prometheus(viewer)
     finishing(viewer, secret)
     add_ons(viewer)
+    more_add_ons(viewer, secret)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -779,6 +786,186 @@ def add_ons(viewer) -> None:
     round_trip = call("POST", "/api/import/homepage/preview", {"services_yaml": svc_yaml, "bookmarks_yaml": marks})["summary"]
     assert round_trip["services"] == 0 and round_trip["bookmarks"] == 0, round_trip
     step("export: services, widgets and bookmarks as Homepage YAML without secrets; round-trips")
+
+
+
+class SoftAuthenticator:
+    """Just enough of a WebAuthn authenticator (ES256, "none" attestation) to register a passkey
+    and sign in with it. Needs the cryptography and cbor2 packages."""
+
+    def __init__(self, origin: str):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self.origin = origin
+        self.rp_id = urllib.parse.urlsplit(origin).hostname
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.cred_id = os.urandom(16)
+        self.count = 0
+
+    @staticmethod
+    def b64(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    def _client_data(self, kind: str, challenge: str) -> bytes:
+        return json.dumps({"type": kind, "challenge": challenge, "origin": self.origin, "crossOrigin": False}).encode()
+
+    def create(self, options: dict) -> dict:
+        import cbor2
+
+        nums = self.key.public_key().public_numbers()
+        cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: nums.x.to_bytes(32, "big"), -3: nums.y.to_bytes(32, "big")})
+        auth_data = (hashlib.sha256(self.rp_id.encode()).digest() + bytes([0x45]) + (0).to_bytes(4, "big") + b"\0" * 16
+                     + len(self.cred_id).to_bytes(2, "big") + self.cred_id + cose)
+        att = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})
+        cd = self._client_data("webauthn.create", options["challenge"])
+        return {"id": self.b64(self.cred_id), "rawId": self.b64(self.cred_id), "type": "public-key",
+                "response": {"clientDataJSON": self.b64(cd), "attestationObject": self.b64(att), "transports": ["internal"]}}
+
+    def get(self, options: dict) -> dict:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self.count += 1
+        auth_data = hashlib.sha256(self.rp_id.encode()).digest() + bytes([0x05]) + self.count.to_bytes(4, "big")
+        cd = self._client_data("webauthn.get", options["challenge"])
+        sig = self.key.sign(auth_data + hashlib.sha256(cd).digest(), ec.ECDSA(hashes.SHA256()))
+        return {"id": self.b64(self.cred_id), "rawId": self.b64(self.cred_id), "type": "public-key",
+                "response": {"clientDataJSON": self.b64(cd), "authenticatorData": self.b64(auth_data), "signature": self.b64(sig)}}
+
+
+def more_add_ons(viewer, secret: str) -> None:
+    """Phase 5, the rest: network, certificates, Wake-on-LAN, containers, docs, passkeys,
+    automations, per-user layouts."""
+    svc = call("GET", "/api/services/smoke-test")
+    base_body = {k: svc[k] for k in ("name", "group_id", "icon", "links", "description", "host", "ports", "commands", "notes", "tags",
+                                     "show_on_dashboard", "owner_id", "version", "last_updated_on", "update_notes")}
+    base_body["dependencies"] = [{"id": d["id"], "kind": d["kind"]} for d in svc["dependencies"]]
+    call("PUT", f"/api/services/{svc['id']}", {**base_body, "mac": "not-a-mac"}, expect=422)
+    upd = call("PUT", f"/api/services/{svc['id']}", {**base_body, "ip": "10.9.9.9", "mac": "aa-bb-cc-dd-ee-ff", "wol_broadcast": "127.0.0.1",
+                                                     "ports": [{"port": 8080, "protocol": "tcp"}]})
+    assert upd["mac"] == "AA:BB:CC:DD:EE:FF" and upd["wol_broadcast"] == "127.0.0.1", upd
+    other = call("POST", "/api/services", {"name": "Port Clash", "ip": "10.9.9.9", "ports": [{"port": 8080, "protocol": "tcp"}]}, expect=201)
+    inv = call("GET", "/api/network/inventory", via=viewer)
+    row = next(r for r in inv["services"] if r["id"] == svc["id"])
+    assert row["shared_with"] == ["Port Clash"] and row["port_clashes"] == [{"port": 8080, "protocol": "tcp", "service": "Port Clash"}], row
+    assert inv["summary"]["port_clashes"] == 1, inv["summary"]
+    fill = call("POST", "/api/network/fill", {"apply": False})
+    assert fill["applied"] is False and isinstance(fill["suggestions"], list), fill
+    call("POST", "/api/network/fill", {}, via=viewer, expect=403)
+    step("network inventory: shared addresses and port clashes flagged; fill from Proxmox/UniFi is editor-only")
+
+    sent = call("POST", f"/api/services/{svc['id']}/wake")
+    assert sent["sent_to"] == ["127.0.0.1", "10.9.9.9"], sent
+    call("POST", f"/api/services/{other['id']}/wake", expect=400)  # no MAC
+    call("POST", f"/api/services/{svc['id']}/wake", via=viewer, expect=403)
+    assert "service.wake" in activity_actions(svc["id"])
+    step("Wake-on-LAN: magic packet sent to the broadcast address and the IP, audited; needs a MAC and an editor")
+
+    tls = call("POST", "/api/monitors", {"name": "Smoke cert", "type": "tls", "target": "web:443", "service_id": svc["id"], "enabled": False}, expect=201)
+    certs = call("GET", "/api/network/certificates", via=viewer)
+    assert any(c["monitor_id"] == tls["id"] and c["days_left"] is None and c["service"]["slug"] == "smoke-test" for c in certs), certs
+    step("certificates page lists TLS and domain monitors (unknown expiry last)")
+
+    w = call("POST", "/api/widgets", {"type": "docker", "service_id": svc["id"], "config": {"url": "http://127.0.0.1:1", "filter": "smoke"}}, expect=201)
+    cont = call("GET", f"/api/services/{svc['id']}/containers", via=viewer)
+    assert len(cont["sources"]) == 1 and cont["sources"][0]["error"] and cont["sources"][0]["containers"] == [], cont
+    call("DELETE", f"/api/widgets/{w['id']}", expect=204)
+    step("Docker containers: the site's container list reports an unreachable Docker API instead of failing")
+
+    # Docs: history, restore, [[links]] and attachments.
+    doc = call("POST", f"/api/services/{svc['id']}/docs", {"title": "Upgrade", "content": "v1"}, expect=201)
+    call("PUT", f"/api/docs/{doc['id']}", {"title": "Upgrade", "content": "v2"})
+    call("PUT", f"/api/docs/{doc['id']}", {"title": "Upgrade", "content": "v2"})  # unchanged: no new version
+    call("PUT", f"/api/docs/{doc['id']}", {"title": "Upgrade", "content": "v3 see [[Smoke Test/Upgrade]]"})
+    versions = call("GET", f"/api/docs/{doc['id']}/versions", via=viewer)
+    assert [v["length"] for v in versions] == [2, 2], versions
+    v1 = versions[-1]
+    assert call("GET", f"/api/docs/{doc['id']}/versions/{v1['id']}", via=viewer)["content"] == "v1"
+    call("POST", f"/api/docs/{doc['id']}/versions/{v1['id']}/restore", via=viewer, expect=403)
+    restored = call("POST", f"/api/docs/{doc['id']}/versions/{v1['id']}/restore")
+    assert restored["content"] == "v1" and len(call("GET", f"/api/docs/{doc['id']}/versions")) == 3
+    assert call("GET", "/api/docs/resolve?to=smoke%20test/UPGRADE", via=viewer) == {"slug": "smoke-test", "doc_id": doc["id"]}
+    assert call("GET", "/api/docs/resolve?to=Smoke%20Test", via=viewer)["doc_id"] is None
+    call("GET", "/api/docs/resolve?to=Nope/Nothing", via=viewer, expect=404)
+    payload = b"services:\n  web:\n    image: nginx\n"
+    att = call("POST", f"/api/docs/{doc['id']}/attachments",
+               {"filename": "../compose.yml", "content_type": "text/yaml", "data": base64.b64encode(payload).decode()}, expect=201)
+    assert att["filename"] == "_compose.yml" and att["size"] == len(payload), att
+    info: dict = {}
+    assert call("GET", f"/api/attachments/{att['id']}", via=viewer, info=info) == payload
+    info = {k.lower(): v for k, v in info.items()}
+    assert info["content-type"] == "application/octet-stream" and "attachment;" in info["content-disposition"], info
+    call("POST", f"/api/docs/{doc['id']}/attachments", {"filename": "x", "data": "aGk="}, via=viewer, expect=403)
+    big = base64.b64encode(b"\0" * (5 * 1024 * 1024 + 1)).decode()
+    call("POST", f"/api/docs/{doc['id']}/attachments", {"filename": "big.bin", "data": big}, expect=413)
+    assert [a["id"] for a in call("GET", f"/api/docs/{doc['id']}/attachments", via=viewer)] == [att["id"]]
+    backup = call("POST", "/api/backup", {"password": PASSWORD, "code": fresh_code(secret)})
+    tables = json.loads(gzip.decompress(backup))["tables"]
+    assert base64.b64decode(tables["doc_attachments"][0]["data"]["$b64"]) == payload, "attachment missing from backup"
+    assert len(tables["doc_versions"]) == 3
+    step("docs: version history with restore, [[Service/Doc]] links, attachments (download only, size-limited, in backups)")
+
+    # Per-user layout: hide services and order groups for yourself.
+    groups = [g["id"] for g in call("GET", "/api/dashboard")["groups"]]
+    prefs = call("PUT", "/api/me/preferences", {"hidden_services": [other["id"], other["id"]], "group_order": list(reversed(groups))})
+    assert prefs["hidden_services"] == [other["id"]] and prefs["group_order"] == list(reversed(groups)), prefs
+    call("PUT", "/api/me/preferences", {"hidden_services": ["x"]}, expect=422)
+    call("PUT", "/api/me/preferences", {"hidden_services": [], "group_order": []})
+    step("per-user layout: hidden services and group order saved per user")
+
+    # Automations (admins): a webhook on monitor alerts, and a scheduled guest backup.
+    hook = call("POST", "/api/automations", {"name": "Smoke hook", "kind": "monitor_webhook",
+                                             "config": {"url": SINK or "http://127.0.0.1:1/hook", "service_id": svc["id"]},
+                                             "headers": {"Authorization": "Bearer hook-secret"}}, expect=201)
+    assert hook["headers_set"] == ["Authorization"] and "hook-secret" not in json.dumps(call("GET", "/api/automations")), hook
+    call("POST", "/api/automations", {"name": "bad", "kind": "monitor_webhook", "config": {"url": "ftp://x"}}, expect=422)
+    call("GET", "/api/automations", via=viewer, expect=403)
+    ran = call("POST", f"/api/automations/{hook['id']}/run")
+    assert ran["ok"] is bool(SINK), ran
+    after = next(a for a in call("GET", "/api/automations") if a["id"] == hook["id"])
+    assert after["last_ok"] is bool(SINK) and after["last_run_at"], after
+    assert ("automation.run" if SINK else "automation.failed") in activity_actions(svc["id"])
+    conns = call("GET", "/api/proxmox/connections")
+    if conns:
+        job = call("POST", "/api/automations", {"name": "Nightly", "kind": "guest_backup",
+                                                "config": {"connection_id": conns[0]["id"], "node": "pve", "kind": "lxc", "vmid": 101, "storage": "local"},
+                                                "schedule": {"frequency": "weekly", "hour": 2, "weekday": 6, "timezone": "America/Boise"}}, expect=201)
+        assert job["next_run_at"] and job["schedule"]["weekday"] == 6, job
+        call("POST", "/api/automations", {"name": "x", "kind": "guest_backup", "config": job["config"],
+                                          "schedule": {"timezone": "Mars/Base"}}, expect=422)
+        call("DELETE", f"/api/automations/{job['id']}", expect=204)
+    call("DELETE", f"/api/automations/{hook['id']}", expect=204)
+    step("automations: monitor webhooks (secret headers kept back) and scheduled guest backups; admin only, audited")
+
+    # Passkeys: an extra way through the second step; TOTP stays required.
+    try:
+        auth = SoftAuthenticator(BASE)
+    except ImportError:
+        print("  - cryptography/cbor2 not installed: skipping passkey checks", flush=True)
+        call("DELETE", f"/api/services/{other['id']}", expect=204)
+        return
+    opts = call("POST", "/api/auth/passkeys/options")
+    cred = auth.create(opts)
+    call("POST", "/api/auth/passkeys", {"name": "Smoke key", "code": "000000", "credential": cred}, expect=400)  # bad TOTP code
+    opts = call("POST", "/api/auth/passkeys/options")
+    pk = call("POST", "/api/auth/passkeys", {"name": "Smoke key", "code": fresh_code(secret), "credential": auth.create(opts)}, expect=201)
+    assert [p["name"] for p in call("GET", "/api/auth/passkeys")] == ["Smoke key"]
+    fresh = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    call("POST", "/api/auth/login/passkey/options", via=fresh, expect=401)  # password first
+    assert call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD}, via=fresh) == {"next": "totp", "passkey": True}
+    call("GET", "/api/auth/me", via=fresh, expect=401)
+    res = call("POST", "/api/auth/login/passkey", {"credential": auth.get(call("POST", "/api/auth/login/passkey/options", via=fresh))}, via=fresh)
+    assert res["user"]["username"] == "admin" and call("GET", "/api/auth/me", via=fresh)["username"] == "admin"
+    # A replayed assertion (same challenge gone, old counter) is refused.
+    again = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD}, via=again)
+    opts = call("POST", "/api/auth/login/passkey/options", via=again)
+    auth.count -= 1
+    call("POST", "/api/auth/login/passkey", {"credential": auth.get(opts)}, via=again, expect=401)
+    call("DELETE", f"/api/auth/passkeys/{pk['id']}", expect=204)
+    assert call("GET", "/api/auth/passkeys") == []
+    call("DELETE", f"/api/services/{other['id']}", expect=204)
+    step("passkeys: added with a TOTP code, sign in after the password step, replays refused, removable")
 
 
 if __name__ == "__main__":

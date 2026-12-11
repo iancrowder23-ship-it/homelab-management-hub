@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { KeyRound } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../auth";
 import { errMsg } from "../components/common";
 import { copyText } from "../components/VaultPanel";
+import { passkeysAvailable, getPasskey } from "../lib/webauthn";
 
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   return (
@@ -104,7 +106,9 @@ function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const { error, busy, onSubmit } = useSubmit(async () => {
-    await api.post("/auth/login", { username, password });
+    const r = await api.post<{ next: string; passkey?: boolean }>("/auth/login", { username, password });
+    // Remembered for the next step, which can then offer "Use a passkey".
+    sessionStorage.setItem("hub:passkey", r.passkey ? "1" : "");
     await refresh();
   });
   return (
@@ -133,12 +137,26 @@ function Totp() {
     await api.post("/auth/login/totp", { code });
     await refresh();
   });
+  const offerPasskey = passkeysAvailable() && sessionStorage.getItem("hub:passkey") === "1";
+  const [pkError, setPkError] = useState<string | null>(null);
+  const withPasskey = async () => {
+    setPkError(null);
+    try {
+      const options = await api.post<Record<string, unknown>>("/auth/login/passkey/options");
+      await api.post("/auth/login/passkey", { credential: await getPasskey(options) });
+      await refresh();
+    } catch (e) {
+      setPkError(e instanceof DOMException && e.name === "NotAllowedError" ? "The passkey prompt was cancelled." : errMsg(e));
+    }
+  };
   return (
     <Card title="Two-factor authentication" subtitle="Enter the 6-digit code from your authenticator app.">
       <form className="stack" onSubmit={onSubmit}>
         <CodeField value={code} onChange={setCode} />
         {error && <div className="error-text">{error}</div>}
         <button className="primary" disabled={busy || code.length !== 6}>Verify</button>
+        {offerPasskey && <button type="button" onClick={withPasskey} disabled={busy}><KeyRound /> Use a passkey</button>}
+        {pkError && <div className="error-text">{pkError}</div>}
         <button type="button" className="ghost" onClick={logout}>Use a different account</button>
       </form>
     </Card>

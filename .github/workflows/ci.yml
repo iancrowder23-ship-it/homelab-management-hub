@@ -47,7 +47,7 @@ jobs:
           SMOKE_BACKUPS: "1"
           SMOKE_METRICS_OUT: /tmp/hub-metrics.prom
         run: |
-          pip install pyotp
+          pip install pyotp cryptography cbor2
           python scripts/smoke_test.py http://127.0.0.1:8080
 
       - name: /api/metrics passes promtool

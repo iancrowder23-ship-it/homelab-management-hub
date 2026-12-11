@@ -14,6 +14,9 @@ import StatusPage from "./pages/StatusPage";
 import SettingsPage from "./pages/SettingsPage";
 import VaultPage from "./pages/VaultPage";
 import MetricsPage from "./pages/MetricsPage";
+import NetworkPage from "./pages/NetworkPage";
+import StatusBoard from "./pages/StatusBoard";
+import DocLinkPage from "./pages/DocLinkPage";
 import { GrafanaProvider } from "./lib/grafana";
 
 /** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
@@ -51,6 +54,10 @@ export default function App() {
       <Wallpaper />
       <ServicesProvider>
         <GrafanaProvider>
+        <Routes>
+        {/* Full screen, without the sidebar. */}
+        <Route path="/board" element={<StatusBoard />} />
+        <Route path="*" element={
         <Shell>
           <Routes>
             <Route path="/" element={<KeepQueryRedirect to="/services" />} />
@@ -64,12 +71,16 @@ export default function App() {
             <Route path="/metrics" element={<MetricsPage />} />
             <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
             <Route path="/settings/*" element={<SettingsPage />} />
+            <Route path="/network/*" element={<NetworkPage />} />
+            <Route path="/go/doc" element={<DocLinkPage />} />
             {/* Old addresses keep working. */}
             <Route path="/s/:slug" element={<LegacyServiceRedirect />} />
             <Route path="/monitors" element={<KeepQueryRedirect to="/status" />} />
             <Route path="*" element={<Navigate to="/services" replace />} />
           </Routes>
         </Shell>
+        } />
+        </Routes>
         </GrafanaProvider>
       </ServicesProvider>
     </ThemeProvider>

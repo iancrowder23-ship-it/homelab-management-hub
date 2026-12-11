@@ -73,6 +73,7 @@ def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None
         "description": s.description,
         "ip": s.ip,
         "host": s.host,
+        "mac": s.mac,
         "tags": s.tags or [],
         "position": s.position,
         "show_on_dashboard": s.show_on_dashboard,
@@ -116,6 +117,7 @@ def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None
                 for o in by_id.values() for d in o.dependencies if d.depends_on_id == s.id
             ],
             grafana=s.grafana or {},
+            wol_broadcast=s.wol_broadcast,
             grafana_alerts=firing_alerts(object_session(s), s.id),
             updated_at=s.updated_at,
             created_at=s.created_at,
@@ -307,12 +309,16 @@ class ServiceIn(BaseModel):
     last_updated_on: date | None = None
     update_notes: str | None = None
     dependencies: list[DependencyIn] = Field(default=[], max_length=50)
+    mac: str | None = Field(default=None, pattern=r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+    wol_broadcast: str | None = Field(default=None, max_length=255)
 
 
 def _apply(db: Session, s: Service, body: ServiceIn) -> None:
     data = body.model_dump(exclude={"proxmox", "links", "url", "ports", "commands", "dependencies"})
     for k, v in data.items():
         setattr(s, k, v)
+    s.mac = body.mac.upper().replace("-", ":") if body.mac else None
+    s.wol_broadcast = (body.wol_broadcast or "").strip() or None
     if body.links is not None:
         links = [link.model_dump() for link in body.links]
     elif body.url:

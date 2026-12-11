@@ -217,6 +217,20 @@ alone is not enough even inside a tailnet.
   it with a ref so React StrictMode cannot fire it twice and desync the QR code from the
   stored secret.
 
+### Passkeys — [`routers/passkeys.py`](../backend/app/routers/passkeys.py)
+
+A passkey (WebAuthn, via `py_webauthn`) can stand in for the TOTP code **at the second step
+only**. After the password, `POST /auth/login` returns `{"next": "totp", "passkey": true}` when
+the user has one, and the sign-in screen offers "Use a passkey". Adding a passkey needs a
+current TOTP code, and TOTP stays enrolled on every account, so the 2FA rule doesn't change.
+
+- The relying party ID is the host the browser used and the origin is
+  `scheme://Host` (nginx passes the Host header with its port). Browsers only allow WebAuthn
+  on HTTPS or `localhost`, so the API refuses other origins with a clear message.
+- Challenges are kept in memory for 120 seconds, one per user and purpose (one api replica).
+- The sign counter is checked and stored, so a replayed assertion is refused. Adding,
+  removing and failed passkey sign-ins are security events.
+
 ### Passwords and brute force
 
 - Argon2id via `argon2-cffi` defaults. Minimum length 10.
@@ -327,14 +341,17 @@ Code: [`app/models.py`](../backend/app/models.py); migration
 [`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py),
 [`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py),
 [`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py),
-[`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py) and
-[`0006_bookmarks.py`](../backend/alembic/versions/0006_bookmarks.py).
+[`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py),
+[`0006_bookmarks.py`](../backend/alembic/versions/0006_bookmarks.py) and
+[`0007_add_ons.py`](../backend/alembic/versions/0007_add_ons.py).
 
 ```
 users ─┐
        ├─< audit_log >── services (service_id, for Activity)
        │
-service_groups ─< services ─┬─< docs
+users ─< passkeys
+service_groups ─< services ─┬─< docs ─┬─< doc_versions
+                    │       │         └─< doc_attachments
                     │       ├─< service_dependencies >── services (depends_on_id)
                     │       ├─< vault_items
 proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard header widget)
@@ -345,15 +362,20 @@ notification_channels ─< notification_deliveries (last 50 per channel)
 integrations       (one row per type: grafana, hub_metrics)
 grafana_alerts >── services (firing alerts from the Grafana webhook)
 bookmarks          (quick links that aren't services, grouped by category)
+automations        (monitor webhooks and scheduled guest backups)
 ```
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, role, is_active, session_version, preferences (JSONB) | |
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
-| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
+| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), mac, wol_broadcast, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
+| `doc_versions` | doc_id, title, content, created_by, created_at | the text before each change; newest 50 kept per doc |
+| `doc_attachments` | doc_id, filename, content_type, size, data (bytea), created_by | 5 MB per file, 25 MB per doc; base64 in backups |
+| `passkeys` | user_id, name, credential_id (base64url, unique), public_key, sign_count, transports (JSONB), last_used_at | WebAuthn credentials; an extra second step, never a replacement for TOTP |
+| `automations` | name, kind (`guest_backup`/`monitor_webhook`), enabled, config (JSONB), schedule (JSONB), secret_config_enc, since, last_run_at, last_ok, last_message, created_by | webhook headers are in `secret_config_enc` (purpose `automation`) |
 | `vault_items` | service_id? (NULL = shared), type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
 | `widgets` | service_id?, type, title, area (card/header), config (JSONB), secret_config_enc, position | |
 | `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message, consecutive, alert_state | latest result denormalised for fast dashboards; `consecutive`/`alert_state` drive alerting (§12) |
@@ -516,6 +538,29 @@ admins (a viewer typing their address is sent to Overview, and the API refuses t
   a "Runbook" doc and the "how to update" note. Adding one is a `ServiceTemplate(...)` line;
   a template naming an unknown widget type fails at startup.
 
+### Network page — [`routers/network.py`](../backend/app/routers/network.py)
+
+`/network` has three tabs ([`pages/NetworkPage.tsx`](../frontend/src/pages/NetworkPage.tsx)):
+
+- **Inventory:** every service's IP, host, ports and MAC. Two services on the same IP are
+  "shared"; the same IP, port and protocol is a **port clash** (a host name is compared the
+  same way). The same MAC on two services is flagged too. **Fill** (`POST /network/fill`,
+  editor) suggests missing IPs from linked Proxmox guests (the guest agent or LXC interfaces,
+  as on the guest page) and IPs or MACs from UniFi widgets' client lists, matched by MAC,
+  host name or service name. `apply: false` only previews; applying is audited
+  (`network.fill`).
+- **Certificates and domains:** the TLS and domain monitors with days left, parsed from the
+  monitor's last message, soonest first and never-checked ones last.
+- **Dependency map:** an SVG drawn in the browser from `/dashboard`. Services are placed in
+  layers by how deep their dependencies go; solid arrows are "depends on", dashed are
+  "runs on", and each box shows its status colour. Services with no links are left out.
+
+**Wake-on-LAN:** `POST /services/{id}/wake` (editor, audited `service.wake`) sends a magic packet
+(6 × `FF` then the MAC 16 times) over UDP port 9 to the service's broadcast address (or
+`255.255.255.255`) and, when the service IP is an address, to that IP too. Inside Docker's
+bridge network a broadcast rarely reaches the LAN; the directed IP often does, or run the api
+with host networking.
+
 ---
 
 ## 9. Docs
@@ -528,6 +573,18 @@ preview, `⌘S`/`Ctrl+S` saves. The first page is pre-filled with a runbook temp
 (access, restart, update, backups, known issues). Rendering uses `react-markdown` +
 `remark-gfm` (tables, task lists); raw HTML is **not** rendered, so a doc can't inject
 scripts. Docs are searchable (title and content).
+
+- **History:** each save that changes the title or text first stores the old version
+  (`doc_versions`, newest 50 per doc). The History dialog diffs a version against the next one
+  ([`lib/diff.ts`](../frontend/src/lib/diff.ts), a line LCS) and editors can restore it; the
+  current text is saved as a version first, so a restore can be undone.
+- **Links:** `[[Service]]` and `[[Service/Doc]]` become links to `/go/doc?to=…`, which calls
+  `GET /docs/resolve` (names are matched case-insensitively, slugs work too) and opens the page.
+- **Attachments:** uploaded as base64 JSON, at most 5 MB each and 25 MB per doc, kept in the
+  database so backups cover them. Downloads are always `application/octet-stream` with
+  `Content-Disposition: attachment` and `nosniff`, so an uploaded HTML file can't run in the
+  hub's origin. File names lose path separators and leading dots.
+- **Print:** a Print button and `@media print` styles hide the app around the doc.
 
 ---
 
@@ -658,6 +715,17 @@ Monitor summary, Clock, Web search, Markdown, Iframe.
 are stored encrypted), and a JSON list of `{"label", "path", "fn", "fmt"}`. It runs through
 the same engine with a single request named `main`.
 
+### Docker containers
+
+The **Docker** widget talks to a Docker Engine API (a socket proxy such as
+`tecnativa/docker-socket-proxy` on that host, or TLS); **Portainer containers** goes through
+Portainer's API with an access token. Both count running and stopped containers on the card.
+A site's Infrastructure tab lists the containers (name, image, state, status) from every
+such widget on that service, filtered by the widget's name filter, through
+`GET /services/{id}/containers`; one failing source shows its error without hiding the others.
+The hub never mounts its own `/var/run/docker.sock`: that would give the web app root on its
+host.
+
 ### Data flow and secrets
 
 1. Editor submits all field values. `_split` moves fields marked `secret=True` into
@@ -770,6 +838,23 @@ Code: [`app/notify.py`](../backend/app/notify.py),
   the log button on each channel). `hub_notifications_failed_total` counts an event once,
   after its last attempt. HTML error pages are reduced to their text.
 - `app_settings["notifications"].base_url` (the hub's own URL) turns event paths into links.
+
+### Automations — [`app/automations.py`](../backend/app/automations.py)
+
+Admins add small rules in Settings → Automations:
+
+- **Monitor webhook:** after an alert is decided (so maintenance and thresholds apply, exactly
+  like notifications), POST JSON `{automation, event, title, message, severity, monitor,
+  service, time}` to a URL, for `monitor.down`, `monitor.warn` and/or `monitor.up`,
+  optionally only for one monitor or one service. Headers (for a token) are encrypted with purpose
+  `automation`; the API only ever returns `headers_set`.
+- **Guest backup:** `vzdump` of one Proxmox guest daily or weekly at a local hour, to a chosen
+  storage and mode. The scheduler loop uses the same slot logic as scheduled hub backups
+  (`since` is reset when the schedule changes, so enabling one doesn't fire immediately).
+
+Each run updates `last_run_at`, `last_ok` and `last_message` and is audited as
+`automation.run` or `automation.failed` (with the service, so it shows on its Activity tab).
+Creating, changing and deleting automations are security events. **Run now** exists for both.
 
 ---
 
@@ -1095,6 +1180,18 @@ name (fetched from jsDelivr), falling back to a coloured letter.
 Search, and the Services toolbar keeps only the filter box and "Needs attention"; Proxmox actions and admin pages are hidden (`.desktop-only`). This matches the
 goal "mobile for status and quick links, desktop for control".
 
+**Status board** (`/board`, [`pages/StatusBoard.tsx`](../frontend/src/pages/StatusBoard.tsx)) is
+routed outside the Shell: big tiles for every monitored, visible service, problems first, a
+clock, and a screen wake lock. It uses the normal session, so it still needs a signed-in user.
+
+**Installable app:** `public/manifest.webmanifest` with 192/512 px and maskable icons plus an
+Apple touch icon, so "Add to Home Screen" opens the hub standalone. There's no service worker:
+the hub is useless offline, and a cache could show stale status.
+
+**Per-user layouts:** `preferences.hidden_services` and `preferences.group_order` (Customize my
+view on the Services page) hide services and reorder groups for one user. Edit mode still
+shows and saves the shared layout.
+
 **Type checking** runs in CI (`npm run typecheck`) but not in the Docker build
 (`vite build` only), so a type error can't block deploying a fix; CI still catches it.
 
@@ -1154,6 +1251,12 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/auth/login/totp` | mfa stage | code → full session |
 | POST | `/auth/totp/setup` | enroll stage | new secret + otpauth URI |
 | POST | `/auth/totp/enable` | enroll stage | confirm code → full session |
+| POST | `/auth/login/passkey/options` | mfa stage | WebAuthn options for the user's passkeys |
+| POST | `/auth/login/passkey` | mfa stage | passkey assertion → full session (audited) |
+| GET | `/auth/passkeys` | viewer | your passkeys |
+| POST | `/auth/passkeys/options` | viewer | registration options |
+| POST | `/auth/passkeys` | viewer | `{name, code, credential}`: add a passkey; needs a TOTP code (audited) |
+| DELETE | `/auth/passkeys/{id}` | viewer | remove one of your passkeys (audited) |
 | POST | `/auth/logout` | — | clear cookie |
 | GET | `/auth/me` | viewer | current user |
 | POST | `/auth/password` | viewer | change own password (signs out other sessions) |
@@ -1172,7 +1275,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | PATCH | `/users/{id}` | admin | name, role, active, password, `reset_totp` |
 | DELETE | `/users/{id}` | admin | delete |
 | GET | `/users/directory` | viewer | active users' ids and names (owner picker) |
-| PUT | `/me/preferences` | viewer | merge own preferences (`pinned`, `collapsed_groups`, `services_view`, `services_sort`, `hide_header_widgets`) |
+| PUT | `/me/preferences` | viewer | merge own preferences (`pinned`, `collapsed_groups`, `services_view`, `services_sort`, `hide_header_widgets`, `hidden_services`, `group_order`) |
 
 ### Dashboard, groups, services
 
@@ -1202,6 +1305,11 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/import/homepage/preview` | editor | `{services_yaml?, widgets_yaml?, bookmarks_yaml?}` → the plan; changes nothing |
 | POST | `/import/homepage` | editor | same body; creates the plan → `{created, …plan}` (audited) |
 | POST | `/export/homepage` | editor | `{file}` (`services`, `widgets` or `bookmarks`) → a YAML file without secrets (audited) |
+| GET | `/network/inventory` | viewer | every service's addresses with shared IPs, port and MAC clashes, and a summary |
+| POST | `/network/fill` | editor | `{apply}`: suggest (or apply, audited) IPs and MACs from Proxmox and UniFi |
+| GET | `/network/certificates` | viewer | TLS and domain monitors with days left |
+| POST | `/services/{id}/wake` | editor | send a Wake-on-LAN packet (audited) |
+| GET | `/services/{id}/containers` | viewer | containers from the service's Docker and Portainer widgets |
 
 ### Docs and vault
 
@@ -1211,6 +1319,14 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/services/{id}/docs` | editor | create page |
 | PUT | `/docs/{id}` | editor | update page |
 | DELETE | `/docs/{id}` | editor | delete page |
+| GET | `/docs/{id}/versions` | viewer | earlier versions, newest first |
+| GET | `/docs/{id}/versions/{vid}` | viewer | one version's text |
+| POST | `/docs/{id}/versions/{vid}/restore` | editor | restore it; the current text is kept as a version (audited) |
+| GET | `/docs/resolve?to=Service/Doc` | viewer | `{slug, doc_id}` for a `[[link]]` |
+| GET | `/docs/{id}/attachments` | viewer | attachments (no data) |
+| POST | `/docs/{id}/attachments` | editor | `{filename, content_type, data}` (base64; audited) |
+| GET | `/attachments/{id}` | viewer | download |
+| DELETE | `/attachments/{id}` | editor | delete (audited) |
 | GET | `/services/{id}/vault` (`?pinned=true`) | editor | list items (no secrets) |
 | POST | `/services/{id}/vault` | editor | add item |
 | PUT | `/vault/{id}` | editor | update (`secret: null` keeps it) |
@@ -1284,6 +1400,9 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/backup/run` | admin | write a backup to the folder now |
 | POST | `/backup/files/{name}` | admin | password + code → that stored backup (audited) |
 | DELETE | `/backup/files/{name}` | admin | delete a stored backup (audited) |
+| GET / POST | `/automations` | admin | list / create (webhook headers are write-only: `headers_set`) |
+| PUT / DELETE | `/automations/{id}` | admin | update (the kind can't change) / delete (audited) |
+| POST | `/automations/{id}/run` | admin | run it now → its result |
 
 ### Settings, search, audit, health
 
@@ -1343,8 +1462,14 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 ## 19. Known limitations
 
-- **Not yet built:** everything left in [ROADMAP.md](ROADMAP.md), including
-  webhooks/automations and per-user layouts.
+- **Not yet built:** everything left in [ROADMAP.md](ROADMAP.md) (Phase 6 polish).
+- Wake-on-LAN broadcasts from the api container usually stop at Docker's bridge; the packet
+  to the device's IP, a relay, or host networking gets around it.
+- Passkeys need HTTPS (or `localhost`); their challenges are in memory, so a restart during
+  sign-in means trying again.
+- Network fill from UniFi reads the UniFi widget's controller (`/api/s/<site>/stat/sta`, with
+  the same prefix setting as the widget) and only fills empty fields.
+- The status board needs a signed-in user; there's still no public or kiosk access.
 - Homepage import doesn't read `settings.yaml` (layout, columns), Docker status
   (`server`/`container`) or Kubernetes options, and can't resolve `{{HOMEPAGE_VAR_…}}`
   secrets; those widgets are marked so the key can be filled in.

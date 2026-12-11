@@ -31,6 +31,8 @@ from sqlalchemy import delete, select
 
 from .config import settings
 from .db import SessionLocal
+from .automations import on_monitor_alert
+from .automations import run_due as run_due_automations
 from .backup_schedule import run_scheduled_backup_if_due
 from .grafana import GrafanaError, fill, load_conn, prom_query, service_vars
 from .maintenance import end_expired_hub_maintenance, hub_quiet
@@ -309,6 +311,7 @@ def save_result(monitor_id: int, res: Result) -> None:
         if not m:
             return
         before = m.alert_state
+        service_id = m.service_id
         event = alert_for(m, res, hub_quiet(db))
         # Outages and recoveries go on the service's Activity tab. A new monitor settling into
         # "up" is not news.
@@ -322,6 +325,7 @@ def save_result(monitor_id: int, res: Result) -> None:
         db.commit()
     if event:
         dispatch(event)
+        on_monitor_alert(monitor_id, service_id, event)
 
 
 def end_expired_maintenance() -> None:
@@ -357,6 +361,7 @@ class MonitorRunner:
         self._sem = asyncio.Semaphore(20)
         self._task: asyncio.Task | None = None
         self._backup: asyncio.Task | None = None
+        self._automations: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()  # strong refs so checks are not garbage-collected
 
     def start(self) -> None:
@@ -383,6 +388,8 @@ class MonitorRunner:
                 await asyncio.to_thread(end_expired_hub_maintenance)
                 if not (self._backup and not self._backup.done()):  # a backup runs beside the checks
                     self._backup = asyncio.create_task(asyncio.to_thread(run_scheduled_backup_if_due))
+                if not (self._automations and not self._automations.done()):
+                    self._automations = asyncio.create_task(run_due_automations())
                 for m in await asyncio.to_thread(_due):
                     if m.id not in self._inflight:
                         self._inflight.add(m.id)

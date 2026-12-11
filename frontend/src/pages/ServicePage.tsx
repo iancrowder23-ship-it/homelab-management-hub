@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, BellRing, ExternalLink, Wrench } from "lucide-react";
+import { AlertTriangle, BellRing, ExternalLink, Power, Wrench } from "lucide-react";
 import { api, canEdit, servicePath, type Group, type Monitor, type Service, type WidgetT } from "../lib/api";
 import { useServices } from "../lib/services";
 import { useAuth } from "../auth";
@@ -42,6 +42,7 @@ export default function ServicePage() {
   const [widgetModal, setWidgetModal] = useState<{ widget?: WidgetT } | null>(null);
   const [monitorModal, setMonitorModal] = useState<{ monitor?: Monitor } | null>(null);
   const [maint, setMaint] = useState(false);
+  const [wakeMsg, setWakeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const tab: Tab = tabParam && tabParam in TABS ? (tabParam as Tab) : "overview";
 
   const load = useCallback(async () => {
@@ -77,6 +78,13 @@ export default function ServicePage() {
   const visibleTabs = (Object.keys(TABS) as Tab[])
     .filter((t) => editor || !EDITOR_TABS.includes(t))
     .filter((t) => t !== "metrics" || embed.connected);
+  const wake = async () => {
+    setWakeMsg(null);
+    try {
+      const r = await api.post<{ sent_to: string[] }>(`/services/${service.id}/wake`);
+      setWakeMsg({ ok: true, text: `Wake packet sent to ${r.sent_to.join(" and ")}` });
+    } catch (e) { setWakeMsg({ ok: false, text: errMsg(e) }); }
+  };
   const alerts = service.grafana_alerts ?? [];
   const m = service.maintenance;
 
@@ -93,6 +101,10 @@ export default function ServicePage() {
           )}
         </div>
         <div className="grow" />
+        {wakeMsg && <span className={`subtle ${wakeMsg.ok ? "" : "error-text"}`} style={{ fontSize: 12.5 }}>{wakeMsg.text}</span>}
+        {service.mac && editor && (
+          <button title={`Send a Wake-on-LAN packet to ${service.mac}`} onClick={wake}><Power /> Wake</button>
+        )}
         <PinButton service={service} className="icon" />
         {service.url && <a className="btn primary" href={service.url} target="_blank" rel="noopener noreferrer"><ExternalLink /> Open</a>}
       </div>

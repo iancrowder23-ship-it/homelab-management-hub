@@ -124,6 +124,10 @@ class PreferencesIn(BaseModel):
     services_view: Literal["grid", "list"] | None = None
     services_sort: Literal["manual", "name", "status"] | None = None
     hide_header_widgets: bool | None = None
+    # Per-user layout (Phase 5), on top of the shared one: services hidden for this user only,
+    # and their own group order (group ids; groups not listed follow in the shared order).
+    hidden_services: list[int] | None = Field(default=None, max_length=1000)
+    group_order: list[int] | None = Field(default=None, max_length=500)
 
 
 @router.put("/me/preferences")
@@ -131,6 +135,9 @@ def update_preferences(prefs: PreferencesIn, db: Session = Depends(get_db), user
     changes = prefs.model_dump(exclude_unset=True)
     if "pinned" in changes:
         changes["pinned"] = list(dict.fromkeys(changes["pinned"] or []))  # drop duplicates, keep order
+    for key in ("hidden_services", "group_order"):
+        if key in changes:
+            changes[key] = list(dict.fromkeys(changes[key] or []))
     if "collapsed_groups" in changes:
         changes["collapsed_groups"] = {k: v for k, v in (changes["collapsed_groups"] or {}).items() if k.isdigit()}
     user.preferences = {**(user.preferences or {}), **changes}
