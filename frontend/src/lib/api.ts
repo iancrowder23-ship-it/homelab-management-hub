@@ -249,6 +249,41 @@ export interface Dashboard {
   groups: Group[];
   services: Service[];
   header_widgets: WidgetT[];
+  bookmarks: Bookmark[];
+}
+
+export interface Bookmark {
+  id: number;
+  category: string;
+  name: string;
+  url: string;
+  icon: string | null;
+  abbr: string | null;
+  description: string | null;
+  position: number;
+}
+
+/** POST /import/homepage/preview (and, with `created`, POST /import/homepage). */
+export interface HomepageWidgetPlan {
+  homepage_type: string;
+  hub_type: string | null;
+  needs: string[];
+  note: string | null;
+  skip: boolean;
+}
+
+export interface HomepagePlan {
+  groups: { name: string; exists: boolean }[];
+  services: {
+    group: string; name: string; url: string | null; icon: string | null; description: string | null; exists: boolean;
+    widgets: HomepageWidgetPlan[]; monitors: { type: string; target: string; name: string }[]; notes: string[];
+  }[];
+  header_widgets: HomepageWidgetPlan[];
+  bookmarks: { category: string; name: string; url: string; icon: string | null; exists: boolean }[];
+  unmatched: { where: string; homepage_type: string; note: string | null }[];
+  warnings: string[];
+  summary: Record<"groups" | "services" | "services_skipped" | "widgets" | "monitors" | "bookmarks" | "bookmarks_skipped" | "unmatched", number>;
+  created?: Record<"groups" | "services" | "widgets" | "monitors" | "bookmarks", number>;
 }
 
 export interface Doc {
@@ -352,7 +387,7 @@ export interface Appearance {
 }
 
 export interface SearchHit {
-  kind: "service" | "doc" | "vault" | "guest";
+  kind: "service" | "doc" | "vault" | "guest" | "bookmark";
   title: string;
   subtitle?: string | null;
   slug?: string;
@@ -361,6 +396,7 @@ export interface SearchHit {
   doc_id?: number;
   vault_id?: number;
   vault_type?: "password" | "totp" | "note";
+  category?: string;
 }
 
 /** Site URL for a service; `tab` is "docs", "vault", … (Overview has no suffix). */

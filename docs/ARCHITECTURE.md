@@ -326,8 +326,9 @@ Code: [`app/models.py`](../backend/app/models.py); migration
 [`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py),
 [`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py),
 [`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py),
-[`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py) and
-[`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py).
+[`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py),
+[`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py) and
+[`0006_bookmarks.py`](../backend/alembic/versions/0006_bookmarks.py).
 
 ```
 users ─┐
@@ -343,6 +344,7 @@ app_settings (key → JSONB)
 notification_channels ─< notification_deliveries (last 50 per channel)
 integrations       (one row per type: grafana, hub_metrics)
 grafana_alerts >── services (firing alerts from the Grafana webhook)
+bookmarks          (quick links that aren't services, grouped by category)
 ```
 
 | Table | Key columns | Notes |
@@ -362,6 +364,7 @@ grafana_alerts >── services (firing alerts from the Grafana webhook)
 | `notification_deliveries` | channel_id, event, title, ok, attempts, error, created_at, finished_at | one row per event sent to a channel; `finished_at` NULL while retries are due; optional in backups, like monitor history |
 | `audit_log` | user_id, action, target, service_id, detail (JSONB), ip, created_at | `service_id` puts an entry on that service's Activity tab |
 | `integrations` | type (unique), url, config (JSONB), secret_config_enc | `grafana`: the connection and the Metrics page's dashboards; `hub_metrics`: generated tokens (§21) |
+| `bookmarks` | category, name, url, icon, abbr, description, position | one `position` across all bookmarks; a category is ordered by its first bookmark |
 | `grafana_alerts` | fingerprint (unique), service_id?, name, summary, severity, labels (JSONB), url, starts_at | firing alerts only; resolved ones are deleted (their history is in the audit log) |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
@@ -414,6 +417,52 @@ Code: [`routers/services.py`](../backend/app/routers/services.py).
   values get a 422. Ids of deleted services or groups are simply ignored by the UI.
 - **Header widgets** (no service) are an optional strip at the top of the Services page; each
   user can hide it.
+- **Bookmarks** ([`routers/bookmarks.py`](../backend/app/routers/bookmarks.py)) are links
+  that aren't services (docs, the router, a wiki), shown in their own section under the
+  groups, one card per category, and returned by `GET /dashboard` with everything else. They
+  follow the text filter and are hidden by the other filters. Editors add, edit and delete
+  them (audited) and move them up or down within a category while editing; there is no
+  drag-and-drop, which keeps a small list simple. A new bookmark in an existing category goes
+  to the end of that category. *Why one `position` and a text category instead of a
+  categories table:* it's the same shape as Homepage's `bookmarks.yaml`, so import and export
+  are direct, and an empty category simply disappears.
+
+### Import from and export to Homepage
+
+Code: [`app/homepage.py`](../backend/app/homepage.py),
+[`routers/transfer.py`](../backend/app/routers/transfer.py); UI in Settings → Import & export
+(editors and admins).
+
+- **Import** takes any of Homepage's `services.yaml`, `widgets.yaml` and `bookmarks.yaml`
+  (pasted or uploaded, up to 1 MB each). `build_plan` parses them with `yaml.safe_load` and
+  works out what would be created; `POST /import/homepage/preview` returns that plan and
+  changes nothing, `POST /import/homepage` builds the same plan again and applies it in one
+  transaction (audited as `import.homepage` with the counts).
+- **Nothing is overwritten.** A group with the same name (ignoring case) is reused; a service
+  or bookmark that already exists is skipped and shown as such. Importing the same files
+  twice creates nothing the second time. Homepage's nested groups become groups of their
+  own, with a warning.
+- **Services:** `href` becomes the first link, `icon` and `description` are copied,
+  `siteMonitor` becomes an HTTP monitor and `ping` a ping monitor. `server`/`container`
+  (Docker status) isn't imported yet and is noted on the service.
+- **Widgets** go through `WIDGETS`, a table of Homepage type → hub type plus any field
+  renames (`proxmoxbackupserver`'s `username`/`password` → `token_id`/`key`,
+  `transmission`'s `rpcUrl` → `rpc_path`, `customapi`'s `mappings` → our `stats`, …). Secret
+  fields are encrypted exactly as the widget editor does. A widget with no match is listed
+  under **Not imported** rather than dropped. Values written as Homepage substitutions
+  (`{{HOMEPAGE_VAR_…}}`, `{{HOMEPAGE_FILE_…}}`) can't be resolved here: the widget is created
+  without them and the plan marks it "needs key". **The preview never contains secret values.**
+- **widgets.yaml** → header widgets: `datetime` → Clock, `search` → Web search (provider →
+  search URL), `greeting` → a Markdown note, `glances` and `unifi_console` → those widgets.
+  A type already in the header (the default clock, say) is skipped.
+- **Export** (`POST /export/homepage {file: services|widgets|bookmarks}`) writes the hub back
+  out in Homepage's format. Secret widget fields become `{{HOMEPAGE_VAR_<SLUG>_<FIELD>}}`
+  placeholders, so **no secrets leave the hub**; the first HTTP and ping monitors become
+  `siteMonitor` and `ping`; hub-only widgets (PromQL, Grafana panel, Markdown, monitors,
+  Proxmox) are left out. An export imports cleanly into the hub it came from (everything is
+  skipped). For a full copy with secrets, use a hub backup (§14).
+  *Why Homepage's format and not our own:* it's what people switching already have, it can be
+  read and edited by hand, and one format serves both directions.
 
 ### Service sites
 
@@ -877,7 +926,8 @@ Code: [`routers/settings.py`](../backend/app/routers/settings.py).
 - **Per-user preferences** (`PUT /me/preferences`): validated keys merged into
   `users.preferences`; see §8 for the list.
 - **Search** (`GET /search?q=`): case-insensitive `ILIKE` over service name/description/
-  IP/URL, doc title/content, and vault item **names** (editors+ only). The quick-search
+  IP/URL, doc title/content, bookmark name/URL/category, and vault item **names** (editors+
+  only). A bookmark result opens its URL in a new tab. The quick-search
   palette adds Proxmox guests client-side from one inventory fetch and the app's pages, and
   labels each result with where it lives (`Sonarr › Docs`, `Proxmox`, `Page`). A guest opens
   its linked service's Infrastructure tab when one exists, otherwise its guest page. Shared
@@ -978,7 +1028,7 @@ src/
   components/       Shell (sidebar, pinned services, phone tab bar, ⌘K), QuickSearch, ServiceCard
                     (card, list row, pin and ↗ buttons, maintenance badge, degraded status),
                     ServiceForm (the service settings form), ServiceEditor (add/edit dialog,
-                    blank or from a template), MonitorHistory, GroupEditor,
+                    blank or from a template), MonitorHistory, GroupEditor, Bookmarks (section and editor),
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
                     ProxmoxViews (storage, backups, tasks), Snapshots, HubMaintenance (banner,
                     settings panel), DocsPanel, VaultPanel, Grafana (GrafanaFrame, dashboard
@@ -988,7 +1038,7 @@ src/
   pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage,
                     GuestPage, ConsolePage, MetricsPage, SettingsPage (the section list)
   pages/settings/   one file per Settings section: Appearance, Account, Users, Proxmox,
-                    Integrations, Notifications, Backup, Audit
+                    Integrations, Notifications, Import & export, Backup, Audit
   lib/searchActions.ts  the ⌘K palette's actions
   styles.css        theme variables, glass surfaces, layout
 ```
@@ -1128,7 +1178,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/dashboard` | viewer | groups + services + header widgets |
+| GET | `/dashboard` | viewer | groups + services + header widgets + bookmarks |
 | PUT | `/layout` | editor | save group order and card placement |
 | POST | `/groups` | editor | create group |
 | PATCH | `/groups/{id}` | editor | rename, columns, collapsed, icon |
@@ -1144,6 +1194,14 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/services/{id}/check` | editor | run all its enabled monitors now |
 | GET | `/service-templates` | viewer | template list |
 | POST | `/services/from-template` | editor | `{template, name?, host?, url?, group_id?, proxmox?}` |
+| GET | `/bookmarks` | viewer | all bookmarks, in order |
+| POST | `/bookmarks` | editor | `{category, name, url, icon?, abbr?, description?}` (audited) |
+| PUT | `/bookmarks/{id}` | editor | update (audited) |
+| PUT | `/bookmarks/order` | editor | `{ids}` in the new order |
+| DELETE | `/bookmarks/{id}` | editor | delete (audited) |
+| POST | `/import/homepage/preview` | editor | `{services_yaml?, widgets_yaml?, bookmarks_yaml?}` → the plan; changes nothing |
+| POST | `/import/homepage` | editor | same body; creates the plan → `{created, …plan}` (audited) |
+| POST | `/export/homepage` | editor | `{file}` (`services`, `widgets` or `bookmarks`) → a YAML file without secrets (audited) |
 
 ### Docs and vault
 
@@ -1233,7 +1291,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 |---|---|---|---|
 | GET | `/settings` | viewer | appearance |
 | PUT | `/settings/appearance` | admin | update appearance |
-| GET | `/search?q=` | viewer | services (name, description, IP, host, URL), docs, vault names (editor+) |
+| GET | `/search?q=` | viewer | services (name, description, IP, host, URL), docs, bookmarks, vault names (editor+) |
 | GET | `/audit` (`?user=&action=&since=&until=&before=&limit=`) | admin | a page of entries, newest first → `{entries, next_before}` |
 | GET | `/audit/facets` | admin | users and actions present, for filters |
 | GET | `/audit.csv` (same filters) | admin | CSV export |
@@ -1287,6 +1345,9 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 - **Not yet built:** everything left in [ROADMAP.md](ROADMAP.md), including
   webhooks/automations and per-user layouts.
+- Homepage import doesn't read `settings.yaml` (layout, columns), Docker status
+  (`server`/`container`) or Kubernetes options, and can't resolve `{{HOMEPAGE_VAR_…}}`
+  secrets; those widgets are marked so the key can be filled in.
 - Notification retries are kept in memory; restarting the API drops pending ones (the
   delivery log then shows the last error).
 - Scheduled backups need a folder mounted into the api container; there's no default
@@ -1311,7 +1372,8 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 **Add an integration widget:** append a `WidgetDef` to `DEFS` in
 `backend/app/widgets/registry.py` (fields, auth, requests, stats). If the app needs a
-login step, add an auth type to `_auth()` in `engine.py`. No frontend change needed.
+login step, add an auth type to `_auth()` in `engine.py`. No frontend change needed. If
+Homepage has the same widget, add it to `WIDGETS` in `app/homepage.py` so imports pick it up.
 
 **Add a monitor type:** write `async def check_<type>(m: Snapshot) -> Result` in
 `monitoring.py`, add it to `CHECKS`, allow it in `MonitorIn.type`'s pattern, and add the

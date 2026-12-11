@@ -251,6 +251,7 @@ def main() -> None:
     viewer = service_sites()
     grafana_and_prometheus(viewer)
     finishing(viewer, secret)
+    add_ons(viewer)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -659,6 +660,125 @@ def finishing(viewer, secret: str) -> None:
     call("GET", "/api/auth/me", via=other, expect=401)
     assert call("GET", "/api/auth/me")["username"] == "admin"  # this session stays signed in
     step("account: recent sign-ins listed; sign out everywhere else ends other sessions only")
+
+
+HOMEPAGE_SERVICES = """
+- HP Media:
+    - Sonarr HP:
+        icon: sonarr.png
+        href: http://sonarr.lan:8989
+        description: TV
+        siteMonitor: http://sonarr.lan:8989/ping
+        widget:
+          type: sonarr
+          url: http://sonarr.lan:8989
+          key: abc123
+    - Jellyfin:
+        href: http://jellyfin.lan:8096
+        ping: jellyfin.lan
+        widget:
+          type: jellyfin
+          url: http://jellyfin.lan:8096
+          key: "{{HOMEPAGE_VAR_JELLYFIN_KEY}}"
+    - Weird:
+        href: http://weird.lan
+        widget:
+          type: someunknownwidget
+          url: http://weird.lan
+    - Downloads:
+        - qBittorrent:
+            href: http://qb.lan
+            widget:
+              type: qbittorrent
+              url: http://qb.lan
+              username: admin
+              password: hunter2
+- HP Infra:
+    - Smoke Test:
+        href: http://web
+"""
+HOMEPAGE_WIDGETS = """
+- datetime:
+    format:
+      hour12: false
+- search:
+    provider: google
+- resources:
+    cpu: true
+"""
+HOMEPAGE_BOOKMARKS = """
+- Developer:
+    - Github:
+        - abbr: GH
+          href: https://github.com/
+    - Bad:
+        - href: not a url
+- Social:
+    - Reddit:
+        - icon: reddit.png
+          href: https://reddit.com/
+          description: The front page
+"""
+
+
+def add_ons(viewer) -> None:
+    """Phase 5: bookmarks, Homepage import and export."""
+    # Bookmarks: editors manage them, everyone sees them on the dashboard and in search.
+    b1 = call("POST", "/api/bookmarks", {"category": "Docs", "name": "Proxmox docs", "url": "https://pve.proxmox.com/wiki"}, expect=201)
+    b2 = call("POST", "/api/bookmarks", {"category": "Docs", "name": "Arch wiki", "url": "https://wiki.archlinux.org"}, expect=201)
+    call("POST", "/api/bookmarks", {"name": "bad", "url": "javascript:alert(1)"}, expect=422)
+    call("POST", "/api/bookmarks", {"name": "x", "url": "https://x"}, via=viewer, expect=403)
+    call("PUT", "/api/bookmarks/order", {"ids": [b2["id"], b1["id"]]})
+    names = [b["name"] for b in call("GET", "/api/dashboard", via=viewer)["bookmarks"]]
+    assert names == ["Arch wiki", "Proxmox docs"], names
+    hits = call("GET", "/api/search?q=arch", via=viewer)
+    assert any(h["kind"] == "bookmark" and h["url"] == "https://wiki.archlinux.org" for h in hits), hits
+    step("bookmarks: create, reorder, shown on the dashboard and in search; viewers can't edit")
+
+    # Homepage import: the preview changes nothing; applying creates the plan once.
+    files = {"services_yaml": HOMEPAGE_SERVICES, "widgets_yaml": HOMEPAGE_WIDGETS, "bookmarks_yaml": HOMEPAGE_BOOKMARKS}
+    call("POST", "/api/import/homepage/preview", files, via=viewer, expect=403)
+    call("POST", "/api/import/homepage/preview", {"services_yaml": "- a: [unclosed"}, expect=400)
+    before = len(call("GET", "/api/dashboard")["services"])
+    plan = call("POST", "/api/import/homepage/preview", files)
+    assert "abc123" not in json.dumps(plan) and "hunter2" not in json.dumps(plan), "secret in preview"
+    sm = plan["summary"]
+    assert sm["services"] == 4 and sm["services_skipped"] == 1, sm  # Smoke Test already exists
+    assert sm["groups"] == 3 and sm["bookmarks"] == 2 and sm["monitors"] == 2, sm
+    assert {u["homepage_type"] for u in plan["unmatched"]} == {"someunknownwidget", "resources"}, plan["unmatched"]
+    jf = next(s for s in plan["services"] if s["name"] == "Jellyfin")
+    assert jf["widgets"][0]["needs"] == ["key"], jf
+    assert len(call("GET", "/api/dashboard")["services"]) == before
+    res = call("POST", "/api/import/homepage", files)
+    # 3 service widgets and the search box; the hub already has a clock, so that one is skipped.
+    assert res["created"] == {"groups": 3, "services": 4, "widgets": 4, "monitors": 2, "bookmarks": 2}, res["created"]
+    assert [w["skip"] for w in res["header_widgets"]] == [True, False, False], res["header_widgets"]
+    dash = call("GET", "/api/dashboard")
+    sonarr = next(s for s in dash["services"] if s["name"] == "Sonarr HP")
+    assert sonarr["url"] == "http://sonarr.lan:8989" and sonarr["icon"] == "sonarr.png", sonarr
+    assert sonarr["widgets"][0]["type"] == "sonarr" and sonarr["widgets"][0]["secrets_set"] == ["key"], sonarr["widgets"]
+    assert [m["name"] for m in sonarr["monitors"]] == ["Site monitor"], sonarr["monitors"]
+    qb = next(s for s in dash["services"] if s["name"] == "qBittorrent")
+    assert next(g for g in dash["groups"] if g["id"] == qb["group_id"])["name"] == "Downloads"
+    assert qb["widgets"][0]["config"] == {"url": "http://qb.lan", "username": "admin"}, qb["widgets"]
+    assert {w["type"] for w in dash["header_widgets"]} >= {"clock", "search"}, dash["header_widgets"]
+    again = call("POST", "/api/import/homepage/preview", files)["summary"]
+    assert again["services"] == 0 and again["bookmarks"] == 0 and again["groups"] == 0, again
+    step("Homepage import: preview first, secrets kept out of it, unmatched widgets listed, re-import skips everything")
+
+    # Export: Homepage's format, secrets replaced with placeholders.
+    svc_yaml = call("POST", "/api/export/homepage", {"file": "services"}).decode()
+    assert "abc123" not in svc_yaml and "hunter2" not in svc_yaml, "secret in export"
+    assert "{{HOMEPAGE_VAR_SONARR_HP_KEY}}" in svc_yaml and "siteMonitor: http://sonarr.lan:8989/ping" in svc_yaml, svc_yaml
+    assert "- Downloads:" in svc_yaml and "type: qbittorrent" in svc_yaml, svc_yaml
+    marks = call("POST", "/api/export/homepage", {"file": "bookmarks"}).decode()
+    assert "href: https://github.com/" in marks and "- Docs:" in marks, marks
+    assert "datetime" in call("POST", "/api/export/homepage", {"file": "widgets"}).decode()
+    call("POST", "/api/export/homepage", {"file": "services"}, via=viewer, expect=403)
+    # The export imports cleanly into the hub it came from (everything already exists).
+    round_trip = call("POST", "/api/import/homepage/preview", {"services_yaml": svc_yaml, "bookmarks_yaml": marks})["summary"]
+    assert round_trip["services"] == 0 and round_trip["bookmarks"] == 0, round_trip
+    step("export: services, widgets and bookmarks as Homepage YAML without secrets; round-trips")
 
 
 if __name__ == "__main__":

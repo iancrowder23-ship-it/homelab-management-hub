@@ -16,7 +16,7 @@ from ..maintenance import clear_window, hub_window, set_window
 
 from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
-from ..models import AppSetting, AuditLog, Doc, Service, User, VaultItem
+from ..models import AppSetting, AuditLog, Bookmark, Doc, Service, User, VaultItem
 
 router = APIRouter(tags=["settings"])
 
@@ -68,6 +68,11 @@ def search(q: str, db: Session = Depends(get_db), user: User = Depends(get_curre
         select(Doc, Service).join(Service).where(or_(Doc.title.ilike(like), Doc.content.ilike(like))).limit(15)
     ):
         out.append({"kind": "doc", "title": d.title, "subtitle": s.name, "slug": s.slug, "doc_id": d.id})
+    for b in db.scalars(
+        select(Bookmark).where(or_(Bookmark.name.ilike(like), Bookmark.url.ilike(like), Bookmark.category.ilike(like))).limit(10)
+    ):
+        out.append({"kind": "bookmark", "title": b.name, "subtitle": b.description or b.url, "icon": b.icon, "url": b.url,
+                    "category": b.category})
     if ROLE_RANK[user.role] >= ROLE_RANK["editor"]:
         for v, s in db.execute(select(VaultItem, Service).outerjoin(Service).where(VaultItem.name.ilike(like)).limit(10)):
             out.append({"kind": "vault", "title": v.name, "subtitle": f"{s.name if s else 'Shared'} · {v.type}",

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { Bell, DatabaseBackup, Palette, PlugZap, ScrollText, Server, UserRound, Users } from "lucide-react";
-import { isAdmin } from "../lib/api";
+import { ArrowLeftRight, Bell, DatabaseBackup, Palette, PlugZap, ScrollText, Server, UserRound, Users } from "lucide-react";
+import { canEdit, isAdmin } from "../lib/api";
 import { useAuth } from "../auth";
 import AppearanceSettings from "./settings/AppearanceSettings";
 import AccountSettings from "./settings/AccountSettings";
@@ -10,9 +10,10 @@ import ProxmoxSettings from "./settings/ProxmoxSettings";
 import IntegrationsSettings from "./settings/IntegrationsSettings";
 import NotificationSettings from "./settings/NotificationSettings";
 import BackupSettings from "./settings/BackupSettings";
+import ImportExportSettings from "./settings/ImportExportSettings";
 import AuditSettings from "./settings/AuditSettings";
 
-interface Section { path: string; label: string; icon: ReactNode; element: ReactNode; admin?: boolean }
+interface Section { path: string; label: string; icon: ReactNode; element: ReactNode; admin?: boolean; editor?: boolean }
 
 /** One entry per file in ./settings, in the order the list shows them. */
 const SECTIONS: Section[] = [
@@ -22,6 +23,7 @@ const SECTIONS: Section[] = [
   { path: "proxmox", label: "Proxmox", icon: <Server />, element: <ProxmoxSettings />, admin: true },
   { path: "integrations", label: "Integrations", icon: <PlugZap />, element: <IntegrationsSettings />, admin: true },
   { path: "notifications", label: "Notifications", icon: <Bell />, element: <NotificationSettings />, admin: true },
+  { path: "import-export", label: "Import & export", icon: <ArrowLeftRight />, element: <ImportExportSettings />, editor: true },
   { path: "backup", label: "Backup", icon: <DatabaseBackup />, element: <BackupSettings />, admin: true },
   { path: "audit", label: "Audit log", icon: <ScrollText />, element: <AuditSettings />, admin: true },
 ];
@@ -29,7 +31,7 @@ const SECTIONS: Section[] = [
 /** Settings, laid out like macOS System Settings: a list of sections on the left. */
 export default function SettingsPage() {
   const { user } = useAuth();
-  const sections = SECTIONS.filter((s) => !s.admin || isAdmin(user));
+  const sections = SECTIONS.filter((s) => (!s.admin || isAdmin(user)) && (!s.editor || canEdit(user)));
   return (
     <div>
       <div className="page-head"><h1>Settings</h1></div>

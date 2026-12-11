@@ -145,6 +145,23 @@ class ServiceDependency(Base):
     kind: Mapped[str] = mapped_column(String(16), default="depends_on", server_default="depends_on")  # runs_on | depends_on
 
 
+class Bookmark(Base):
+    """A quick link that isn't a service (Phase 5), shown under the services and in search.
+    Bookmarks are grouped by ``category``; categories are ordered by their first bookmark."""
+
+    __tablename__ = "bookmarks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(128), default="Bookmarks", server_default="Bookmarks")
+    name: Mapped[str] = mapped_column(String(128))
+    url: Mapped[str] = mapped_column(String(1024))
+    icon: Mapped[str | None] = mapped_column(String(512))
+    abbr: Mapped[str | None] = mapped_column(String(4))
+    description: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Doc(Base):
     __tablename__ = "docs"
 

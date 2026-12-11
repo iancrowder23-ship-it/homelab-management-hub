@@ -416,14 +416,24 @@ memory, so a restart drops pending ones. The only migration is `0005_finishing`.
 
 ## Phase 5 — Add-ons
 
-**Goal:** features that make the hub worth switching to. Pick and order these when we get here.
+**Goal:** features that make the hub worth switching to.
 
-- **Import from Homepage:** paste or upload `services.yaml`, `widgets.yaml` and
+**Order (Decided, 2026-12-11):** everything below, in four batches:
+1. Switching: import from Homepage, export, bookmarks. **Shipped.**
+2. Ops pages: network inventory, certificates and domains, dependency map, Wake-on-LAN.
+3. Viewers and phones: status board, installable app (PWA), per-user layouts.
+4. The rest: docs upgrades, passkeys, Docker containers, webhooks and automations.
+
+Notes on batch 1: the export uses Homepage's own format, so one format serves both
+directions and an export re-imports cleanly. Import never overwrites; existing groups are
+reused and existing services and bookmarks skipped.
+
+- [x] **Import from Homepage:** paste or upload `services.yaml`, `widgets.yaml` and
   `bookmarks.yaml`. The hub shows a preview, then creates groups, services, widgets (matched to
   our widget types) and bookmarks. Unmatched widgets are listed rather than dropped. Probably
   the single biggest win for people switching.
-- **Export:** services and groups as YAML, without secrets.
-- **Bookmarks:** quick links that aren't services, grouped like Homepage's bookmarks, shown on
+- [x] **Export:** services and groups as YAML, without secrets.
+- [x] **Bookmarks:** quick links that aren't services, grouped like Homepage's bookmarks, shown on
   the Services page and in search.
 - **Network inventory:** one table of every service's host, IP and ports.
   - Duplicate IPs and port clashes are flagged.
