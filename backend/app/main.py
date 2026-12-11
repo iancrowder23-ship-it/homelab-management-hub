@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from . import logos
 from .config import settings
 from .keys import finish_pending_rotation
 from .monitoring import MonitorRunner
@@ -16,6 +17,7 @@ from .routers import (
     docs,
     grafana_proxy,
     hub_metrics,
+    icons,
     integrations,
     monitors,
     network,
@@ -39,6 +41,7 @@ logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(leve
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await asyncio.to_thread(finish_pending_rotation)
+    await asyncio.to_thread(logos.fill_missing_on_start)
     runner = MonitorRunner()
     runner.start()
     yield
@@ -71,7 +74,7 @@ def health():
 
 
 for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
-               integrations, hub_metrics, bookmarks, transfer, network, passkeys, automations):
+               integrations, hub_metrics, bookmarks, icons, transfer, network, passkeys, automations):
     app.include_router(module.router, prefix="/api")
 # Grafana through the hub, at /grafana/ (not under /api).
 app.include_router(grafana_proxy.router)

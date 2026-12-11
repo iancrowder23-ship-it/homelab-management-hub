@@ -13,7 +13,8 @@ import {
 } from "../lib/api";
 import { useAuth } from "../auth";
 import { useServices } from "../lib/services";
-import { ServiceIcon, errMsg } from "./common";
+import { errMsg } from "./common";
+import LogoField from "./LogoField";
 
 interface Props {
   service?: Service;
@@ -68,6 +69,7 @@ export default function ServiceForm({ service, groups, defaultGroupId, onSaved, 
     name: service?.name ?? "",
     group_id: service ? service.group_id : (defaultGroupId ?? groups[0]?.id ?? null),
     icon: service?.icon ?? "",
+    icon_auto: service ? service.icon_auto : true,
     description: service?.description ?? "",
     ip: service?.ip ?? "",
     host: service?.host ?? "",
@@ -170,14 +172,19 @@ export default function ServiceForm({ service, groups, defaultGroupId, onSaved, 
             ))}
           </select>
         </label>
-        <label className="field">
-          Icon
-          <div className="row">
-            <ServiceIcon icon={form.icon} name={form.name || "?"} />
-            <input value={form.icon} onChange={(e) => set("icon", e.target.value)} placeholder="sonarr — or an image URL" />
-          </div>
-          <span className="field-help">Names come from dashboard-icons (e.g. plex, jellyfin, proxmox, pi-hole).</span>
-        </label>
+        <LogoField
+          icon={form.icon}
+          auto={form.icon_auto}
+          hints={{
+            name: form.name,
+            urls: links.map((l) => l.url.trim()).filter(Boolean),
+            host: form.host || null,
+            ports: ports.map((p) => p.port).filter(Boolean),
+            widget_types: (service?.widgets ?? []).map((w) => w.type),
+            description: form.description || null,
+          }}
+          onChange={(icon, auto) => setForm((f) => ({ ...f, icon, icon_auto: auto }))}
+        />
         <label className="field">
           Tags
           <input value={form.tags} onChange={(e) => set("tags", e.target.value)} placeholder="media, arr" />

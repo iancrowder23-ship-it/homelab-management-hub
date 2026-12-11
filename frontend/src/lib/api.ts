@@ -215,6 +215,8 @@ export interface Service {
   name: string;
   slug: string;
   icon: string | null;
+  /** The hub picks the logo itself (and may update it); off when chosen by hand. */
+  icon_auto: boolean;
   /** The first link's URL (the card's ↗ target), or null. */
   url: string | null;
   links: ServiceLink[];
@@ -758,4 +760,17 @@ export interface Automation {
   last_message: string | null;
   next_run_at: string | null;
   created_at: string;
+}
+
+/** POST /icons/detect: the logo the hub would pick for a service. */
+export interface LogoDetection {
+  icon: string | null;
+  source: "widget" | "name" | "host" | "port" | "description" | "page" | "favicon" | null;
+  matched: string | null;
+  candidates: string[];
+}
+
+export interface LogoFillResult {
+  updated: { id: number; name: string; icon: string; source: string }[];
+  unknown: { id: number; name: string }[];
 }

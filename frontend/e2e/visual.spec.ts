@@ -22,8 +22,9 @@ const PAGES: [string, string][] = [
   ["not-found", "/no-such-page"],
 ];
 
-// Requests the test environment can't make (CI and the sandbox may block the icon CDN).
-const IGNORED = [/cdn\.jsdelivr\.net/, /Failed to load resource: net::ERR_/];
+// Requests the test environment can't make (CI and the sandbox may block the logo CDN, so the
+// hub's /api/icons/ answers 404 and the card shows a letter).
+const IGNORED = [/cdn\.jsdelivr\.net/, /\/api\/icons\//, /Failed to load resource: net::ERR_/];
 
 function watchConsole(page: Page): string[] {
   const errors: string[] = [];

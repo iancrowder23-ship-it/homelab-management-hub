@@ -3,13 +3,14 @@
 import re
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from .. import logos
 from ..audit import audit
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..deps import get_current_user, require_role
 from ..models import Bookmark, Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
 from .hub_metrics import firing_alerts
@@ -68,6 +69,7 @@ def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None
         "name": s.name,
         "slug": s.slug,
         "icon": s.icon,
+        "icon_auto": s.icon_auto,
         "url": s.url,
         "links": s.links or [],
         "description": s.description,
@@ -290,7 +292,9 @@ class DependencyIn(BaseModel):
 class ServiceIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     group_id: int | None = None
-    icon: str | None = None
+    icon: str | None = Field(default=None, max_length=512)
+    # True: the hub detects the logo (app/logos.py). Left out, it's on when no icon is given.
+    icon_auto: bool | None = None
     # Older clients send one URL; it becomes the only link. With links, url is ignored and set
     # to the first link's URL.
     url: str | None = None
@@ -314,9 +318,12 @@ class ServiceIn(BaseModel):
 
 
 def _apply(db: Session, s: Service, body: ServiceIn) -> None:
-    data = body.model_dump(exclude={"proxmox", "links", "url", "ports", "commands", "dependencies"})
+    previous_icon = s.icon
+    data = body.model_dump(exclude={"proxmox", "links", "url", "ports", "commands", "dependencies", "icon", "icon_auto"})
     for k, v in data.items():
         setattr(s, k, v)
+    s.icon = (body.icon or "").strip() or None
+    s.icon_auto = body.icon_auto if body.icon_auto is not None else not s.icon
     s.mac = body.mac.upper().replace("-", ":") if body.mac else None
     s.wol_broadcast = (body.wol_broadcast or "").strip() or None
     if body.links is not None:
@@ -339,6 +346,22 @@ def _apply(db: Session, s: Service, body: ServiceIn) -> None:
     s.proxmox_node = p.node if p else None
     s.proxmox_kind = p.kind if p else None
     s.proxmox_vmid = p.vmid if p else None
+    if s.icon_auto:
+        found = logos.detect_local(**logos.service_hints(s))
+        # Nothing known by name: keep a logo found earlier (such as the site's own favicon).
+        s.icon = found.icon or s.icon or previous_icon
+
+
+def probe_logo_later(service_id: int) -> None:
+    """After saving: if no logo was found offline, ask the service itself (page title, favicon)."""
+    with SessionLocal() as db:
+        s = db.get(Service, service_id)
+        if not s or not s.icon_auto or s.icon:
+            return
+        found = logos.detect_for_service(db, s, allow_probe=True)
+        if found.icon:
+            s.icon = found.icon
+            db.commit()
 
 
 def _set_dependencies(db: Session, s: Service, deps: list[DependencyIn]) -> None:
@@ -381,7 +404,8 @@ def get_service(key: str, db: Session = Depends(get_db), _: User = Depends(get_c
 
 
 @router.post("/services", status_code=201)
-def create_service(body: ServiceIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+def create_service(body: ServiceIn, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db),
+                   user: User = Depends(require_role("editor"))):
     pos = (db.scalar(select(func.max(Service.position)).where(Service.group_id == body.group_id)) or 0) + 1
     s = Service(slug=_slugify(db, body.name), position=pos, created_by=user.id)
     _apply(db, s, body)
@@ -390,12 +414,15 @@ def create_service(body: ServiceIn, request: Request, db: Session = Depends(get_
     _set_dependencies(db, s, body.dependencies)
     db.commit()
     audit(db, user, "service.create", s.slug, request=request, service_id=s.id)
+    if s.icon_auto and not s.icon:
+        tasks.add_task(probe_logo_later, s.id)
     return service_out(_get_service(db, str(s.id)), full=True, by_id=all_services(db))
 
 
 @router.put("/services/{service_id}")
 def update_service(
-    service_id: int, body: ServiceIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))
+    service_id: int, body: ServiceIn, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db),
+    user: User = Depends(require_role("editor")),
 ):
     s = _get_service(db, str(service_id))
     if body.name != s.name:
@@ -404,6 +431,8 @@ def update_service(
     _set_dependencies(db, s, body.dependencies)
     db.commit()
     audit(db, user, "service.update", s.slug, request=request, service_id=s.id)
+    if s.icon_auto and not s.icon:
+        tasks.add_task(probe_logo_later, s.id)
     return service_out(_get_service(db, str(s.id)), full=True, by_id=all_services(db))
 
 
