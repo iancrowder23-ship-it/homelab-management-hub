@@ -59,6 +59,8 @@ export default function ServiceForm({ service, groups, defaultGroupId, onSaved, 
     version: service?.version ?? "",
     last_updated_on: service?.last_updated_on ?? "",
     update_notes: service?.update_notes ?? "",
+    mac: service?.mac ?? "",
+    wol_broadcast: service?.wol_broadcast ?? "",
   });
   const [links, setLinks] = useState<ServiceLink[]>(service?.links?.length ? service.links : service?.url ? [{ label: "Web UI", url: service.url, icon: null }] : []);
   const [ports, setPorts] = useState<ServicePort[]>(service?.ports ?? []);
@@ -97,6 +99,8 @@ export default function ServiceForm({ service, groups, defaultGroupId, onSaved, 
       version: form.version || null,
       last_updated_on: form.last_updated_on || null,
       update_notes: form.update_notes || null,
+      mac: form.mac.trim() || null,
+      wol_broadcast: form.wol_broadcast.trim() || null,
       tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean),
       links: links.filter((l) => l.url.trim()).map((l) => ({ ...l, label: l.label.trim() || "Link", url: l.url.trim() })),
       ports: ports.filter((p) => p.port),
@@ -155,6 +159,16 @@ export default function ServiceForm({ service, groups, defaultGroupId, onSaved, 
         <div className="section-title full">Connection</div>
         <label className="field">Host<input value={form.host} onChange={(e) => set("host", e.target.value)} placeholder="sonarr.lan" /></label>
         <label className="field">IP<input value={form.ip} onChange={(e) => set("ip", e.target.value)} placeholder="10.0.0.20" /></label>
+        <label className="field">
+          MAC address
+          <input value={form.mac} onChange={(e) => set("mac", e.target.value)} placeholder="AA:BB:CC:DD:EE:FF" maxLength={17} />
+          <span className="field-help">For Wake-on-LAN (optional)</span>
+        </label>
+        <label className="field">
+          Wake-on-LAN broadcast
+          <input value={form.wol_broadcast} onChange={(e) => set("wol_broadcast", e.target.value)} placeholder="192.168.1.255" />
+          <span className="field-help">Your LAN's broadcast address; blank sends to 255.255.255.255</span>
+        </label>
         <div className="field">
           Ports
           <Rows rows={ports} setRows={setPorts} blank={{ port: 0, protocol: "tcp", label: "" }} addLabel="Add port"

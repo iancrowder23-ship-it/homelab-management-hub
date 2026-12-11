@@ -96,6 +96,13 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
   const { prefs, savePrefs } = useAuth();
   const [mode, setMode] = useState<"blank" | "template">("blank");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The Services page only has the summary of a service; load the full record so saving the
+  // form doesn't blank fields it didn't have (notes, ports, commands, owner, MAC...).
+  const [full, setFull] = useState<Service | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    if (service) api.get<Service>(`/services/${service.id}`).then(setFull).catch((e) => setLoadError(errMsg(e)));
+  }, [service]);
 
   const remove = async () => {
     if (!service) return;
@@ -117,7 +124,8 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
       {mode === "template" && !service ? (
         <FromTemplate groups={groups} defaultGroupId={defaultGroupId} onCancel={onClose} onCreated={(s) => onSaved(s, { fromTemplate: true })} />
       ) : (
-        <ServiceForm service={service} groups={groups} defaultGroupId={defaultGroupId} onSaved={(s) => onSaved(s)} onCancel={onClose} />
+        service && !full ? <div className={loadError ? "error-text" : "subtle"}>{loadError ?? "Loading…"}</div>
+          : <ServiceForm service={full ?? undefined} groups={groups} defaultGroupId={defaultGroupId} onSaved={(s) => onSaved(s)} onCancel={onClose} />
       )}
       {service && (
         <div className="row" style={{ marginTop: 12 }}>

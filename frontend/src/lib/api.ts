@@ -80,6 +80,9 @@ export interface Preferences {
   services_view?: "grid" | "list" | null;
   services_sort?: "manual" | "name" | "status" | null;
   hide_header_widgets?: boolean | null;
+  /** Per-user layout: services hidden for this user, and their own group order. */
+  hidden_services?: number[] | null;
+  group_order?: number[] | null;
 }
 
 export interface AuthStatus {
@@ -192,6 +195,8 @@ export interface Service {
   dependencies: ServiceDependency[];
   monitors: MonitorBrief[];
   widgets: WidgetT[];
+  /** For Wake-on-LAN. */
+  mac: string | null;
   // Only from GET /services/:key (the full record):
   notes?: string | null;
   ports?: ServicePort[];
@@ -204,6 +209,7 @@ export interface Service {
   dependents?: { id: number; name: string; slug: string; kind: DependencyKind }[];
   grafana?: ServiceGrafana | Record<string, never>;
   grafana_alerts?: GrafanaAlert[];
+  wol_broadcast?: string | null;
   updated_at?: string;
   created_at?: string;
 }
@@ -586,3 +592,72 @@ export interface AuditEntry {
 /** `/proxmox/:conn/:node/:kind/:vmid`, the guest page. */
 export const guestPath = (l: { connection_id: number; node: string; kind: string; vmid: number }) =>
   `/proxmox/${l.connection_id}/${encodeURIComponent(l.node)}/${l.kind}/${l.vmid}`;
+
+// --- Phase 5 add-ons ---------------------------------------------------------------
+
+export interface InventoryRow {
+  id: number;
+  name: string;
+  slug: string;
+  icon: string | null;
+  group: string | null;
+  host: string | null;
+  ip: string | null;
+  ports: ServicePort[];
+  mac: string | null;
+  url: string | null;
+  proxmox: ProxmoxLink | null;
+  status: "up" | "down" | "warn" | "unknown" | null;
+  shared_with: string[];
+  port_clashes: { port: number; protocol: string; service: string }[];
+  mac_clash: string[];
+}
+
+export interface Inventory {
+  services: InventoryRow[];
+  summary: { services: number; with_address: number; addresses: number; port_clashes: number };
+}
+
+export interface FillSuggestion { service_id: number; name: string; field: "ip" | "mac"; value: string; source: string }
+
+export interface CertificateRow {
+  monitor_id: number;
+  name: string;
+  type: "tls" | "domain";
+  target: string;
+  status: "up" | "down" | "warn" | "unknown";
+  enabled: boolean;
+  message: string | null;
+  last_checked: string | null;
+  expires_on: string | null;
+  days_left: number | null;
+  warn_days: number | null;
+  service: { name: string; slug: string } | null;
+}
+
+export interface Container { id: string; name: string; image: string | null; state: string | null; status: string | null; ports: string[] }
+
+export interface ContainerSource { widget_id: number; type: string; title: string | null; containers: Container[]; error: string | null }
+
+export interface DocVersion { id: number; title: string; created_at: string; author: string | null; length: number; content?: string }
+
+export interface Attachment { id: number; doc_id: number; filename: string; content_type: string; size: number; created_at: string }
+
+export interface Passkey { id: number; name: string; created_at: string; last_used_at: string | null }
+
+export interface Schedule { frequency: "daily" | "weekly"; hour: number; weekday: number; timezone: string }
+
+export interface Automation {
+  id: number;
+  name: string;
+  kind: "guest_backup" | "monitor_webhook";
+  enabled: boolean;
+  config: Record<string, unknown>;
+  schedule: Schedule | Record<string, never>;
+  headers_set: string[];
+  last_run_at: string | null;
+  last_ok: boolean | null;
+  last_message: string | null;
+  next_run_at: string | null;
+  created_at: string;
+}

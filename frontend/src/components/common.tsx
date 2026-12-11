@@ -49,10 +49,23 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   );
 }
 
+/** `[[Service]]` and `[[Service/Doc]]` become links to /go/doc (outside code spans and blocks). */
+export function wikiLinks(md: string): string {
+  return md.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => i % 2 ? part : part.replace(
+    /\[\[([^\[\]\n|]+?)(?:\|([^\[\]\n]+?))?\]\]/g,
+    (_m, target: string, label?: string) => `[${(label ?? target).trim()}](/go/doc?to=${encodeURIComponent(target.trim())})`,
+  )).join("");
+}
+
 export function Markdown({ children }: { children: string }) {
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        // In-app links stay in the app; everything else opens in a new tab.
+        a: ({ href, children: text }) => href?.startsWith("/") && !href.startsWith("//")
+          ? <Link to={href}>{text}</Link>
+          : <a href={href} target="_blank" rel="noopener noreferrer">{text}</a>,
+      }}>{wikiLinks(children)}</ReactMarkdown>
     </div>
   );
 }

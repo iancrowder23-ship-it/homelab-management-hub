@@ -10,6 +10,7 @@ from .keys import finish_pending_rotation
 from .monitoring import MonitorRunner
 from .routers import (
     auth,
+    automations,
     backup,
     bookmarks,
     docs,
@@ -17,7 +18,9 @@ from .routers import (
     hub_metrics,
     integrations,
     monitors,
+    network,
     notifications,
+    passkeys,
     proxmox,
     services,
     settings as settings_router,
@@ -62,7 +65,7 @@ def health():
 
 
 for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
-               integrations, hub_metrics, bookmarks, transfer):
+               integrations, hub_metrics, bookmarks, transfer, network, passkeys, automations):
     app.include_router(module.router, prefix="/api")
 # Grafana through the hub, at /grafana/ (not under /api).
 app.include_router(grafana_proxy.router)

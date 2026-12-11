@@ -25,7 +25,7 @@ export interface PaletteAction {
   to?: string;
 }
 
-export type Verb = "start" | "shutdown" | "reboot" | "stop" | "console" | "run" | "check" | "maintenance" | "copy";
+export type Verb = "start" | "shutdown" | "reboot" | "stop" | "console" | "run" | "check" | "maintenance" | "copy" | "wake";
 
 /** Words people type, and the verb they mean. "restart plex" → reboot. */
 const ALIASES: Record<string, Verb> = {
@@ -38,6 +38,7 @@ const ALIASES: Record<string, Verb> = {
   check: "check",
   maintenance: "maintenance", maint: "maintenance", silence: "maintenance",
   copy: "copy", password: "copy",
+  wake: "wake", wol: "wake",
 };
 
 /** Splits "restart plex" into ("reboot", "plex"). No verb: (null, the whole query). */
@@ -86,6 +87,12 @@ export function serviceActions(s: Service, user: User | null): PaletteAction[] {
         const down = r.filter((m) => m.status !== "up").length;
         return down ? `${s.name}: ${down} of ${r.length} not up` : `${s.name}: all ${r.length} up`;
       },
+    });
+  }
+  if (s.mac) {
+    out.push({
+      verb: "wake", title: `Wake ${s.name}`, subtitle: `Wake-on-LAN to ${s.mac}`,
+      run: async () => { const r = await api.post<{ sent_to: string[] }>(`/services/${s.id}/wake`); return `Wake packet sent to ${r.sent_to.join(" and ")}`; },
     });
   }
   out.push(s.maintenance

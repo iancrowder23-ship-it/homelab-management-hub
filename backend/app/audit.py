@@ -25,6 +25,11 @@ SECURITY_EVENTS = {
     "backup.scheduled_failed": "Scheduled hub backup failed",
     "backup.file_download": "Stored hub backup downloaded",
     "auth.sessions_revoked": "Signed out everywhere else",
+    "auth.passkey_added": "Passkey added",
+    "auth.passkey_removed": "Passkey removed",
+    "automation.create": "Automation created",
+    "automation.update": "Automation changed",
+    "automation.delete": "Automation deleted",
 }
 # ... and to channels subscribed to "proxmox".
 PROXMOX_EVENTS = {

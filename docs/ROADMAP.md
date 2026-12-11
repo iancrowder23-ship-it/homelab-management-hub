@@ -418,11 +418,8 @@ memory, so a restart drops pending ones. The only migration is `0005_finishing`.
 
 **Goal:** features that make the hub worth switching to.
 
-**Order (Decided, 2026-12-11):** everything below, in four batches:
-1. Switching: import from Homepage, export, bookmarks. **Shipped.**
-2. Ops pages: network inventory, certificates and domains, dependency map, Wake-on-LAN.
-3. Viewers and phones: status board, installable app (PWA), per-user layouts.
-4. The rest: docs upgrades, passkeys, Docker containers, webhooks and automations.
+**Order (Decided, 2026-12-11):** everything below. Batch 1 (switching: import, export,
+bookmarks) shipped first; then, at Ian's request, everything else shipped together in one PR.
 
 Notes on batch 1: the export uses Homepage's own format, so one format serves both
 directions and an export re-imports cleanly. Import never overwrites; existing groups are
@@ -435,29 +432,29 @@ reused and existing services and bookmarks skipped.
 - [x] **Export:** services and groups as YAML, without secrets.
 - [x] **Bookmarks:** quick links that aren't services, grouped like Homepage's bookmarks, shown on
   the Services page and in search.
-- **Network inventory:** one table of every service's host, IP and ports.
+- [x] **Network inventory:** one table of every service's host, IP and ports.
   - Duplicate IPs and port clashes are flagged.
   - It can optionally be filled from Proxmox guest configs and the UniFi widget's clients.
-- **Certificates and domains:** every TLS and domain monitor on one page, sorted by days left.
-- **Status board for viewers:** a full-screen, read-only page with big up/down tiles, for family
+- [x] **Certificates and domains:** every TLS and domain monitor on one page, sorted by days left.
+- [x] **Status board for viewers:** a full-screen, read-only page with big up/down tiles, for family
   or a wall tablet. Only signed-in users can see it; there's still no public access.
-- **Dependency map:** the Phase 2 dependencies drawn as a graph, coloured by status.
-- **Wake-on-LAN:** a MAC address on a service or host and a "Wake" button (editor, audited).
-- **Docs upgrades:**
+- [x] **Dependency map:** the Phase 2 dependencies drawn as a graph, coloured by status.
+- [x] **Wake-on-LAN:** a MAC address on a service or host and a "Wake" button (editor, audited).
+- [x] **Docs upgrades:**
   - version history with a diff view, and restoring an old version
   - `[[Service/Doc]]` links between docs
   - file attachments (compose files, configs), stored in the database, size-limited
   - print styles
-- **Per-user layouts:** each user can hide services and reorder groups for themselves, on top of
+- [x] **Per-user layouts:** each user can hide services and reorder groups for themselves, on top of
   the shared layout. This is the old "per-user dashboards" roadmap item.
-- **Installable app (PWA):** a manifest and icons so phones can "Add to Home Screen" and the hub
+- [x] **Installable app (PWA):** a manifest and icons so phones can "Add to Home Screen" and the hub
   opens full-screen.
-- **Passkeys:** add a passkey (WebAuthn) as a faster second step. **TOTP stays required** on
+- [x] **Passkeys:** add a passkey (WebAuthn) as a faster second step. **TOTP stays required** on
   every account, so the 2FA rule doesn't change; a passkey is an extra option on top.
-- **Docker containers:** a widget and a site section listing containers and their state through
+- [x] **Docker containers:** a widget and a site section listing containers and their state through
   Portainer's or a Docker host's API (TLS or a socket proxy on that host). The hub never mounts
   its own Docker socket.
-- **Webhooks and automations** (from the old roadmap): "when a monitor goes down, call this URL";
+- [x] **Webhooks and automations** (from the old roadmap): "when a monitor goes down, call this URL";
   "every night, back up this guest". Kept small and audited.
 
 ---

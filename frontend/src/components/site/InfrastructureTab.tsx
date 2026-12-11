@@ -4,6 +4,7 @@ import { Copy, Server } from "lucide-react";
 import { servicePath, type Service } from "../../lib/api";
 import { Empty } from "../common";
 import GuestPanel from "../GuestPanel";
+import Containers from "../Containers";
 import Snapshots from "../Snapshots";
 import { GuestBackups } from "../ProxmoxViews";
 import { copyText } from "../VaultPanel";
@@ -23,7 +24,7 @@ const KIND_LABEL = { runs_on: "Runs on", depends_on: "Depends on" } as const;
 export default function InfrastructureTab({ service, editor }: { service: Service; editor: boolean }) {
   const [flash, setFlash] = useState(false);
   const copied = () => { setFlash(true); setTimeout(() => setFlash(false), 1400); };
-  const hasConnection = service.host || service.ip || (service.ports?.length ?? 0) > 0 || (service.commands?.length ?? 0) > 0;
+  const hasConnection = service.host || service.ip || service.mac || (service.ports?.length ?? 0) > 0 || (service.commands?.length ?? 0) > 0;
   const deps = service.dependencies;
   const dependents = service.dependents ?? [];
 
@@ -44,6 +45,7 @@ export default function InfrastructureTab({ service, editor }: { service: Servic
             </Empty>
           </div>
         )}
+        {service.widgets.some((w) => w.type === "docker" || w.type === "portainer_containers") && <Containers serviceId={service.id} />}
       </div>
       <div>
         <div className="glass panel">
@@ -52,6 +54,7 @@ export default function InfrastructureTab({ service, editor }: { service: Servic
           <div className="stack" style={{ gap: 10 }}>
             {service.host && <div><div className="faint" style={{ fontSize: 12 }}>Host</div><CopyLine value={service.host} onCopied={copied} /></div>}
             {service.ip && <div><div className="faint" style={{ fontSize: 12 }}>IP</div><CopyLine value={service.ip} onCopied={copied} /></div>}
+            {service.mac && <div><div className="faint" style={{ fontSize: 12 }}>MAC (Wake-on-LAN)</div><CopyLine value={service.mac} onCopied={copied} /></div>}
             {(service.ports?.length ?? 0) > 0 && (
               <div>
                 <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>Ports</div>

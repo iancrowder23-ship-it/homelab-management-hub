@@ -430,6 +430,37 @@ DEFS: list[WidgetDef] = [
     ),
     # --- infrastructure ----------------------------------------------------------
     WidgetDef(
+        "docker", "Docker containers", "infrastructure", icon="docker",
+        description="Containers on a Docker host, through a socket proxy (for example tecnativa/docker-socket-proxy "
+                    "with CONTAINERS=1) or the Docker API over TLS. The hub never mounts its own socket. Linked to a "
+                    "service, its containers are also listed on the Infrastructure tab.",
+        fields=[FieldDef("url", "Docker API URL", kind="url", placeholder="http://docker-host:2375"),
+                FieldDef("filter", "Only containers named", required=False, placeholder="sonarr, radarr (blank = all)",
+                         help="Comma-separated parts of container names; used by the site's container list"),
+                INSECURE],
+        requests={"containers": "/containers/json?all=1"},
+        stats=[
+            Stat("Running", "containers", "count_where:State=running"),
+            Stat("Stopped", "containers", "count_where:State=exited"),
+            Stat("Total", "containers", "count"),
+        ],
+    ),
+    WidgetDef(
+        "portainer_containers", "Portainer containers", "infrastructure", icon="portainer",
+        description="Containers in one Portainer environment. Linked to a service, they are also listed on its "
+                    "Infrastructure tab.",
+        fields=[URL, api_key("Access token"), FieldDef("endpoint", "Environment ID", required=False, placeholder="1"),
+                FieldDef("filter", "Only containers named", required=False, placeholder="sonarr, radarr (blank = all)"),
+                INSECURE],
+        auth={"type": "header", "name": "X-API-Key", "field": "key"}, defaults={"endpoint": "1"},
+        requests={"containers": "/api/endpoints/{endpoint}/docker/containers/json?all=1"},
+        stats=[
+            Stat("Running", "containers", "count_where:State=running"),
+            Stat("Stopped", "containers", "count_where:State=exited"),
+            Stat("Total", "containers", "count"),
+        ],
+    ),
+    WidgetDef(
         "portainer", "Portainer", "infrastructure", icon="portainer",
         description="Shows the first Portainer environment.",
         fields=[URL, api_key("Access token"), INSECURE],

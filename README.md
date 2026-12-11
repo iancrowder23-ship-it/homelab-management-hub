@@ -266,12 +266,23 @@ notification channels that subscribe to *Grafana alerts*.
 - **Vault page** (editors and admins): every credential across services in one list, filtered
   by text, type and service, plus **shared** items that belong to no service (Wi-Fi, router,
   ISP, domain registrar).
+- **Network** page: an inventory of every service's IP, ports and MAC with duplicate addresses
+  and port clashes flagged (and filled in from Proxmox and UniFi on request), every
+  certificate and domain sorted by days left, and a dependency map. A service with a MAC gets
+  a **Wake** button (Wake-on-LAN).
+- **Docs extras:** version history with diff and restore, `[[Service/Doc]]` links, file
+  attachments (compose files, configs) and print styles.
+- **Status board** (`/board`): full-screen up/down tiles for a wall tablet. The hub is also an
+  installable app on phones (Add to Home Screen), and each user can hide services and reorder
+  groups for themselves (**Customize my view**).
+- **Automations** (admin): call a URL when a monitor goes down or recovers, or back up a
+  Proxmox guest every night. Every run is audited.
 - **Widgets**: built-in integrations for Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr,
   Overseerr/Jellyseerr, Jellyfin, Emby, Plex, Tautulli, Immich, SABnzbd, Pi-hole v6, AdGuard
   Home, Nginx Proxy Manager, Portainer, Home Assistant, Speedtest Tracker, qBittorrent,
   Transmission, UniFi Network, Traefik, Gluetun, Uptime Kuma, Healthchecks, Prometheus,
   Glances, Scrutiny, changedetection.io, Proxmox Backup Server, TrueNAS, Nextcloud,
-  Syncthing, Paperless-ngx, Frigate, Miniflux, plus Proxmox and
+  Syncthing, Paperless-ngx, Frigate, Miniflux, Docker and Portainer containers, plus Proxmox and
   monitor summaries, clock, web search, markdown and iframe. **Custom API** turns any JSON
   endpoint into a widget: give the URL and a list of `{"label", "path", "fn", "fmt"}`
   (paths support `*` wildcards and negative indexes; functions include `count`, `sum`, `avg`,
@@ -297,9 +308,10 @@ notification channels that subscribe to *Grafana alerts*.
   `sudo chown 10001` that folder, and run `docker compose up -d`. A failed backup sends a
   security notification.
 - **Settings** has a list of sections on the left (Appearance, Account, Users, Proxmox,
-  Integrations, Notifications, Import & export, Backup, Audit log). The audit log filters by user, action and
+  Integrations, Notifications, Automations, Import & export, Backup, Audit log). The audit log filters by user, action and
   date, pages through older entries and exports CSV. Under Account you see your recent
-  sign-ins and can **sign out everywhere else**.
+  sign-ins, can **sign out everywhere else**, and can add **passkeys** to use instead of the
+  TOTP code (TOTP stays required; passkeys need HTTPS).
 - **Roles**: viewer (services, docs, status) · editor (+ edit, vault, power actions) ·
   admin (+ users, Proxmox connections, consoles, appearance, audit log).
 - **Phones**: Services, Status and search work on mobile; Proxmox and settings are

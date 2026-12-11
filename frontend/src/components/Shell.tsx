@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { Activity, KeyRound, LayoutGrid, LineChart, LogOut, Search, Server, Settings } from "lucide-react";
+import { Activity, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
 import { canEdit, servicePath, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
@@ -57,6 +57,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         {link("/status", <Activity />, "Status")}
         {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
         {link("/proxmox", <Server />, "Proxmox")}
+        {link("/network", <Network />, "Network")}
         {embed.connected && link("/metrics", <LineChart />, "Metrics")}
 
         {pinned.length > 0 && (

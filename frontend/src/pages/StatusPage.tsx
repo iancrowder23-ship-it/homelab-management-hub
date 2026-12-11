@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Maximize2 } from "lucide-react";
 import { Activity, Pencil, Play, Plus } from "lucide-react";
 import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { timeAgo } from "../lib/format";
@@ -35,6 +36,7 @@ export default function StatusPage() {
         <span className="pill"><Dot status="warn" /> {counts.warn}</span>
         <span className="pill"><Dot status="down" /> {counts.down}</span>
         <div className="grow" />
+        <Link to="/board" className="btn" title="Full-screen board with big tiles, for a wall tablet"><Maximize2 /> Status board</Link>
         {editor && <button className="desktop-only" onClick={() => setModal({})}><Plus /> Add monitor</button>}
       </div>
 

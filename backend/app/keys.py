@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import crypto
 from .config import settings
 from .db import SessionLocal
-from .models import Integration, NotificationChannel, ProxmoxConnection, User, VaultItem, Widget
+from .models import Automation, Integration, NotificationChannel, ProxmoxConnection, User, VaultItem, Widget
 
 log = logging.getLogger("hub.keys")
 
@@ -39,6 +39,7 @@ ENCRYPTED_COLUMNS = [
     (ProxmoxConnection, "secret_enc", "proxmox"),
     (NotificationChannel, "secret_config_enc", "notification"),
     (Integration, "secret_config_enc", "integration"),
+    (Automation, "secret_config_enc", "automation"),
 ]
 
 

@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     func,
@@ -114,6 +115,10 @@ class Service(Base):
     # Grafana dashboard for the Metrics tab (Phase 3): {"dashboard_uid", "dashboard_title",
     # "vars": {"instance": "{{ip}}:9100"}}. Empty when none is linked.
     grafana: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Wake-on-LAN (Phase 5): the machine's MAC address, and where to send the magic packet
+    # (a broadcast address such as 192.168.1.255; 255.255.255.255 when empty).
+    mac: Mapped[str | None] = mapped_column(String(17))
+    wol_broadcast: Mapped[str | None] = mapped_column(String(255))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -143,6 +148,49 @@ class ServiceDependency(Base):
     service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True)
     depends_on_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), primary_key=True, index=True)
     kind: Mapped[str] = mapped_column(String(16), default="depends_on", server_default="depends_on")  # runs_on | depends_on
+
+
+class Passkey(Base):
+    """A WebAuthn credential: an alternative to the TOTP code at sign-in (TOTP stays required)."""
+
+    __tablename__ = "passkeys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    credential_id: Mapped[str] = mapped_column(String(1024), unique=True)  # base64url
+    public_key: Mapped[str] = mapped_column(Text)  # base64url COSE key; public, so not encrypted
+    sign_count: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    transports: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Automation(Base):
+    """A small, audited automation (Phase 5). ``kind``:
+
+    guest_backup     on a schedule, vzdump a Proxmox guest. config {connection_id, node, kind,
+                     vmid, storage, mode}; schedule {frequency, hour, weekday, timezone}
+    monitor_webhook  when a monitor alerts (down/warn/recovered), POST JSON to a URL.
+                     config {url, service_id?, monitor_id?, events: [...]};
+                     secret {headers} (purpose "automation")
+    """
+
+    __tablename__ = "automations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    schedule: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    secret_config_enc: Mapped[str | None] = mapped_column(Text)
+    since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # schedule (re)set at
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_message: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Bookmark(Base):
@@ -176,6 +224,35 @@ class Doc(Base):
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     service: Mapped[Service] = relationship(back_populates="docs")
+
+
+class DocVersion(Base):
+    """A doc as it was before an edit (Phase 5). The newest 50 per doc are kept."""
+
+    __tablename__ = "doc_versions"
+    __table_args__ = (Index("ix_doc_versions_doc", "doc_id", "id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("docs.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class DocAttachment(Base):
+    """A file attached to a doc (compose file, config...), stored in the database."""
+
+    __tablename__ = "doc_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("docs.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(128), default="application/octet-stream")
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class VaultItem(Base):

@@ -19,7 +19,7 @@ from ..crypto import decrypt_str, encrypt_str, recovery_key
 from ..db import get_db
 from ..deps import client_ip, get_current_user, get_session
 from ..keys import rotate_vault_key
-from ..models import AuditLog, ServiceGroup, User, Widget
+from ..models import AuditLog, Passkey, ServiceGroup, User, Widget
 from ..notify import Event, dispatch
 from ..security import (
     DUMMY_HASH,
@@ -155,7 +155,9 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid username or password")
     stage = "mfa" if user.totp_enabled else "enroll"
     _set_session(request, response, user, stage)
-    return {"next": "totp" if stage == "mfa" else "enroll"}
+    # A passkey can stand in for the code once 2FA is set up (routers/passkeys.py).
+    passkey = stage == "mfa" and db.scalar(select(Passkey.id).where(Passkey.user_id == user.id).limit(1)) is not None
+    return {"next": "totp" if stage == "mfa" else "enroll", "passkey": passkey}
 
 
 @router.post("/login/totp")
