@@ -15,7 +15,9 @@ export function GrafanaProvider({ children }: { children: ReactNode }) {
   const reload = useCallback(async () => {
     setEmbed(await api.get<GrafanaEmbed>("/integrations/grafana/embed"));
   }, []);
-  useEffect(() => { reload().catch(() => {}); }, [reload]);
+  useEffect(() => {
+    reload().catch(() => {});
+  }, [reload]);
   return <Ctx.Provider value={{ embed, reload }}>{children}</Ctx.Provider>;
 }
 
@@ -28,9 +30,18 @@ export type Range = (typeof RANGES)[number];
 export function serviceValues(s?: Pick<Service, "ip" | "host" | "slug" | "name" | "proxmox"> | null): Record<string, string> {
   if (!s) return {};
   const v: Record<string, string | number | null | undefined> = {
-    ip: s.ip, host: s.host || s.ip, slug: s.slug, name: s.name, vmid: s.proxmox?.vmid, node: s.proxmox?.node,
+    ip: s.ip,
+    host: s.host || s.ip,
+    slug: s.slug,
+    name: s.name,
+    vmid: s.proxmox?.vmid,
+    node: s.proxmox?.node,
   };
-  return Object.fromEntries(Object.entries(v).filter(([, x]) => x != null && x !== "").map(([k, x]) => [k, String(x)]));
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, x]) => x != null && x !== "")
+      .map(([k, x]) => [k, String(x)]),
+  );
 }
 
 /** Fill `{{ip}}`-style placeholders; unknown ones are left as they are. */

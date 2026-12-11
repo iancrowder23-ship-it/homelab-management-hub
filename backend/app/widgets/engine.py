@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import Any
 from urllib.parse import quote
@@ -214,10 +215,8 @@ async def run_api_widget(defn: WidgetDef, cfg: dict) -> list[dict]:
                 raise WidgetError(f"{path or url} did not return JSON") from exc
         if auth.get("type") == "pihole6":
             # Free the session slot again; Pi-hole limits concurrent sessions.
-            try:
+            with contextlib.suppress(httpx.HTTPError):
                 await client.delete(f"{base}/api/auth", headers=auth_headers)
-            except httpx.HTTPError:
-                pass
 
     return [{"label": s.label, "value": compute(s, results), "fmt": s.fmt} for s in stats]
 

@@ -14,6 +14,7 @@ row for the Settings page.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -159,9 +160,7 @@ def _matches(a: Automation, event: Event, monitor_id: int, service_id: int | Non
         return False
     if cfg.get("monitor_id") and int(cfg["monitor_id"]) != monitor_id:
         return False
-    if cfg.get("service_id") and int(cfg["service_id"]) != service_id:
-        return False
-    return True
+    return not (cfg.get("service_id") and int(cfg["service_id"]) != service_id)
 
 
 def _fire(monitor_id: int, service_id: int | None, event: Event) -> None:
@@ -176,10 +175,8 @@ def _fire(monitor_id: int, service_id: int | None, event: Event) -> None:
 
 def on_monitor_alert(monitor_id: int, service_id: int | None, event: Event) -> None:
     """Called with every monitor alert event; the webhooks run in the background."""
-    try:
+    with contextlib.suppress(RuntimeError):  # pool shut down during exit
         _pool.submit(_fire, monitor_id, service_id, event)
-    except RuntimeError:  # pool shut down during exit
-        pass
 
 
 def test_webhook(automation_id: int, user=None) -> tuple[bool, str]:

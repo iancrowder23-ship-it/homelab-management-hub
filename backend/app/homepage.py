@@ -63,7 +63,9 @@ WIDGETS: dict[str, WidgetMap] = {
     "transmission": WidgetMap("transmission", {"rpcUrl": "rpc_path"}),
     "unifi_console": WidgetMap("unifi", {"site": "site"}),
     "uptimekuma": WidgetMap("uptimekuma", {"slug": "slug"}),
-    "glances": WidgetMap("glances", {"version": "api_version"}, note="the hub's Glances widget shows the quick-look summary; Homepage's metric option isn't used"),
+    "glances": WidgetMap(
+        "glances", {"version": "api_version"}, note="the hub's Glances widget shows the quick-look summary; Homepage's metric option isn't used"
+    ),
     "changedetectionio": WidgetMap("changedetection"),
     "proxmoxbackupserver": WidgetMap("pbs", {"username": "token_id", "password": "key"}),
     "paperlessngx": WidgetMap("paperless"),

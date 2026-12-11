@@ -7,6 +7,8 @@ import "@xterm/xterm/css/xterm.css";
 import { api, guestPath, servicePath } from "../lib/api";
 import { useServices } from "../lib/services";
 import { Breadcrumbs, type Crumb } from "../components/common";
+import { Tabs } from "../ui";
+import { usePageTitle } from "../lib/title";
 
 type State = "connecting" | "open" | "closed";
 type Mode = "display" | "serial";
@@ -40,7 +42,12 @@ export default function ConsolePage() {
     ? [{ label: "Services", to: "/services" }, { label: svc.name, to: servicePath(svc.slug) }, { label: "Console" }]
     : kind === "node"
       ? [{ label: "Proxmox", to: "/proxmox" }, { label: `${node} shell` }]
-      : [{ label: "Proxmox", to: "/proxmox" }, { label: label, to: guestPath({ connection_id: Number(conn), node: node!, kind: kind!, vmid: Number(vmid) }) }, { label: "Console" }];
+      : [
+          { label: "Proxmox", to: "/proxmox" },
+          { label: label, to: guestPath({ connection_id: Number(conn), node: node!, kind: kind!, vmid: Number(vmid) }) },
+          { label: "Console" },
+        ];
+  usePageTitle("Console", svc?.name ?? label);
   const setMode = (m: Mode) => setParams(m === "serial" ? { mode: "serial" } : {}, { replace: true });
 
   return (
@@ -50,25 +57,44 @@ export default function ConsolePage() {
         <h2>{label}</h2>
         <span className="pill">{state}</span>
         {kind === "qemu" && (
-          <div className="segmented">
-            <button className={mode === "display" ? "on" : ""} onClick={() => setMode("display")}>Display</button>
-            <button className={mode === "serial" ? "on" : ""} onClick={() => setMode("serial")}>Serial</button>
-          </div>
+          <Tabs
+            label="Console type"
+            className="inline"
+            value={mode}
+            onChange={setMode}
+            items={[
+              { id: "display", label: "Display" },
+              { id: "serial", label: "Serial" },
+            ]}
+          />
         )}
         <div className="grow" />
         {mode === "display" && state === "open" && (
-          <button onClick={() => ctlRef.current.ctrlAltDel?.()}><Keyboard /> Ctrl+Alt+Del</button>
+          <button onClick={() => ctlRef.current.ctrlAltDel?.()}>
+            <Keyboard /> Ctrl+Alt+Del
+          </button>
         )}
-        {state === "closed" && <button onClick={() => setAttempt((a) => a + 1)}><RotateCcw /> Reconnect</button>}
-        <button className="icon" title="Fullscreen" onClick={() => hostRef.current?.parentElement?.requestFullscreen()}><Maximize2 /></button>
+        {state === "closed" && (
+          <button onClick={() => setAttempt((a) => a + 1)}>
+            <RotateCcw /> Reconnect
+          </button>
+        )}
+        <button
+          className="icon"
+          aria-label="Fullscreen"
+          data-tip="Fullscreen"
+          onClick={() => hostRef.current?.parentElement?.requestFullscreen()}
+        >
+          <Maximize2 />
+        </button>
       </div>
       {error && <p className="error-text">{error}</p>}
       <div className={`console-wrap${mode === "display" ? " vnc" : ""}`}>
         {/* Keyed so switching mode gives each console a fresh element. */}
-        <div key={`${mode}-${attempt}`} ref={hostRef} style={{ height: "100%" }} />
+        <div key={`${mode}-${attempt}`} ref={hostRef} className="fill-height" />
       </div>
       {mode === "serial" && kind === "qemu" && (
-        <p className="faint" style={{ fontSize: 12 }}>The serial console needs serial0: socket on the VM and console=ttyS0 in the guest.</p>
+        <p className="faint fs-sm">The serial console needs serial0: socket on the VM and console=ttyS0 in the guest.</p>
       )}
     </div>
   );
@@ -102,7 +128,10 @@ function startVnc({ host, conn, node, kind, vmid, setState, setError, ctl }: Sta
       });
       rfb.scaleViewport = true;
       rfb.background = "transparent";
-      rfb.addEventListener("connect", () => { setState("open"); rfb?.focus(); });
+      rfb.addEventListener("connect", () => {
+        setState("open");
+        rfb?.focus();
+      });
       rfb.addEventListener("disconnect", (e) => {
         setState("closed");
         if (!(e as CustomEvent).detail?.clean) setError("The display connection closed unexpectedly. Is the VM running?");

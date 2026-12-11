@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Service } from "../../lib/api";
-import { Modal, errMsg } from "../common";
+import { errMsg } from "../common";
+import { Dialog } from "../../ui";
 
 /** A `datetime-local` value (local time, no zone) for a Date. */
 function localInput(d: Date): string {
@@ -40,13 +41,16 @@ export default function MaintenanceDialog({ service, onClose, onSaved }: { servi
   };
 
   return (
-    <Modal title={m ? `Maintenance on ${service.name}` : `Start maintenance on ${service.name}`} onClose={onClose}>
+    <Dialog title={m ? `Maintenance on ${service.name}` : `Start maintenance on ${service.name}`} onClose={onClose}>
       <div className="stack">
         <div className="subtle">
-          Monitors keep running but don't send alerts. The card shows a maintenance badge, and the start and end
-          are recorded in Activity. If it's still down when maintenance ends, you'll be alerted then.
+          Monitors keep running but don't send alerts. The card shows a maintenance badge, and the start and end are recorded in Activity.
+          If it's still down when maintenance ends, you'll be alerted then.
         </div>
-        <label className="field">Reason<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Upgrading to v5" autoFocus /></label>
+        <label className="field">
+          Reason
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Upgrading to v5" autoFocus />
+        </label>
         <label className="field">
           Ends
           <input type="datetime-local" value={until} min={localInput(new Date())} onChange={(e) => setUntil(e.target.value)} />
@@ -54,18 +58,30 @@ export default function MaintenanceDialog({ service, onClose, onSaved }: { servi
         </label>
         <div className="row">
           {PRESETS.map((p) => (
-            <button key={p.label} className="ghost" onClick={() => setUntil(localInput(new Date(Date.now() + p.hours * 3600_000)))}>{p.label}</button>
+            <button key={p.label} className="ghost" onClick={() => setUntil(localInput(new Date(Date.now() + p.hours * 3600_000)))}>
+              {p.label}
+            </button>
           ))}
-          {until && <button className="ghost" onClick={() => setUntil("")}>No end time</button>}
+          {until && (
+            <button className="ghost" onClick={() => setUntil("")}>
+              No end time
+            </button>
+          )}
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row">
-          {m && <button className="danger" disabled={busy} onClick={() => send(false)}>End maintenance</button>}
-          <div style={{ flex: 1 }} />
+          {m && (
+            <button className="danger" disabled={busy} onClick={() => send(false)}>
+              End maintenance
+            </button>
+          )}
+          <div className="grow" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy} onClick={() => send(true)}>{m ? "Save" : "Start maintenance"}</button>
+          <button className="primary" disabled={busy} onClick={() => send(true)}>
+            {m ? "Save" : "Start maintenance"}
+          </button>
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

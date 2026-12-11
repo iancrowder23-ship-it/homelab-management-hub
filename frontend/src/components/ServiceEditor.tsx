@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, type Group, type Service, type ServiceTemplate } from "../lib/api";
 import { useAuth } from "../auth";
-import { ConfirmDialog, Modal, ServiceIcon, errMsg } from "./common";
+import { ServiceIcon, errMsg } from "./common";
 import ServiceForm from "./ServiceForm";
+import { Dialog, ConfirmDialog, ErrorState, Skeleton } from "../ui";
 
 interface Props {
   service?: Service;
@@ -15,7 +16,12 @@ interface Props {
 }
 
 /** "Add service → from template": the template fills in the icon, a widget, a monitor and a runbook. */
-function FromTemplate({ groups, defaultGroupId, onCreated, onCancel }: {
+function FromTemplate({
+  groups,
+  defaultGroupId,
+  onCreated,
+  onCancel,
+}: {
   groups: Group[];
   defaultGroupId?: number | null;
   onCreated: (s: Service) => void;
@@ -25,12 +31,20 @@ function FromTemplate({ groups, defaultGroupId, onCreated, onCancel }: {
   const [picked, setPicked] = useState<ServiceTemplate | null>(null);
   const [filter, setFilter] = useState("");
   const [f, setF] = useState<{ name: string; host: string; url: string; group_id: number | null }>({
-    name: "", host: "", url: "", group_id: defaultGroupId ?? groups[0]?.id ?? null,
+    name: "",
+    host: "",
+    url: "",
+    group_id: defaultGroupId ?? groups[0]?.id ?? null,
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { api.get<ServiceTemplate[]>("/service-templates").then(setTemplates).catch((e) => setError(errMsg(e))); }, []);
+  useEffect(() => {
+    api
+      .get<ServiceTemplate[]>("/service-templates")
+      .then(setTemplates)
+      .catch((e) => setError(errMsg(e)));
+  }, []);
 
   const shown = templates.filter((t) => `${t.name} ${t.category} ${t.tags.join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
   const create = async () => {
@@ -38,9 +52,15 @@ function FromTemplate({ groups, defaultGroupId, onCreated, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      onCreated(await api.post<Service>("/services/from-template", {
-        template: picked.key, name: f.name || null, host: f.host || null, url: f.url || null, group_id: f.group_id,
-      }));
+      onCreated(
+        await api.post<Service>("/services/from-template", {
+          template: picked.key,
+          name: f.name || null,
+          host: f.host || null,
+          url: f.url || null,
+          group_id: f.group_id,
+        }),
+      );
     } catch (e) {
       setError(errMsg(e));
       setBusy(false);
@@ -54,38 +74,57 @@ function FromTemplate({ groups, defaultGroupId, onCreated, onCancel }: {
         {shown.map((t) => (
           <button key={t.key} className={picked?.key === t.key ? "on" : ""} onClick={() => setPicked(t)}>
             <ServiceIcon icon={t.icon} name={t.name} />
-            <span>{t.name}<div className="faint" style={{ fontSize: 11.5 }}>{t.description}</div></span>
+            <span>
+              {t.name}
+              <div className="faint fs-xs">{t.description}</div>
+            </span>
           </button>
         ))}
       </div>
       {picked && (
         <div className="form-grid">
-          <label className="field">Name<input value={f.name} placeholder={picked.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+          <label className="field">
+            Name
+            <input value={f.name} placeholder={picked.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          </label>
           <label className="field">
             Group
             <select value={f.group_id ?? ""} onChange={(e) => setF({ ...f, group_id: e.target.value ? Number(e.target.value) : null })}>
               <option value="">Ungrouped</option>
-              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field">
             Host or IP
             <input value={f.host} placeholder="10.0.0.20" onChange={(e) => setF({ ...f, host: e.target.value })} />
-            <span className="field-help">Uses the usual port: {picked.scheme}://host:{picked.port}</span>
+            <span className="field-help">
+              Uses the usual port: {picked.scheme}://host:{picked.port}
+            </span>
           </label>
           <label className="field">
             …or the full URL
-            <input value={f.url} placeholder={`${picked.scheme}://${f.host || "10.0.0.20"}:${picked.port}`} onChange={(e) => setF({ ...f, url: e.target.value })} />
+            <input
+              value={f.url}
+              placeholder={`${picked.scheme}://${f.host || "10.0.0.20"}:${picked.port}`}
+              onChange={(e) => setF({ ...f, url: e.target.value })}
+            />
           </label>
           <div className="field-help full">
-            Adds {picked.widget ? "a " + picked.name + " widget (add its API key afterwards), " : ""}an HTTP monitor on {picked.health_path} and a runbook doc.
+            Adds {picked.widget ? "a " + picked.name + " widget (add its API key afterwards), " : ""}an HTTP monitor on {picked.health_path}{" "}
+            and a runbook doc.
           </div>
         </div>
       )}
       {error && <div className="error-text">{error}</div>}
       <div className="row end">
         <button onClick={onCancel}>Cancel</button>
-        <button className="primary" disabled={!picked || busy} onClick={create}>Add {picked?.name ?? "service"}</button>
+        <button className="primary" disabled={!picked || busy} onClick={create}>
+          Add {picked?.name ?? "service"}
+        </button>
       </div>
     </div>
   );
@@ -101,42 +140,74 @@ export default function ServiceEditor({ service, groups, defaultGroupId, onClose
   const [full, setFull] = useState<Service | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
-    if (service) api.get<Service>(`/services/${service.id}`).then(setFull).catch((e) => setLoadError(errMsg(e)));
+    if (service)
+      api
+        .get<Service>(`/services/${service.id}`)
+        .then(setFull)
+        .catch((e) => setLoadError(errMsg(e)));
   }, [service]);
 
   const remove = async () => {
     if (!service) return;
     await api.del(`/services/${service.id}`);
-    if ((prefs.pinned ?? []).includes(service.id)) await savePrefs({ pinned: (prefs.pinned ?? []).filter((id) => id !== service.id) }).catch(() => {});
+    if ((prefs.pinned ?? []).includes(service.id))
+      await savePrefs({ pinned: (prefs.pinned ?? []).filter((id) => id !== service.id) }).catch(() => {});
     onDeleted?.();
   };
 
   return (
-    <Modal title={service ? `Edit ${service.name}` : "Add service"} onClose={onClose} wide>
+    <Dialog title={service ? `Edit ${service.name}` : "Add service"} onClose={onClose} wide>
       {!service && (
         <div className="tabs">
           <div className="segmented">
-            <button className={mode === "blank" ? "on" : ""} onClick={() => setMode("blank")}>Blank</button>
-            <button className={mode === "template" ? "on" : ""} onClick={() => setMode("template")}>From template</button>
+            <button className={mode === "blank" ? "on" : ""} onClick={() => setMode("blank")}>
+              Blank
+            </button>
+            <button className={mode === "template" ? "on" : ""} onClick={() => setMode("template")}>
+              From template
+            </button>
           </div>
         </div>
       )}
       {mode === "template" && !service ? (
-        <FromTemplate groups={groups} defaultGroupId={defaultGroupId} onCancel={onClose} onCreated={(s) => onSaved(s, { fromTemplate: true })} />
+        <FromTemplate
+          groups={groups}
+          defaultGroupId={defaultGroupId}
+          onCancel={onClose}
+          onCreated={(s) => onSaved(s, { fromTemplate: true })}
+        />
+      ) : service && !full ? (
+        loadError ? (
+          <ErrorState inline error={loadError} />
+        ) : (
+          <Skeleton lines={6} />
+        )
       ) : (
-        service && !full ? <div className={loadError ? "error-text" : "subtle"}>{loadError ?? "Loading…"}</div>
-          : <ServiceForm service={full ?? undefined} groups={groups} defaultGroupId={defaultGroupId} onSaved={(s) => onSaved(s)} onCancel={onClose} />
+        <ServiceForm
+          service={full ?? undefined}
+          groups={groups}
+          defaultGroupId={defaultGroupId}
+          onSaved={(s) => onSaved(s)}
+          onCancel={onClose}
+        />
       )}
       {service && (
-        <div className="row" style={{ marginTop: 12 }}>
-          <button className="danger" onClick={() => setConfirmDelete(true)}>Delete service</button>
+        <div className="row mt-12">
+          <button className="danger" onClick={() => setConfirmDelete(true)}>
+            Delete service
+          </button>
         </div>
       )}
       {confirmDelete && service && (
-        <ConfirmDialog title={`Delete ${service.name}?`} confirmLabel="Delete service" onClose={() => setConfirmDelete(false)} onConfirm={remove}>
+        <ConfirmDialog
+          title={`Delete ${service.name}?`}
+          confirmLabel="Delete service"
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={remove}
+        >
           Its docs, vault items, widgets and monitors are deleted too. This can't be undone.
         </ConfirmDialog>
       )}
-    </Modal>
+    </Dialog>
   );
 }

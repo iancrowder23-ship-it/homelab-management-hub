@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Group } from "../lib/api";
-import { Modal, ServiceIcon, errMsg } from "./common";
+import { ServiceIcon, errMsg } from "./common";
+import { Dialog } from "../ui";
 
 /** Add or edit a service group: name, icon, columns and whether it starts collapsed. */
 export default function GroupEditor({ group, onClose, onSaved }: { group?: Group; onClose: () => void; onSaved: () => void }) {
@@ -26,14 +27,27 @@ export default function GroupEditor({ group, onClose, onSaved }: { group?: Group
   };
 
   return (
-    <Modal title={group ? `Edit ${group.name}` : "Add group"} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); if (form.name.trim()) save(); }}>
+    <Dialog title={group ? `Edit ${group.name}` : "Add group"} onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (form.name.trim()) save();
+        }}
+      >
         <div className="form-grid">
-          <label className="field">Name<input value={form.name} onChange={(e) => set("name", e.target.value)} autoFocus maxLength={128} /></label>
+          <label className="field">
+            Name
+            <input value={form.name} onChange={(e) => set("name", e.target.value)} autoFocus maxLength={128} />
+          </label>
           <label className="field">
             Columns
             <select value={form.columns} onChange={(e) => set("columns", Number(e.target.value))}>
-              {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
+              {[2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field full">
@@ -51,10 +65,14 @@ export default function GroupEditor({ group, onClose, onSaved }: { group?: Group
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row end">
-          <button type="button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary" disabled={!form.name.trim()}>Save</button>
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={!form.name.trim()}>
+            Save
+          </button>
         </div>
       </form>
-    </Modal>
+    </Dialog>
   );
 }

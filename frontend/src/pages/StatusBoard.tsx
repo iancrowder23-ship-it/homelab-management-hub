@@ -6,6 +6,7 @@ import { useAuth } from "../auth";
 import { useTheme } from "../theme";
 import { isDegraded, useServices, worstStatus } from "../lib/services";
 import { ServiceIcon } from "../components/common";
+import { usePageTitle } from "../lib/title";
 
 const RANK = { down: 0, warn: 1, unknown: 2, up: 3, none: 4 } as const;
 type Tone = keyof typeof RANK;
@@ -30,22 +31,38 @@ export default function StatusBoard() {
   const { prefs } = useAuth();
   const { appearance } = useTheme();
   const [now, setNow] = useState(new Date());
+  usePageTitle("Status board");
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 15000);
     let lock: { release: () => Promise<void> } | null = null;
     const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } };
-    const grab = () => { if (document.visibilityState === "visible") nav.wakeLock?.request("screen").then((l) => { lock = l; }).catch(() => {}); };
+    const grab = () => {
+      if (document.visibilityState === "visible")
+        nav.wakeLock
+          ?.request("screen")
+          .then((l) => {
+            lock = l;
+          })
+          .catch(() => {});
+    };
     grab();
     document.addEventListener("visibilitychange", grab);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", grab); lock?.release().catch(() => {}); };
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", grab);
+      lock?.release().catch(() => {});
+    };
   }, []);
 
   const hidden = new Set(prefs.hidden_services ?? []);
   const services = (data?.services ?? []).filter((s) => s.show_on_dashboard && !hidden.has(s.id) && s.monitors.length > 0);
   const sorted = [...services].sort((a, b) => RANK[tone(a)] - RANK[tone(b)] || a.name.localeCompare(b.name));
   const counts = { up: 0, warn: 0, down: 0 };
-  for (const s of services) { const t = tone(s); if (t === "up" || t === "warn" || t === "down") counts[t] += 1; }
+  for (const s of services) {
+    const t = tone(s);
+    if (t === "up" || t === "warn" || t === "down") counts[t] += 1;
+  }
   const allGood = services.length > 0 && counts.down === 0 && counts.warn === 0;
 
   return (
@@ -56,10 +73,17 @@ export default function StatusBoard() {
           <div className="board-time">{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
         </div>
         <div className={`board-summary ${counts.down ? "down" : counts.warn ? "warn" : "up"}`}>
-          {!data ? "Loading…" : services.length === 0 ? "No monitored services" : allGood ? "Everything is up"
-            : [counts.down && `${counts.down} down`, counts.warn && `${counts.warn} with problems`].filter(Boolean).join(" · ")}
+          {!data
+            ? "Loading"
+            : services.length === 0
+              ? "No monitored services"
+              : allGood
+                ? "Everything is up"
+                : [counts.down && `${counts.down} down`, counts.warn && `${counts.warn} with problems`].filter(Boolean).join(" · ")}
         </div>
-        <Link to="/services" className="board-exit" title="Leave the status board"><X /></Link>
+        <Link to="/services" className="board-exit" title="Leave the status board">
+          <X />
+        </Link>
       </header>
       <div className="board-grid">
         {sorted.map((s) => {
@@ -69,7 +93,11 @@ export default function StatusBoard() {
               <ServiceIcon icon={s.icon} name={s.name} size="lg" />
               <div className="board-name">{s.name}</div>
               <div className="board-state">
-                {s.maintenance ? "Maintenance" : t === "warn" && isDegraded(s) && worstStatus(s) !== "warn" ? `Degraded: ${s.degraded_by[0]} down` : LABEL[t]}
+                {s.maintenance
+                  ? "Maintenance"
+                  : t === "warn" && isDegraded(s) && worstStatus(s) !== "warn"
+                    ? `Degraded: ${s.degraded_by[0]} down`
+                    : LABEL[t]}
               </div>
             </div>
           );

@@ -1,26 +1,62 @@
 // Thin fetch wrapper + shared types for the hub API.
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
+// Connection state for the "can't reach the hub" banner: a failed fetch, or nginx answering
+// 502-504 because the API container is down, means offline; any other answer means online.
+let offline = false;
+function setOffline(value: boolean) {
+  if (value === offline) return;
+  offline = value;
+  window.dispatchEvent(new Event(value ? "hub:offline" : "hub:online"));
+}
+
+/** Pings /api/health; true (and the banner clears) when the hub answers. */
+export async function checkConnection(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/health", { cache: "no-store" });
+    setOffline(!res.ok);
+    return res.ok;
+  } catch {
+    setOffline(true);
+    return false;
+  }
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: {
-      "X-Requested-With": "homelab-hub",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: {
+        "X-Requested-With": "homelab-hub",
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    setOffline(true);
+    throw new ApiError(0, "Can't reach the hub. Check your connection.");
+  }
+  if (res.status >= 502 && res.status <= 504) {
+    setOffline(true);
+    throw new ApiError(res.status, "The hub isn't answering right now.");
+  }
+  setOffline(false);
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const detail = data?.detail;
-    const msg = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((d: { msg: string }) => d.msg).join("; ") : res.statusText;
+    const msg =
+      typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((d: { msg: string }) => d.msg).join("; ") : res.statusText;
     if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event("hub:unauthorized"));
     throw new ApiError(res.status, msg);
   }
@@ -83,6 +119,8 @@ export interface Preferences {
   /** Per-user layout: services hidden for this user, and their own group order. */
   hidden_services?: number[] | null;
   group_order?: number[] | null;
+  /** Glass or solid panels; "auto" follows the system's reduce-transparency setting. */
+  surfaces?: "auto" | "glass" | "solid" | null;
 }
 
 export interface AuthStatus {
@@ -281,14 +319,24 @@ export interface HomepageWidgetPlan {
 export interface HomepagePlan {
   groups: { name: string; exists: boolean }[];
   services: {
-    group: string; name: string; url: string | null; icon: string | null; description: string | null; exists: boolean;
-    widgets: HomepageWidgetPlan[]; monitors: { type: string; target: string; name: string }[]; notes: string[];
+    group: string;
+    name: string;
+    url: string | null;
+    icon: string | null;
+    description: string | null;
+    exists: boolean;
+    widgets: HomepageWidgetPlan[];
+    monitors: { type: string; target: string; name: string }[];
+    notes: string[];
   }[];
   header_widgets: HomepageWidgetPlan[];
   bookmarks: { category: string; name: string; url: string; icon: string | null; exists: boolean }[];
   unmatched: { where: string; homepage_type: string; note: string | null }[];
   warnings: string[];
-  summary: Record<"groups" | "services" | "services_skipped" | "widgets" | "monitors" | "bookmarks" | "bookmarks_skipped" | "unmatched", number>;
+  summary: Record<
+    "groups" | "services" | "services_skipped" | "widgets" | "monitors" | "bookmarks" | "bookmarks_skipped" | "unmatched",
+    number
+  >;
   created?: Record<"groups" | "services" | "widgets" | "monitors" | "bookmarks", number>;
 }
 
@@ -573,7 +621,14 @@ export interface BackupSchedule {
 
 export interface BackupScheduleInfo {
   schedule: BackupSchedule;
-  state: { last_attempt_at?: string; last_ok?: boolean; last_error?: string | null; last_file?: string; last_success_at?: string; last_size?: number };
+  state: {
+    last_attempt_at?: string;
+    last_ok?: boolean;
+    last_error?: string | null;
+    last_file?: string;
+    last_success_at?: string;
+    last_size?: number;
+  };
   folder_error: string | null;
   next_run: string | null;
   files: { name: string; size: number; created_at: string }[];
@@ -618,7 +673,13 @@ export interface Inventory {
   summary: { services: number; with_address: number; addresses: number; port_clashes: number };
 }
 
-export interface FillSuggestion { service_id: number; name: string; field: "ip" | "mac"; value: string; source: string }
+export interface FillSuggestion {
+  service_id: number;
+  name: string;
+  field: "ip" | "mac";
+  value: string;
+  source: string;
+}
 
 export interface CertificateRow {
   monitor_id: number;
@@ -635,17 +696,54 @@ export interface CertificateRow {
   service: { name: string; slug: string } | null;
 }
 
-export interface Container { id: string; name: string; image: string | null; state: string | null; status: string | null; ports: string[] }
+export interface Container {
+  id: string;
+  name: string;
+  image: string | null;
+  state: string | null;
+  status: string | null;
+  ports: string[];
+}
 
-export interface ContainerSource { widget_id: number; type: string; title: string | null; containers: Container[]; error: string | null }
+export interface ContainerSource {
+  widget_id: number;
+  type: string;
+  title: string | null;
+  containers: Container[];
+  error: string | null;
+}
 
-export interface DocVersion { id: number; title: string; created_at: string; author: string | null; length: number; content?: string }
+export interface DocVersion {
+  id: number;
+  title: string;
+  created_at: string;
+  author: string | null;
+  length: number;
+  content?: string;
+}
 
-export interface Attachment { id: number; doc_id: number; filename: string; content_type: string; size: number; created_at: string }
+export interface Attachment {
+  id: number;
+  doc_id: number;
+  filename: string;
+  content_type: string;
+  size: number;
+  created_at: string;
+}
 
-export interface Passkey { id: number; name: string; created_at: string; last_used_at: string | null }
+export interface Passkey {
+  id: number;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+}
 
-export interface Schedule { frequency: "daily" | "weekly"; hour: number; weekday: number; timezone: string }
+export interface Schedule {
+  frequency: "daily" | "weekly";
+  hour: number;
+  weekday: number;
+  timezone: string;
+}
 
 export interface Automation {
   id: number;

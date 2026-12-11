@@ -23,8 +23,8 @@ from sqlalchemy.orm import Session
 
 from ..db import SessionLocal
 from ..grafana import hub_tokens
-from ..models import AuditLog, GrafanaAlert, Monitor, Service
 from ..maintenance import hub_quiet
+from ..models import AuditLog, GrafanaAlert, Monitor, Service
 from ..notify import FAILED, Event, dispatch
 
 router = APIRouter(tags=["metrics"])

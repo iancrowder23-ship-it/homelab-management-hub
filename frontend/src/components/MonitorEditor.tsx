@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Monitor, type Service } from "../lib/api";
-import { Modal, errMsg } from "./common";
+import { errMsg } from "./common";
+import { Dialog, useConfirm } from "../ui";
 
 const HINTS: Record<string, string> = {
   http: "Full URL. Up when the status is below 400 (or equals the expected status).",
@@ -8,7 +9,8 @@ const HINTS: Record<string, string> = {
   tls: "host or host:port. Warns before the certificate expires.",
   domain: "Domain name. Checks DNS and registration expiry (via rdap.org).",
   ping: "Host name or IP. Sends ICMP echo requests; warns on packet loss.",
-  promql: "A PromQL query, e.g. up{job=\"{{slug}}\"}. {{ip}}, {{host}}, {{slug}} and {{name}} come from the service. Needs Grafana connected.",
+  promql:
+    'A PromQL query, e.g. up{job="{{slug}}"}. {{ip}}, {{host}}, {{slug}} and {{name}} come from the service. Needs Grafana connected.',
 };
 
 interface Props {
@@ -20,6 +22,7 @@ interface Props {
 }
 
 export default function MonitorEditor({ monitor, service, services, onClose, onSaved }: Props) {
+  const confirm = useConfirm();
   const [f, setF] = useState({
     name: monitor?.name ?? (service ? `${service.name}` : ""),
     type: monitor?.type ?? "http",
@@ -56,9 +59,15 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     if (!f.notify) config.notify = false;
     if (f.alert_after !== 2) config.alert_after = Math.max(1, f.alert_after);
     const body = {
-      name: f.name, type: f.type, target: f.target, service_id: f.service_id,
-      interval_seconds: f.interval_seconds, timeout_seconds: f.timeout_seconds,
-      expected_status: f.type === "http" ? f.expected_status : null, enabled: f.enabled, config,
+      name: f.name,
+      type: f.type,
+      target: f.target,
+      service_id: f.service_id,
+      interval_seconds: f.interval_seconds,
+      timeout_seconds: f.timeout_seconds,
+      expected_status: f.type === "http" ? f.expected_status : null,
+      enabled: f.enabled,
+      config,
     };
     try {
       if (monitor) await api.put(`/monitors/${monitor.id}`, body);
@@ -70,16 +79,23 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
   };
 
   const remove = async () => {
-    if (!monitor || !confirm(`Delete monitor ${monitor.name}?`)) return;
-    await api.del(`/monitors/${monitor.id}`);
-    onSaved();
+    if (!monitor || !(await confirm({ title: `Delete monitor ${monitor.name}?`, message: "Its history goes too." }))) return;
+    try {
+      await api.del(`/monitors/${monitor.id}`);
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    }
   };
 
   return (
-    <Modal title={monitor ? "Edit monitor" : "Add monitor"} onClose={onClose}>
+    <Dialog title={monitor ? "Edit monitor" : "Add monitor"} onClose={onClose}>
       <div className="stack">
         <div className="form-grid">
-          <label className="field">Name<input value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+          <label className="field">
+            Name
+            <input value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </label>
           <label className="field">
             Type
             <select value={f.type} onChange={(e) => set("type", e.target.value)}>
@@ -101,23 +117,56 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               Service
               <select value={f.service_id ?? ""} onChange={(e) => set("service_id", e.target.value ? Number(e.target.value) : null)}>
                 <option value="">None (standalone)</option>
-                {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
             </label>
           )}
-          <label className="field">Interval (s)<input type="number" min={10} value={f.interval_seconds} onChange={(e) => set("interval_seconds", Number(e.target.value))} /></label>
-          <label className="field">Timeout (s)<input type="number" min={1} value={f.timeout_seconds} onChange={(e) => set("timeout_seconds", Number(e.target.value))} /></label>
+          <label className="field">
+            Interval (s)
+            <input type="number" min={10} value={f.interval_seconds} onChange={(e) => set("interval_seconds", Number(e.target.value))} />
+          </label>
+          <label className="field">
+            Timeout (s)
+            <input type="number" min={1} value={f.timeout_seconds} onChange={(e) => set("timeout_seconds", Number(e.target.value))} />
+          </label>
           {f.type === "http" && (
             <>
-              <label className="field">Expected status (optional)<input type="number" value={f.expected_status ?? ""} onChange={(e) => set("expected_status", e.target.value ? Number(e.target.value) : null)} /></label>
-              <label className="field">Body must contain (optional)<input value={f.keyword} onChange={(e) => set("keyword", e.target.value)} /></label>
-              <label className="check full"><input type="checkbox" checked={f.verify_tls} onChange={(e) => set("verify_tls", e.target.checked)} /> Verify TLS certificate</label>
+              <label className="field">
+                Expected status (optional)
+                <input
+                  type="number"
+                  value={f.expected_status ?? ""}
+                  onChange={(e) => set("expected_status", e.target.value ? Number(e.target.value) : null)}
+                />
+              </label>
+              <label className="field">
+                Body must contain (optional)
+                <input value={f.keyword} onChange={(e) => set("keyword", e.target.value)} />
+              </label>
+              <label className="check full">
+                <input type="checkbox" checked={f.verify_tls} onChange={(e) => set("verify_tls", e.target.checked)} /> Verify TLS
+                certificate
+              </label>
             </>
           )}
           {f.type === "ping" && (
             <>
-              <label className="field">Packets per check<input type="number" min={1} max={10} value={f.count} onChange={(e) => set("count", Number(e.target.value))} /></label>
-              <label className="field">Warn above (ms, optional)<input type="number" value={f.warn_ms ?? ""} onChange={(e) => set("warn_ms", e.target.value ? Number(e.target.value) : null)} /></label>
+              <label className="field">
+                Packets per check
+                <input type="number" min={1} max={10} value={f.count} onChange={(e) => set("count", Number(e.target.value))} />
+              </label>
+              <label className="field">
+                Warn above (ms, optional)
+                <input
+                  type="number"
+                  value={f.warn_ms ?? ""}
+                  onChange={(e) => set("warn_ms", e.target.value ? Number(e.target.value) : null)}
+                />
+              </label>
             </>
           )}
           {f.type === "promql" && (
@@ -127,25 +176,38 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
             </label>
           )}
           {(f.type === "tls" || f.type === "domain") && (
-            <label className="field">Warn when fewer days left<input type="number" value={f.warn_days} onChange={(e) => set("warn_days", Number(e.target.value))} /></label>
+            <label className="field">
+              Warn when fewer days left
+              <input type="number" value={f.warn_days} onChange={(e) => set("warn_days", Number(e.target.value))} />
+            </label>
           )}
-          <label className="check"><input type="checkbox" checked={f.notify} onChange={(e) => set("notify", e.target.checked)} /> Send alerts</label>
+          <label className="check">
+            <input type="checkbox" checked={f.notify} onChange={(e) => set("notify", e.target.checked)} /> Send alerts
+          </label>
           {f.notify && (
             <label className="field">
               Alert after (results in a row)
               <input type="number" min={1} max={20} value={f.alert_after} onChange={(e) => set("alert_after", Number(e.target.value))} />
             </label>
           )}
-          <label className="check full"><input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} /> Enabled</label>
+          <label className="check full">
+            <input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} /> Enabled
+          </label>
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row">
-          {monitor && <button className="danger" onClick={remove}>Delete</button>}
-          <div style={{ flex: 1 }} />
+          {monitor && (
+            <button className="danger" onClick={remove}>
+              Delete
+            </button>
+          )}
+          <div className="grow" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={!f.name || !f.target} onClick={save}>Save</button>
+          <button className="primary" disabled={!f.name || !f.target} onClick={save}>
+            Save
+          </button>
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

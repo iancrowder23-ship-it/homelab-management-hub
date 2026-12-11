@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { History } from "lucide-react";
 import { api, type ActivityEntry, type Service } from "../../lib/api";
-import { timeAgo } from "../../lib/format";
-import { Dot, Empty, errMsg, usePoll } from "../common";
+import { formatDateTime } from "../../lib/format";
+import { Dot, errMsg, usePoll } from "../common";
+import { EmptyState, TimeAgo } from "../../ui";
 
 const FILTERS: { key: ActivityEntry["category"] | "all"; label: string; editorOnly?: boolean }[] = [
   { key: "all", label: "All" },
@@ -22,8 +23,11 @@ function describe(e: ActivityEntry): string | null {
     case "monitors":
       return [e.target, d.message].filter(Boolean).join(": ");
     case "maintenance":
-      return [d.reason, d.until ? `until ${new Date(String(d.until)).toLocaleString()}` : null, d.automatic ? "ended at its end time" : null]
-        .filter(Boolean).join(" · ") || null;
+      return (
+        [d.reason, d.until ? `until ${formatDateTime(String(d.until))}` : null, d.automatic ? "ended at its end time" : null]
+          .filter(Boolean)
+          .join(" · ") || null
+      );
     case "proxmox":
       if (e.source === "proxmox") return [d.node, d.running ? "running" : d.status].filter(Boolean).join(" · ");
       return e.target;
@@ -42,11 +46,20 @@ export default function ActivityTab({ service, editor }: { service: Service; edi
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
 
-  usePoll(() => {
-    api.get<{ entries: ActivityEntry[]; proxmox_error: string | null }>(`/services/${service.id}/activity?limit=200`)
-      .then((r) => { setEntries(r.entries); setPveError(r.proxmox_error); setError(null); })
-      .catch((e) => setError(errMsg(e)));
-  }, 30000, [service.id]);
+  usePoll(
+    () => {
+      api
+        .get<{ entries: ActivityEntry[]; proxmox_error: string | null }>(`/services/${service.id}/activity?limit=200`)
+        .then((r) => {
+          setEntries(r.entries);
+          setPveError(r.proxmox_error);
+          setError(null);
+        })
+        .catch((e) => setError(errMsg(e)));
+    },
+    30000,
+    [service.id],
+  );
 
   const shown = (entries ?? []).filter((e) => filter === "all" || e.category === filter);
   return (
@@ -56,13 +69,15 @@ export default function ActivityTab({ service, editor }: { service: Service; edi
         <div className="grow" />
         <div className="segmented">
           {FILTERS.filter((f) => editor || !f.editorOnly).map((f) => (
-            <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => setFilter(f.key)}>{f.label}</button>
+            <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => setFilter(f.key)}>
+              {f.label}
+            </button>
           ))}
         </div>
       </div>
       {error && <div className="error-text">{error}</div>}
       {pveError && <div className="banner warn">Couldn't load Proxmox tasks: {pveError}</div>}
-      {entries && shown.length === 0 && <Empty icon={<History />}>Nothing here yet.</Empty>}
+      {entries && shown.length === 0 && <EmptyState icon={<History />}>Nothing here yet.</EmptyState>}
       <ul className="timeline">
         {shown.map((e, i) => {
           const more = describe(e);
@@ -70,10 +85,15 @@ export default function ActivityTab({ service, editor }: { service: Service; edi
             <li key={`${e.at}-${i}`}>
               <Dot status={DOT[e.severity]} />
               <div>
-                <div className="what">{e.title}{e.user && <span className="faint"> · {e.user}</span>}</div>
+                <div className="what">
+                  {e.title}
+                  {e.user && <span className="faint"> · {e.user}</span>}
+                </div>
                 {more && <div className="meta">{more}</div>}
               </div>
-              <div className="when" title={new Date(e.at).toLocaleString()}>{timeAgo(e.at)}</div>
+              <div className="when">
+                <TimeAgo iso={e.at} />
+              </div>
             </li>
           );
         })}

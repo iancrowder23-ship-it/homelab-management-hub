@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   DndContext,
   DragOverlay,
@@ -27,7 +27,18 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  AlertTriangle, Check, ChevronDown, Eye, EyeOff, GripVertical, LayoutGrid, List, Pencil, Plus, SlidersHorizontal, Trash2,
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  GripVertical,
+  LayoutGrid,
+  List,
+  Pencil,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import { api, canEdit, servicePath, type Group, type Service, type WidgetT } from "../lib/api";
 import { isDegraded, statusRank, useServices, worstStatus } from "../lib/services";
@@ -40,7 +51,10 @@ import WidgetEditor from "../components/WidgetEditor";
 import { HeaderWidget } from "../components/WidgetView";
 import { BookmarkSection } from "../components/Bookmarks";
 import LayoutCustomizer, { personalGroupOrder } from "../components/LayoutCustomizer";
-import { ConfirmDialog, Dot, Empty, ServiceIcon, errMsg } from "../components/common";
+import { Dot, ServiceIcon, errMsg } from "../components/common";
+import { ConfirmDialog, EmptyState, ErrorState, PageSkeleton, Kbd, useToast } from "../ui";
+import { usePageTitle } from "../lib/title";
+import { useShortcut } from "../lib/shortcuts";
 
 const UNGROUPED = "ungrouped";
 const zoneId = (g: Group) => `g${g.id}`; // card drop zone for a group
@@ -52,7 +66,11 @@ type StatusFilter = "up" | "warn" | "down" | "attention" | null;
 function SortableCard({ service, onEdit }: { service: Service; onEdit: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: service.id });
   return (
-    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={isDragging ? "card dragging" : undefined}>
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={isDragging ? "card dragging" : undefined}
+    >
       <ServiceCard service={service} editing onEdit={onEdit} dragHandle={{ ...attributes, ...listeners }} />
     </div>
   );
@@ -60,17 +78,33 @@ function SortableCard({ service, onEdit }: { service: Service; onEdit: () => voi
 
 function DropZone({ id, cols, children }: { id: string; cols: number; children: ReactNode }) {
   const { setNodeRef } = useDroppable({ id });
-  return <div ref={setNodeRef} className="cards editing" style={{ "--cols": cols } as CSSProperties}>{children}</div>;
+  return (
+    <div ref={setNodeRef} className="cards editing" style={{ "--cols": cols } as CSSProperties}>
+      {children}
+    </div>
+  );
 }
 
 /** A group section that can be dragged by its handle to reorder groups (edit mode only). */
 function SortableGroup({ id, children }: { id: number; children: (handle: ReactNode) => ReactNode }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sortId(id) });
   const handle = (
-    <button className="ghost icon drag-handle" title="Drag to reorder groups" {...attributes} {...listeners}><GripVertical /></button>
+    <button
+      className="ghost icon drag-handle"
+      aria-label="Drag to reorder groups"
+      data-tip="Drag to reorder groups"
+      {...attributes}
+      {...listeners}
+    >
+      <GripVertical />
+    </button>
   );
   return (
-    <section ref={setNodeRef} className={`group ${isDragging ? "dragging" : ""}`} style={{ transform: CSS.Translate.toString(transform), transition }}>
+    <section
+      ref={setNodeRef}
+      className={`group ${isDragging ? "dragging" : ""}`}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+    >
       {children(handle)}
     </section>
   );
@@ -80,7 +114,8 @@ export default function ServicesPage() {
   const nav = useNavigate();
   const { user, prefs, savePrefs } = useAuth();
   const { appearance } = useTheme();
-  const { data, reload } = useServices();
+  const { data, reload, error: loadError } = useServices();
+  const toast = useToast();
   const editor = canEdit(user);
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState(false);
@@ -199,7 +234,19 @@ export default function ServicesPage() {
     persist(next, groupOrder);
   };
 
-  if (!data) return <div className="subtle">Loading…</div>;
+  usePageTitle("Services");
+  useShortcut(
+    "e",
+    () => {
+      setEditing((v) => !v);
+      if (editing) reload();
+    },
+    { enabled: editor && !!data },
+  );
+
+  if (!data && loadError)
+    return <ErrorState error={loadError} onRetry={() => reload().catch(toast.error)} title="Couldn't load your services" />;
+  if (!data) return <PageSkeleton cards={8} panels={0} />;
 
   // --- what's shown ---------------------------------------------------------------
   const listed = data.services.filter((s) => s.show_on_dashboard && !(prefs.hidden_services ?? []).includes(s.id));
@@ -228,7 +275,8 @@ export default function ServicesPage() {
     const items = ids.map((id) => byId.get(id)).filter((s): s is Service => !!s && matches(s));
     if (editing || sort === "manual") return items;
     return [...items].sort((a, b) =>
-      sort === "name" ? a.name.localeCompare(b.name) : statusRank(a) - statusRank(b) || a.name.localeCompare(b.name));
+      sort === "name" ? a.name.localeCompare(b.name) : statusRank(a) - statusRank(b) || a.name.localeCompare(b.name),
+    );
   };
 
   const isCollapsed = (g: Group) => {
@@ -239,7 +287,12 @@ export default function ServicesPage() {
     savePrefs({ collapsed_groups: { ...(prefs.collapsed_groups ?? {}), [String(g.id)]: !isCollapsed(g) } }).catch(() => {});
 
   // Editing shows the shared order; otherwise each user's own order (Customize my view) applies.
-  const viewOrder = editing ? groupOrder : personalGroupOrder(groupOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g), prefs.group_order);
+  const viewOrder = editing
+    ? groupOrder
+    : personalGroupOrder(
+        groupOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g),
+        prefs.group_order,
+      );
   const groups = viewOrder.map((id) => groupsById.get(id)).filter((g): g is Group => !!g);
   const visibleCount = data.services.filter(matches).length;
 
@@ -248,13 +301,28 @@ export default function ServicesPage() {
       return (
         <SortableContext items={items.map((s) => s.id)} strategy={rectSortingStrategy}>
           <DropZone id={sectionId} cols={cols}>
-            {items.map((s) => <SortableCard key={s.id} service={s} onEdit={() => setServiceModal({ service: s })} />)}
+            {items.map((s) => (
+              <SortableCard key={s.id} service={s} onEdit={() => setServiceModal({ service: s })} />
+            ))}
           </DropZone>
         </SortableContext>
       );
     }
-    if (view === "list") return <div className="glass svc-list">{items.map((s) => <ServiceRow key={s.id} service={s} />)}</div>;
-    return <div className="cards" style={{ "--cols": cols } as CSSProperties}>{items.map((s) => <ServiceCard key={s.id} service={s} />)}</div>;
+    if (view === "list")
+      return (
+        <div className="glass svc-list">
+          {items.map((s) => (
+            <ServiceRow key={s.id} service={s} />
+          ))}
+        </div>
+      );
+    return (
+      <div className="cards" style={{ "--cols": cols } as CSSProperties}>
+        {items.map((s) => (
+          <ServiceCard key={s.id} service={s} />
+        ))}
+      </div>
+    );
   };
 
   const groupHead = (g: Group | null, count: number, collapsed: boolean, handle?: ReactNode) => (
@@ -276,12 +344,23 @@ export default function ServicesPage() {
       <div className="grow" />
       {editing && g && (
         <>
-          <button className="ghost icon" title="Edit group" onClick={() => setGroupModal({ group: g })}><Pencil /></button>
-          <button className="ghost icon danger" title="Delete group" onClick={() => setDeleting(g)}><Trash2 /></button>
+          <button className="ghost icon" aria-label="Edit group" data-tip="Edit group" onClick={() => setGroupModal({ group: g })}>
+            <Pencil />
+          </button>
+          <button className="ghost icon danger" aria-label="Delete group" data-tip="Delete group" onClick={() => setDeleting(g)}>
+            <Trash2 />
+          </button>
         </>
       )}
       {editing && (
-        <button className="ghost icon" title="Add service here" onClick={() => setServiceModal({ groupId: g?.id ?? null })}><Plus /></button>
+        <button
+          className="ghost icon"
+          aria-label="Add service here"
+          data-tip="Add service here"
+          onClick={() => setServiceModal({ groupId: g?.id ?? null })}
+        >
+          <Plus />
+        </button>
       )}
     </div>
   );
@@ -298,9 +377,11 @@ export default function ServicesPage() {
   };
 
   // Bookmarks follow the text filter; any other filter is about services, so they're hidden.
-  const bookmarks = !filtering ? data.bookmarks
-    : statusFilter || tag || groupFilter ? []
-    : data.bookmarks.filter((b) => `${b.name} ${b.category} ${b.description ?? ""} ${b.url}`.toLowerCase().includes(q.toLowerCase()));
+  const bookmarks = !filtering
+    ? data.bookmarks
+    : statusFilter || tag || groupFilter
+      ? []
+      : data.bookmarks.filter((b) => `${b.name} ${b.category} ${b.description ?? ""} ${b.url}`.toLowerCase().includes(q.toLowerCase()));
 
   const ungroupedItems = ordered(containers[UNGROUPED] ?? []);
   const ungrouped = (editing || ungroupedItems.length > 0) && (
@@ -314,8 +395,12 @@ export default function ServicesPage() {
   const activeGroup = activeId != null && isGroupDrag(activeId) ? groupsById.get(Number(String(activeId).slice(6))) : undefined;
   const showHeader = data.header_widgets.length > 0 && (editing || !prefs.hide_header_widgets);
   const summaryBtn = (key: "up" | "warn" | "down", n: number) => (
-    <button className={statusFilter === key ? "on" : ""} aria-pressed={statusFilter === key}
-      onClick={() => setParam("status", statusFilter === key ? null : key)} title={`Show only ${key} services`}>
+    <button
+      className={statusFilter === key ? "on" : ""}
+      aria-pressed={statusFilter === key}
+      onClick={() => setParam("status", statusFilter === key ? null : key)}
+      title={`Show only ${key} services`}
+    >
       <Dot status={key} /> {n} {key}
     </button>
   );
@@ -324,7 +409,7 @@ export default function ServicesPage() {
     <div className={appearance.card_style === "compact" ? "compact" : ""}>
       <div className="page-head">
         <h1>Services</h1>
-        {!editing && (counts.up + counts.warn + counts.down > 0) && (
+        {!editing && counts.up + counts.warn + counts.down > 0 && (
           <div className="status-summary">
             {summaryBtn("up", counts.up)}
             {counts.warn > 0 && summaryBtn("warn", counts.warn)}
@@ -334,54 +419,126 @@ export default function ServicesPage() {
         <div className="grow" />
         {editor && editing && (
           <>
-            <button onClick={() => setWidgetModal({})}><Plus /> Widget</button>
-            <button onClick={() => setGroupModal({})}><Plus /> Group</button>
-            <button onClick={() => setServiceModal({})}><Plus /> Service</button>
+            <button onClick={() => setWidgetModal({})}>
+              <Plus /> Widget
+            </button>
+            <button onClick={() => setGroupModal({})}>
+              <Plus /> Group
+            </button>
+            <button onClick={() => setServiceModal({})}>
+              <Plus /> Service
+            </button>
           </>
         )}
         {editor && (
-          <button className={`desktop-only ${editing ? "primary" : ""}`} onClick={() => { setEditing(!editing); if (editing) reload(); }}>
-            {editing ? <><Check /> Done</> : <><Pencil /> Edit</>}
+          <button
+            className={`desktop-only ${editing ? "primary" : ""}`}
+            onClick={() => {
+              setEditing(!editing);
+              if (editing) reload();
+            }}
+          >
+            {editing ? (
+              <>
+                <Check /> Done
+              </>
+            ) : (
+              <>
+                <Pencil /> Edit <Kbd combo="e" />
+              </>
+            )}
           </button>
         )}
       </div>
 
       {!editing && data.services.length > 0 && (
         <div className="toolbar">
-          <input type="search" placeholder="Filter services…" value={q} onChange={(e) => setParam("q", e.target.value)} aria-label="Filter services" />
+          <input
+            type="search"
+            placeholder="Filter services…"
+            value={q}
+            onChange={(e) => setParam("q", e.target.value)}
+            aria-label="Filter services"
+          />
           {allTags.length > 0 && (
             <select className="desktop-only" value={tag} onChange={(e) => setParam("tag", e.target.value)} aria-label="Tag">
               <option value="">All tags</option>
-              {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
+              {allTags.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
             </select>
           )}
           {data.groups.length > 0 && (
             <select className="desktop-only" value={groupFilter} onChange={(e) => setParam("group", e.target.value)} aria-label="Group">
               <option value="">All groups</option>
-              {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
               <option value={UNGROUPED}>Ungrouped</option>
             </select>
           )}
-          <button className={`toggle-btn ${statusFilter === "attention" ? "on" : ""}`} aria-pressed={statusFilter === "attention"}
-            onClick={() => setParam("status", statusFilter === "attention" ? null : "attention")}>
+          <button
+            className={`toggle-btn ${statusFilter === "attention" ? "on" : ""}`}
+            aria-pressed={statusFilter === "attention"}
+            onClick={() => setParam("status", statusFilter === "attention" ? null : "attention")}
+          >
             <AlertTriangle /> Needs attention
           </button>
-          {filtering && <button className="ghost" onClick={() => setParams({}, { replace: true })}>Clear</button>}
+          {filtering && (
+            <button className="ghost" onClick={() => setParams({}, { replace: true })}>
+              Clear
+            </button>
+          )}
           <div className="grow" />
-          <select className="desktop-only" value={sort} onChange={(e) => savePrefs({ services_sort: e.target.value as typeof sort }).catch(() => {})} aria-label="Sort">
+          <select
+            className="desktop-only"
+            value={sort}
+            onChange={(e) => savePrefs({ services_sort: e.target.value as typeof sort }).catch(toast.error)}
+            aria-label="Sort"
+          >
             <option value="manual">Manual order</option>
             <option value="name">Name</option>
             <option value="status">Status</option>
           </select>
           <div className="segmented desktop-only" role="group" aria-label="View">
-            <button className={view === "grid" ? "on" : ""} title="Grid" aria-pressed={view === "grid"} onClick={() => savePrefs({ services_view: "grid" }).catch(() => {})}><LayoutGrid size={15} /></button>
-            <button className={view === "list" ? "on" : ""} title="List" aria-pressed={view === "list"} onClick={() => savePrefs({ services_view: "list" }).catch(() => {})}><List size={15} /></button>
+            <button
+              className={view === "grid" ? "on" : ""}
+              aria-label="Grid"
+              data-tip="Grid"
+              aria-pressed={view === "grid"}
+              onClick={() => savePrefs({ services_view: "grid" }).catch(toast.error)}
+            >
+              <LayoutGrid size={15} />
+            </button>
+            <button
+              className={view === "list" ? "on" : ""}
+              aria-label="List"
+              data-tip="List"
+              aria-pressed={view === "list"}
+              onClick={() => savePrefs({ services_view: "list" }).catch(toast.error)}
+            >
+              <List size={15} />
+            </button>
           </div>
-          <button className={`ghost icon ${(prefs.hidden_services?.length || prefs.group_order?.length) ? "on" : ""}`}
-            title="Customize my view (only you see it)" onClick={() => setCustomizing(true)}><SlidersHorizontal /></button>
+          <button
+            className={`ghost icon ${prefs.hidden_services?.length || prefs.group_order?.length ? "on" : ""}`}
+            aria-label="Customize my view (only you see it)"
+            data-tip="Customize my view (only you see it)"
+            onClick={() => setCustomizing(true)}
+          >
+            <SlidersHorizontal />
+          </button>
           {data.header_widgets.length > 0 && (
-            <button className="ghost icon desktop-only" title={prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets"}
-              onClick={() => savePrefs({ hide_header_widgets: !prefs.hide_header_widgets }).catch(() => {})}>
+            <button
+              className="ghost icon desktop-only"
+              aria-label={prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets"}
+              data-tip={prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets"}
+              onClick={() => savePrefs({ hide_header_widgets: !prefs.hide_header_widgets }).catch(toast.error)}
+            >
               {prefs.hide_header_widgets ? <Eye /> : <EyeOff />}
             </button>
           )}
@@ -393,10 +550,17 @@ export default function ServicesPage() {
       {showHeader && (
         <div className="header-widgets">
           {data.header_widgets.map((w) => (
-            <div key={w.id} style={{ position: "relative" }}>
+            <div className="relative" key={w.id}>
               <HeaderWidget widget={w} />
               {editing && (
-                <button className="ghost icon" style={{ position: "absolute", top: 6, right: 6 }} onClick={() => setWidgetModal({ widget: w })}><Pencil /></button>
+                <button
+                  className="ghost icon corner-btn"
+                  aria-label="Edit widget"
+                  data-tip="Edit widget"
+                  onClick={() => setWidgetModal({ widget: w })}
+                >
+                  <Pencil />
+                </button>
               )}
             </div>
           ))}
@@ -405,26 +569,65 @@ export default function ServicesPage() {
 
       {data.services.length === 0 && !editing && (
         <div className="glass panel">
-          <Empty icon={<LayoutGrid />}>
-            No services yet.{" "}
-            {editor ? <a href="#" onClick={(e) => { e.preventDefault(); setEditing(true); setServiceModal({}); }}>Add your first one</a> : "Ask an editor to add some."}
-          </Empty>
+          <EmptyState
+            icon={<LayoutGrid />}
+            title="No services yet"
+            action={
+              editor && (
+                <>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setEditing(true);
+                      setServiceModal({});
+                    }}
+                  >
+                    <Plus /> Add a service
+                  </button>
+                  <Link className="btn" to="/settings/import-export">
+                    Import from Homepage
+                  </Link>
+                </>
+              )
+            }
+          >
+            {editor ? "Add the apps you run, or import your Homepage config." : "Ask an editor to add some."}
+          </EmptyState>
         </div>
       )}
 
       {filtering && visibleCount === 0 && bookmarks.length === 0 && (
-        <div className="glass panel"><Empty>No services match these filters.</Empty></div>
+        <div className="glass panel">
+          <EmptyState title="Nothing matches" action={<button onClick={() => setParams({}, { replace: true })}>Clear filters</button>}>
+            No services match these filters.
+          </EmptyState>
+        </div>
       )}
 
       {editing ? (
-        <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragOver={onDragOver} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collision}
+          onDragStart={onDragStart}
+          onDragOver={onDragOver}
+          onDragEnd={onDragEnd}
+          onDragCancel={() => setActiveId(null)}
+        >
           <SortableContext items={groups.map((g) => sortId(g.id))} strategy={verticalListSortingStrategy}>
-            {groups.map((g) => <SortableGroup key={g.id} id={g.id}>{(handle) => groupBody(g, handle)}</SortableGroup>)}
+            {groups.map((g) => (
+              <SortableGroup key={g.id} id={g.id}>
+                {(handle) => groupBody(g, handle)}
+              </SortableGroup>
+            ))}
           </SortableContext>
           {ungrouped}
           <DragOverlay>
             {activeService ? <ServiceCard service={activeService} editing /> : null}
-            {activeGroup ? <div className="glass panel" style={{ padding: "8px 12px" }}><strong>{activeGroup.name}</strong></div> : null}
+            {activeGroup ? (
+              <div className="glass panel drag-ghost">
+                <strong>{activeGroup.name}</strong>
+              </div>
+            ) : null}
           </DragOverlay>
         </DndContext>
       ) : (
@@ -432,13 +635,23 @@ export default function ServicesPage() {
           {groups.map((g) => {
             const items = ordered(containers[zoneId(g)] ?? []);
             if (items.length === 0) return null;
-            return <section className="group" key={g.id}>{groupBody(g)}</section>;
+            return (
+              <section className="group" key={g.id}>
+                {groupBody(g)}
+              </section>
+            );
           })}
           {ungrouped}
         </>
       )}
 
-      <BookmarkSection bookmarks={bookmarks} editing={editing && editor} onChanged={() => { reload(); }} />
+      <BookmarkSection
+        bookmarks={bookmarks}
+        editing={editing && editor}
+        onChanged={() => {
+          reload();
+        }}
+      />
 
       {serviceModal && (
         <ServiceEditor
@@ -446,20 +659,50 @@ export default function ServicesPage() {
           groups={data.groups}
           defaultGroupId={serviceModal.groupId}
           onClose={() => setServiceModal(null)}
-          onSaved={(s, opts) => { setServiceModal(null); reload(); if (opts?.fromTemplate) nav(servicePath(s.slug)); }}
-          onDeleted={() => { setServiceModal(null); reload(); }}
+          onSaved={(s, opts) => {
+            setServiceModal(null);
+            reload();
+            if (opts?.fromTemplate) nav(servicePath(s.slug));
+          }}
+          onDeleted={() => {
+            setServiceModal(null);
+            reload();
+          }}
         />
       )}
       {widgetModal && (
-        <WidgetEditor serviceId={null} widget={widgetModal.widget} onClose={() => setWidgetModal(null)} onSaved={() => { setWidgetModal(null); reload(); }} />
+        <WidgetEditor
+          serviceId={null}
+          widget={widgetModal.widget}
+          onClose={() => setWidgetModal(null)}
+          onSaved={() => {
+            setWidgetModal(null);
+            reload();
+          }}
+        />
       )}
       {groupModal && (
-        <GroupEditor group={groupModal.group} onClose={() => setGroupModal(null)} onSaved={() => { setGroupModal(null); reload(); }} />
+        <GroupEditor
+          group={groupModal.group}
+          onClose={() => setGroupModal(null)}
+          onSaved={() => {
+            setGroupModal(null);
+            reload();
+          }}
+        />
       )}
       {customizing && <LayoutCustomizer data={data} onClose={() => setCustomizing(false)} />}
       {deleting && (
-        <ConfirmDialog title={`Delete "${deleting.name}"?`} confirmLabel="Delete group" onClose={() => setDeleting(null)}
-          onConfirm={async () => { await api.del(`/groups/${deleting.id}`); setDeleting(null); await reload(); }}>
+        <ConfirmDialog
+          title={`Delete "${deleting.name}"?`}
+          confirmLabel="Delete group"
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await api.del(`/groups/${deleting.id}`);
+            setDeleting(null);
+            await reload();
+          }}
+        >
           Its services move to Ungrouped. Nothing else is deleted.
         </ConfirmDialog>
       )}

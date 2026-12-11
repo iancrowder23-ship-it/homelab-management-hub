@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { api, type Dashboard, type Service } from "./api";
-import { usePoll } from "../components/common";
+import { usePoll } from "./hooks";
 
 interface ServicesCtx {
   /** The last `GET /dashboard` result, or null until the first load. */
   data: Dashboard | null;
   reload: () => Promise<void>;
+  /** Why the last refresh failed, if it did (the last good data is kept). */
+  error: string | null;
   bySlug: (slug: string | undefined) => Service | undefined;
 }
 
@@ -23,11 +25,11 @@ export function ServicesProvider({ children }: { children: ReactNode }) {
     setData(await api.get<Dashboard>("/dashboard"));
   }, []);
 
-  usePoll(() => { reload().catch(() => {}); }, 30000, [reload]);
+  const { error } = usePoll(reload, 30000, [reload]);
 
   const bySlug = useCallback((slug: string | undefined) => data?.services.find((s) => s.slug === slug), [data]);
 
-  return <Ctx.Provider value={{ data, reload, bySlug }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ data, reload, error, bySlug }}>{children}</Ctx.Provider>;
 }
 
 export const useServices = () => useContext(Ctx);

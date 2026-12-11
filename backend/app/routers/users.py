@@ -1,8 +1,8 @@
 """User administration (admin only) and per-user preferences."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
 from typing import Literal
 
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -128,6 +128,8 @@ class PreferencesIn(BaseModel):
     # and their own group order (group ids; groups not listed follow in the shared order).
     hidden_services: list[int] | None = Field(default=None, max_length=1000)
     group_order: list[int] | None = Field(default=None, max_length=500)
+    # Phase 6: glass or solid panels; "auto" follows the system's reduce-transparency setting.
+    surfaces: Literal["auto", "glass", "solid"] | None = None
 
 
 @router.put("/me/preferences")

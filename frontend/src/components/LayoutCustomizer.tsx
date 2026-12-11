@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { Dashboard, Group } from "../lib/api";
 import { useAuth } from "../auth";
-import { Modal, ServiceIcon, errMsg } from "./common";
+import { ServiceIcon, errMsg } from "./common";
+import { Dialog } from "../ui";
 
 /** A group order for this user: their saved order first, then any groups they haven't seen yet. */
 export function personalGroupOrder(groups: Group[], saved: number[] | null | undefined): number[] {
@@ -29,9 +30,20 @@ export default function LayoutCustomizer({ data, onClose }: { data: Dashboard; o
     [next[i], next[i + dir]] = [next[i + dir], next[i]];
     setOrder(next);
   };
-  const toggle = (id: number) => setHidden((h) => { const n = new Set(h); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggle = (id: number) =>
+    setHidden((h) => {
+      const n = new Set(h);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   const save = async (body: { hidden_services: number[]; group_order: number[] }) => {
-    try { await savePrefs(body); onClose(); } catch (e) { setError(errMsg(e)); }
+    try {
+      await savePrefs(body);
+      onClose();
+    } catch (e) {
+      setError(errMsg(e));
+    }
   };
   const row = (s: (typeof listed)[number]) => (
     <label key={s.id} className="check customize-svc">
@@ -42,11 +54,11 @@ export default function LayoutCustomizer({ data, onClose }: { data: Dashboard; o
   );
 
   return (
-    <Modal title="Customize my view" onClose={onClose}>
+    <Dialog title="Customize my view" onClose={onClose}>
       <div className="stack">
-        <p className="subtle" style={{ margin: 0 }}>
-          Only you see these changes. Untick services you don't need and move groups up or down; editors still arrange the
-          shared layout everyone else sees.
+        <p className="subtle m-0">
+          Only you see these changes. Untick services you don't need and move groups up or down; editors still arrange the shared layout
+          everyone else sees.
         </p>
         <div className="customize-list">
           {order.map((id, i) => {
@@ -55,16 +67,29 @@ export default function LayoutCustomizer({ data, onClose }: { data: Dashboard; o
             return (
               <div key={id} className="customize-group">
                 <div className="row">
-                  <strong style={{ flex: 1 }}>{g.name}</strong>
-                  <button className="ghost icon" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp /></button>
-                  <button className="ghost icon" title="Move down" disabled={i === order.length - 1} onClick={() => move(i, 1)}><ArrowDown /></button>
+                  <strong className="grow">{g.name}</strong>
+                  <button className="ghost icon" aria-label="Move up" data-tip="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                    <ArrowUp />
+                  </button>
+                  <button
+                    className="ghost icon"
+                    aria-label="Move down"
+                    data-tip="Move down"
+                    disabled={i === order.length - 1}
+                    onClick={() => move(i, 1)}
+                  >
+                    <ArrowDown />
+                  </button>
                 </div>
-                {items.length ? items.map(row) : <div className="faint" style={{ fontSize: 12.5 }}>No services</div>}
+                {items.length ? items.map(row) : <div className="faint fs-md">No services</div>}
               </div>
             );
           })}
           {ungrouped.length > 0 && (
-            <div className="customize-group"><strong>Ungrouped</strong>{ungrouped.map(row)}</div>
+            <div className="customize-group">
+              <strong>Ungrouped</strong>
+              {ungrouped.map(row)}
+            </div>
           )}
         </div>
         {error && <div className="error-text">{error}</div>}
@@ -72,9 +97,11 @@ export default function LayoutCustomizer({ data, onClose }: { data: Dashboard; o
           <button onClick={() => save({ hidden_services: [], group_order: [] })}>Reset to the shared layout</button>
           <div className="grow" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" onClick={() => save({ hidden_services: [...hidden], group_order: order })}>Save</button>
+          <button className="primary" onClick={() => save({ hidden_services: [...hidden], group_order: order })}>
+            Save
+          </button>
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

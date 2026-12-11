@@ -3,6 +3,50 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Final polish and cleanup (roadmap Phase 6)
+
+### Added
+- **Keyboard shortcuts, shown the way your computer spells them:** `Cmd K` on a Mac or iPad,
+  `Ctrl K` on Windows and Linux. Press **`?`** for the full list: `G` then `S`/`T`/`P`/`N`/`V`
+  jumps to Services, Status, Proxmox, Network or Vault, `,` opens Settings, `E` edits (the
+  Services layout, a service's settings, the open doc), `Cmd/Ctrl S` saves a doc, `Esc` closes.
+- **Tab titles name the page** (`Docs · Jellyfin · Homelab Hub`), and while monitors are down
+  the title shows how many (`(2) …`) and the favicon gets a red badge.
+- **Connection banner:** if the hub stops answering, a thin banner says so and retries on its
+  own. If your session expires, the sign-in screen says so and you land back on the same page.
+- **Solid panels** (Settings › Appearance › Just for you): glass or solid, per user. Automatic
+  follows your system's "reduce transparency" setting.
+- **A proper 404 page** for addresses that don't exist, instead of jumping to Services.
+- A **⋯ menu** on each service page (Wake, maintenance, add monitor, edit settings, copy link).
+
+### Changed
+- **Every screen** has a loading placeholder, an empty state that says what to do next, and an
+  error with **Try again**. Browser pop-ups (`confirm()`, `alert()`) are gone: confirmations use
+  in-app dialogs and results show as toasts at the bottom of the screen.
+- **Phones and tablets:** tablets get an icon-only sidebar; tap targets are at least 44 px on
+  touch screens and nothing is hover-only; card buttons sit beside the text instead of over it;
+  notches and home indicators are respected; nothing scrolls sideways (checked in CI).
+- **System settings respected:** reduced motion turns animations off, increased contrast
+  strengthens borders and grey text, and secondary text is a little darker for readability.
+- **Accessibility:** visible focus rings, a "Skip to content" link, labels and tooltips on every
+  icon button, and status dots that differ by shape (down ◆, warning ▲, unknown ○) as well as
+  colour. Long names truncate with a tooltip showing the whole name.
+- "5m ago" labels keep themselves current, and numbers and dates follow your browser's locale.
+- Browser fixes: Safari's glass prefix everywhere, lighter blur on Firefox, slim themed
+  scrollbars on Windows, and a Segoe UI font fallback.
+
+### Developers
+- A small component kit in `frontend/src/ui/` (Dialog, ConfirmDialog/useConfirm, Toast, Tabs,
+  Menu, Tooltip/IconButton, Kbd, Skeleton, EmptyState, ErrorState, TimeAgo), shared hooks
+  (`useApi`, `usePoll` with error state, `useShortcut`, `usePageTitle`) and design tokens
+  (spacing, type, icon sizes, radii) as CSS variables with utility classes.
+- `routers/proxmox.py` is now a package with one file per area.
+- CI runs ESLint, Prettier and Ruff, and Playwright visual checks of every main page at phone,
+  tablet, laptop and wide sizes in light and dark (screenshots kept as an artifact).
+
+### Upgrading
+- Nothing to do: no database migration. `docker compose pull && docker compose up -d`.
+
 ## 2026-12-11 — Add-ons, the rest (roadmap Phase 5)
 
 ### Added
