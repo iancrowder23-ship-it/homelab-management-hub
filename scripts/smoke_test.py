@@ -1004,7 +1004,8 @@ def logos(viewer) -> None:
     if os.environ.get("SMOKE_OFFLINE_LOGOS") != "1":  # the CI runner can reach the logo CDN
         raw = call("GET", "/api/icons/logo/proxmox?theme=dark", via=viewer, info=info)
         assert raw[:200].lstrip().startswith(b"<svg") or b"<svg" in raw[:500], raw[:80]
-        assert info.get("Content-Type", "").startswith("image/svg+xml") and "sandbox" in info.get("Content-Security-Policy", ""), info
+        hdrs = {k.lower(): v for k, v in info.items()}  # uvicorn sends custom headers lower-case
+        assert hdrs.get("content-type", "").startswith("image/svg+xml") and "sandbox" in hdrs.get("content-security-policy", ""), info
     for s in (auto, by_host, manual):
         call("DELETE", f"/api/services/{s['id']}", expect=204)
     step("logos: detected from widget, name, host and port; generic names left alone; hand-picked kept; served from the hub's cache")
