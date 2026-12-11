@@ -38,6 +38,7 @@ import ServiceEditor from "../components/ServiceEditor";
 import GroupEditor from "../components/GroupEditor";
 import WidgetEditor from "../components/WidgetEditor";
 import { HeaderWidget } from "../components/WidgetView";
+import { BookmarkSection } from "../components/Bookmarks";
 import { ConfirmDialog, Dot, Empty, ServiceIcon, errMsg } from "../components/common";
 
 const UNGROUPED = "ungrouped";
@@ -291,6 +292,11 @@ export default function ServicesPage() {
     );
   };
 
+  // Bookmarks follow the text filter; any other filter is about services, so they're hidden.
+  const bookmarks = !filtering ? data.bookmarks
+    : statusFilter || tag || groupFilter ? []
+    : data.bookmarks.filter((b) => `${b.name} ${b.category} ${b.description ?? ""} ${b.url}`.toLowerCase().includes(q.toLowerCase()));
+
   const ungroupedItems = ordered(containers[UNGROUPED] ?? []);
   const ungrouped = (editing || ungroupedItems.length > 0) && (
     <section className="group" key={UNGROUPED}>
@@ -399,7 +405,7 @@ export default function ServicesPage() {
         </div>
       )}
 
-      {filtering && visibleCount === 0 && (
+      {filtering && visibleCount === 0 && bookmarks.length === 0 && (
         <div className="glass panel"><Empty>No services match these filters.</Empty></div>
       )}
 
@@ -424,6 +430,8 @@ export default function ServicesPage() {
           {ungrouped}
         </>
       )}
+
+      <BookmarkSection bookmarks={bookmarks} editing={editing && editor} onChanged={() => { reload(); }} />
 
       {serviceModal && (
         <ServiceEditor

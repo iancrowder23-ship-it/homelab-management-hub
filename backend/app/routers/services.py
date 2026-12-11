@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, object_session, selectinload
 from ..audit import audit
 from ..db import get_db
 from ..deps import get_current_user, require_role
-from ..models import Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
+from ..models import Bookmark, Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
 from .hub_metrics import firing_alerts
 from .widgets import widget_out
 
@@ -123,6 +123,19 @@ def service_out(s: Service, full: bool = False, by_id: dict[int, Service] | None
     return data
 
 
+def bookmark_out(b: Bookmark) -> dict:
+    return {
+        "id": b.id,
+        "category": b.category,
+        "name": b.name,
+        "url": b.url,
+        "icon": b.icon,
+        "abbr": b.abbr,
+        "description": b.description,
+        "position": b.position,
+    }
+
+
 def group_out(g: ServiceGroup) -> dict:
     return {"id": g.id, "name": g.name, "icon": g.icon, "position": g.position, "collapsed": g.collapsed, "columns": g.columns}
 
@@ -163,6 +176,7 @@ def dashboard(db: Session = Depends(get_db), _: User = Depends(get_current_user)
         "groups": [group_out(g) for g in groups],
         "services": [service_out(s, by_id=by_id) for s in by_id.values()],
         "header_widgets": [widget_out(w) for w in header_widgets],
+        "bookmarks": [bookmark_out(b) for b in db.scalars(select(Bookmark).order_by(Bookmark.position, Bookmark.id))],
     }
 
 

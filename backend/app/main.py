@@ -11,6 +11,7 @@ from .monitoring import MonitorRunner
 from .routers import (
     auth,
     backup,
+    bookmarks,
     docs,
     grafana_proxy,
     hub_metrics,
@@ -21,6 +22,7 @@ from .routers import (
     services,
     settings as settings_router,
     sites,
+    transfer,
     users,
     vault,
     widgets,
@@ -60,7 +62,7 @@ def health():
 
 
 for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
-               integrations, hub_metrics):
+               integrations, hub_metrics, bookmarks, transfer):
     app.include_router(module.router, prefix="/api")
 # Grafana through the hub, at /grafana/ (not under /api).
 app.include_router(grafana_proxy.router)

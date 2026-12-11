@@ -254,7 +254,12 @@ notification channels that subscribe to *Grafana alerts*.
   groups to reorder them. `⌘K` / `Ctrl+K` / `/` opens quick search (services, docs, vault
   item names, Proxmox guests, pages) and **actions**: type `restart plex`, `stop nas`,
   `console plex`, `run <monitor>`, `maintenance sonarr` or `copy wifi` (editors; consoles are
-  for admins). Shut down, reboot and force stop ask for a second Enter.
+  for admins). Shut down, reboot and force stop ask for a second Enter. **Bookmarks** (links
+  that aren't services) sit in their own section under the groups, by category.
+- **Coming from Homepage?** Settings → Import & export takes your `services.yaml`,
+  `widgets.yaml` and `bookmarks.yaml`, shows a preview, then creates the groups, services,
+  widgets, monitors and bookmarks. It can also export the hub back out in Homepage's format,
+  without secrets.
 - **Service sites** (`/services/<slug>`): overview with widgets, monitors and the linked Proxmox
   guest; **Docs** (markdown runbooks, `⌘S` to save); **Vault** (passwords, TOTP codes, secure
   notes; editors and admins only, reveals are audited).
@@ -292,7 +297,7 @@ notification channels that subscribe to *Grafana alerts*.
   `sudo chown 10001` that folder, and run `docker compose up -d`. A failed backup sends a
   security notification.
 - **Settings** has a list of sections on the left (Appearance, Account, Users, Proxmox,
-  Integrations, Notifications, Backup, Audit log). The audit log filters by user, action and
+  Integrations, Notifications, Import & export, Backup, Audit log). The audit log filters by user, action and
   date, pages through older entries and exports CSV. Under Account you see your recent
   sign-ins and can **sign out everywhere else**.
 - **Roles**: viewer (services, docs, status) · editor (+ edit, vault, power actions) ·

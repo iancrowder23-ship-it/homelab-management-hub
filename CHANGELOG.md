@@ -3,6 +3,25 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Add-ons, part 1: switching from Homepage (roadmap Phase 5)
+
+### Added
+- **Import from Homepage** (Settings → Import & export, editors and admins): paste or upload
+  `services.yaml`, `widgets.yaml` and `bookmarks.yaml`. A preview shows the groups, services,
+  widgets, monitors and bookmarks that would be created before anything changes. Homepage
+  widgets are matched to the hub's (about 35 types, including `customapi`), `siteMonitor`
+  becomes an HTTP monitor and `ping` a ping monitor. Widgets with no match are listed, not
+  dropped. Nothing is overwritten: existing groups are reused and existing services and
+  bookmarks are skipped, so importing twice is safe. API keys written as
+  `{{HOMEPAGE_VAR_…}}` can't be read, so those widgets are marked "needs key".
+- **Export** the hub's services, header widgets and bookmarks as Homepage YAML. Secrets are
+  never included; each becomes a `{{HOMEPAGE_VAR_…}}` placeholder.
+- **Bookmarks:** quick links that aren't services, grouped by category, in their own section
+  under the services and in ⌘K search. Add, edit and reorder them in edit mode.
+
+### Upgrade notes
+- Adds migration `0006_bookmarks`, applied automatically on start.
+
 ## 2026-12-11 — Finishing what's started (roadmap Phase 4)
 
 ### Added

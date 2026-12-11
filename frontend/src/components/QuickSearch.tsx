@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { Activity, FileText, KeyRound, LayoutGrid, Server, Settings, Zap } from "lucide-react";
+import { Activity, Bookmark, FileText, KeyRound, LayoutGrid, Server, Settings, Zap } from "lucide-react";
 import { api, canEdit, servicePath, type Monitor, type PveConnectionResources, type SearchHit } from "../lib/api";
 import { useAuth } from "../auth";
 import { useServices } from "../lib/services";
@@ -95,6 +95,7 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
     if (verb) return actionItems;
 
     const res: Item[] = hits.map((h) => {
+      if (h.kind === "bookmark") return { ...h, where: `Bookmarks › ${h.category ?? ""}` };
       const name = h.kind === "service" ? h.title : (h.subtitle ?? "").split(" · ")[0];
       return {
         ...h,
@@ -123,7 +124,11 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
     const it = items[i];
     if (!it || busy) return;
     const a = it.action;
-    if (!a) { if (it.go) { nav(it.go); onClose(); } return; }
+    if (!a) {
+      if (it.go) { nav(it.go); onClose(); }
+      else if (it.kind === "bookmark" && it.url) { window.open(it.url, "_blank", "noopener"); onClose(); }
+      return;
+    }
     if (a.to) { nav(a.to); onClose(); return; }
     if (a.confirm && armed !== i) { setArmed(i); return; }
     setArmed(null);
@@ -160,6 +165,7 @@ export default function QuickSearch({ onClose }: { onClose: () => void }) {
     : it.kind === "doc" ? <FileText size={18} />
     : it.kind === "vault" ? <KeyRound size={18} />
     : it.kind === "guest" ? <Server size={18} />
+    : it.kind === "bookmark" && !(it as SearchHit).icon ? <Bookmark size={18} />
     : <ServiceIcon icon={(it as SearchHit).icon} name={it.title} />;
 
   return (
