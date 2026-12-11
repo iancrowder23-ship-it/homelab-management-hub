@@ -95,8 +95,11 @@ def restore(body: RestoreIn, request: Request, db: Session = Depends(get_db), us
     reauthenticate(db, user, body, "backup")
     me = (user.id, user.username, user.session_version)
     used_counter = user.totp_last_counter
-    my_session = db.get(UserSession, getattr(request.state, "sid", None) or "")
-    my_session = {c.name: getattr(my_session, c.name) for c in UserSession.__table__.columns} if my_session else None
+    # Backups don't hold sign-ins, and replacing the users table drops every session row. Keep
+    # the sessions of accounts that come back unchanged (same id, username and session_version),
+    # so a restore doesn't sign everyone out.
+    accounts = {u.id: (u.username, u.session_version) for u in db.scalars(select(User))}
+    kept_sessions = [{c.name: getattr(r, c.name) for c in UserSession.__table__.columns} for r in db.scalars(select(UserSession))]
     try:
         counts = restore_backup(db, doc, body.recovery_key)
         db.commit()
@@ -113,9 +116,12 @@ def restore(body: RestoreIn, request: Request, db: Session = Depends(get_db), us
         restored_me.totp_last_counter = used_counter  # the code just used must not become replayable
     audit(db, restored_me, "backup.restore", detail={"tables": counts, "created_at": doc.get("created_at")}, request=request)
     still_signed_in = bool(restored_me and restored_me.id == me[0] and restored_me.session_version == me[2] and restored_me.is_active)
-    if still_signed_in and my_session:  # backups don't hold sign-ins: keep this browser's
-        db.add(UserSession(**my_session))
-        db.commit()
+    now_accounts = {u.id: (u.username, u.session_version, u.is_active) for u in db.scalars(select(User))}
+    for row in kept_sessions:
+        before, after = accounts.get(row["user_id"]), now_accounts.get(row["user_id"])
+        if before and after and after[2] and before == after[:2]:
+            db.add(UserSession(**row))
+    db.commit()
     return {"restored": counts, "signed_in": still_signed_in}
 
 
