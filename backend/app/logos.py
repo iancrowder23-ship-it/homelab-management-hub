@@ -87,7 +87,7 @@ WIDGET_LOGOS = {
     "pbs": "proxmox-backup-server", "speedtest": "speedtest-tracker", "portainer_containers": "portainer",
     "homeassistant": "home-assistant", "pihole": "pi-hole", "adguard": "adguard-home",
     "npm": "nginx-proxy-manager", "uptimekuma": "uptime-kuma", "paperless": "paperless-ngx",
-    "grafana_panel": "grafana", "promql": "prometheus",
+    "grafana_panel": "grafana", "promql": "prometheus", "cloudflare_tunnels": "cloudflared",
 }
 WIDGETS_WITHOUT_LOGO = {"clock", "search", "markdown", "iframe", "custom_api", "monitors"}
 

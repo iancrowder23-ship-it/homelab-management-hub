@@ -549,6 +549,18 @@ DEFS: list[WidgetDef] = [
             FieldDef("height", "Height (px)", kind="number", required=False),
         ],
     ),
+    # --- Cloudflare (Settings → Integrations) ---------------------------------------------
+    WidgetDef(
+        "cloudflare", "Cloudflare traffic", "network", kind="internal", icon="cloudflare",
+        description="Requests, cache hit rate, bandwidth and threats over the last 24 hours, from the Cloudflare "
+                    "connection in Settings → Integrations.",
+        fields=[FieldDef("zone", "Zone (blank = all zones)", required=False, placeholder="example.com")],
+    ),
+    WidgetDef(
+        "cloudflare_tunnels", "Cloudflare Tunnels", "network", kind="internal", icon="cloudflare",
+        description="Healthy, degraded and down tunnels, from the Cloudflare connection in Settings → Integrations.",
+        fields=[FieldDef("tunnel", "Tunnel name (blank = all tunnels)", required=False)],
+    ),
     WidgetDef("clock", "Clock & greeting", "info", kind="frontend",
               fields=[FieldDef("format24", "24-hour clock", kind="bool", required=False)]),
     WidgetDef("search", "Web search", "info", kind="frontend",

@@ -3,6 +3,28 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Cloudflare
+
+### Added
+- **Cloudflare integration.** Connect it in Settings › Integrations with a read-only Cloudflare
+  API token; the page lists exactly which permissions to give it, and Save & test checks each
+  one. The token is stored encrypted with the recovery key and never sent back to a browser.
+- A **Cloudflare page** in the sidebar: every zone's status, Under Attack mode, SSL/TLS
+  settings, edge-certificate expiry and 24-hour traffic (requests, cache rate, bandwidth,
+  threats); a Traffic tab with a chart, top countries and response codes over 24 hours, 7 or 30
+  days; Tunnels with each connector and the public hostnames it serves; Certificates; and
+  Security events (blocks and challenges, with the latest requests).
+- **DNS checked against your services.** Records are matched to services by host name or IP,
+  and the hub flags proxied records pointing at private addresses, hostnames routed to a tunnel
+  that's down, IPs that differ from the service's, and services with no record at all.
+- **Purge cache** for editors (everything or specific URLs), recorded in the audit log.
+- **Cloudflare traffic** and **Cloudflare Tunnels** widgets, and a **Cloudflare Tunnel** monitor
+  type that alerts when a tunnel goes down (one click from the Tunnels tab).
+
+### Upgrading
+- Nothing to do: no migration. The hub only reads from Cloudflare (apart from purging) and
+  stays as private as before.
+
 ## 2026-12-11 — Custom backgrounds and a right-click menu
 
 ### Added

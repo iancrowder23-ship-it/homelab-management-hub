@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { Activity, Keyboard, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
+import { Activity, Cloud, Keyboard, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
 import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
 import { useServices } from "../lib/services";
 import { useGrafana } from "../lib/grafana";
+import { useCloudflare } from "../lib/cloudflare";
 import { usePoll } from "../lib/hooks";
 import { useShortcut } from "../lib/shortcuts";
 import { useMedia } from "../lib/media";
@@ -52,6 +53,7 @@ function ShellInner({
   const { appearance } = useTheme();
   const { data } = useServices();
   const { embed } = useGrafana();
+  const cloudflare = useCloudflare();
   const nav = useNavigate();
   const setSearchOpen = (open: boolean | ((o: boolean) => boolean)) =>
     setSearch((cur) => ((typeof open === "function" ? open(!!cur) : open) ? (cur ?? { q: "" }) : null));
@@ -115,6 +117,7 @@ function ShellInner({
           {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
           {link("/proxmox", <Server />, "Proxmox")}
           {link("/network", <Network />, "Network")}
+          {cloudflare.connected && link("/cloudflare", <Cloud />, "Cloudflare")}
           {embed.connected && link("/metrics", <LineChart />, "Metrics")}
         </nav>
 

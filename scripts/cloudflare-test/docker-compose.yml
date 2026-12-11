@@ -1,0 +1,19 @@
+# A mock Cloudflare API next to the hub, for CI and local testing of the Cloudflare integration.
+# Not needed to run the hub.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml \
+#     -f scripts/cloudflare-test/docker-compose.yml up -d --build
+#   SMOKE_CLOUDFLARE=1 python scripts/smoke_test.py
+#
+# The hub's API sends its Cloudflare calls to the mock instead of api.cloudflare.com.
+
+services:
+  api:
+    environment:
+      CLOUDFLARE_API_URL: http://cf-mock:8787/client/v4
+
+  cf-mock:
+    image: python:3.13-alpine
+    command: ["python3", "/mock/mock_cloudflare.py"]
+    volumes:
+      - ./scripts/cloudflare-test:/mock:ro

@@ -300,7 +300,7 @@ class Monitor(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(128))
-    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain | ping | promql
+    type: Mapped[str] = mapped_column(String(16))  # http | tcp | tls | domain | ping | promql | cf_tunnel
     target: Mapped[str] = mapped_column(String(1024))
     interval_seconds: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
@@ -376,6 +376,8 @@ class Integration(Base):
     grafana       url, config {mode, browser_url, prometheus_url, verify_tls, admin_as_editor,
                   metrics_dashboards}, secret {token}
     hub_metrics   no url; secret {scrape_token, webhook_token}, generated on first use
+    cloudflare    no url; config {account_id, zone_ids}, secret {token} (purpose "cloudflare",
+                  not "integration"; see app/cloudflare.py)
     """
 
     __tablename__ = "integrations"
@@ -384,7 +386,7 @@ class Integration(Base):
     type: Mapped[str] = mapped_column(String(32), unique=True)
     url: Mapped[str | None] = mapped_column(String(1024))
     config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
-    # Encrypted JSON (purpose "integration").
+    # Encrypted JSON (purpose "integration"; "cloudflare" for the Cloudflare row).
     secret_config_enc: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
