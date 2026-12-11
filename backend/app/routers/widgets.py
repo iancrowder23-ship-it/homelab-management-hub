@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import cloudflare as cf
 from ..crypto import decrypt_json, encrypt_json
 from ..db import SessionLocal, get_db
 from ..deps import get_current_user, require_role
@@ -204,6 +205,50 @@ async def _proxmox_summary(cfg: dict) -> list[dict]:
     ]
 
 
+async def _cloudflare_traffic(cfg: dict) -> list[dict]:
+    conn = await run_in_threadpool(cf.load_conn)
+    if not conn:
+        raise WidgetError("Cloudflare is not connected (Settings → Integrations)")
+    zones = await cf.zones(conn)
+    if cfg.get("zone"):
+        zones = [z for z in zones if z["name"] == str(cfg["zone"]).strip().lower()]
+        if not zones:
+            raise WidgetError(f"no zone called {cfg['zone']}")
+    results = await asyncio.gather(*(cf.traffic(conn, z["id"]) for z in zones))
+    req = sum(r["totals"]["requests"] for r in results)
+    cached = sum(r["totals"]["cached_requests"] for r in results)
+    return [
+        {"label": "Requests", "value": req, "fmt": "number"},
+        {"label": "Cached", "value": round(cached / req * 100, 1) if req else None, "fmt": "percent"},
+        {"label": "Bandwidth", "value": sum(r["totals"]["bytes"] for r in results), "fmt": "bytes"},
+        {"label": "Threats", "value": sum(r["totals"]["threats"] for r in results), "fmt": "number"},
+    ]
+
+
+async def _cloudflare_tunnels(cfg: dict) -> list[dict]:
+    conn = await run_in_threadpool(cf.load_conn)
+    if not conn:
+        raise WidgetError("Cloudflare is not connected (Settings → Integrations)")
+    tunnels = await cf.tunnels(conn)
+    if cfg.get("tunnel"):
+        tunnels = [t for t in tunnels if t["name"] == cfg["tunnel"] or t["id"] == cfg["tunnel"]]
+        if not tunnels:
+            raise WidgetError(f"no tunnel called {cfg['tunnel']}")
+    if len(tunnels) == 1:
+        t = tunnels[0]
+        tone = {"healthy": "good", "degraded": "warn"}.get(t["status"], "bad")
+        return [
+            {"label": "Status", "value": t["status"], "fmt": "text", "tone": tone},
+            {"label": "Connections", "value": len(t["connections"]), "fmt": "number"},
+        ]
+    count = lambda *s: sum(1 for t in tunnels if t["status"] in s)  # noqa: E731
+    return [
+        {"label": "Healthy", "value": count("healthy"), "fmt": "number", "tone": "good"},
+        {"label": "Degraded", "value": count("degraded"), "fmt": "number", "tone": "warn"},
+        {"label": "Down", "value": count("down", "inactive"), "fmt": "number", "tone": "bad"},
+    ]
+
+
 @router.get("/widgets/{widget_id}/data")
 async def widget_data(widget_id: int, _: User = Depends(get_current_user)):
     cached = _CACHE.get(widget_id)
@@ -223,6 +268,10 @@ async def widget_data(widget_id: int, _: User = Depends(get_current_user)):
             items = await _proxmox_summary(cfg)
         elif wtype == "promql":
             items = await _promql(cfg, values)
+        elif wtype == "cloudflare":
+            items = await _cloudflare_traffic(cfg)
+        elif wtype == "cloudflare_tunnels":
+            items = await _cloudflare_tunnels(cfg)
         elif wtype == "monitors":
             items = await run_in_threadpool(_monitor_counts)
         else:

@@ -19,6 +19,8 @@ import NetworkPage from "./pages/NetworkPage";
 import StatusBoard from "./pages/StatusBoard";
 import DocLinkPage from "./pages/DocLinkPage";
 import { GrafanaProvider } from "./lib/grafana";
+import { CloudflareProvider } from "./lib/cloudflare";
+import CloudflarePage from "./pages/CloudflarePage";
 import NotFound from "./pages/NotFound";
 
 /** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
@@ -61,36 +63,39 @@ export default function App() {
       <Wallpaper />
       <ServicesProvider>
         <GrafanaProvider>
-          <Routes>
-            {/* Full screen, without the sidebar. */}
-            <Route path="/board" element={<StatusBoard />} />
-            <Route
-              path="*"
-              element={
-                <Shell>
-                  <Routes>
-                    <Route path="/" element={<KeepQueryRedirect to="/services" />} />
-                    <Route path="/services" element={<ServicesPage />} />
-                    <Route path="/services/:slug" element={<ServicePage />} />
-                    <Route path="/services/:slug/:tab" element={<ServicePage />} />
-                    <Route path="/status" element={<StatusPage />} />
-                    <Route path="/vault" element={<VaultPage />} />
-                    <Route path="/proxmox" element={<ProxmoxPage />} />
-                    <Route path="/proxmox/:conn/:node/:kind/:vmid" element={<GuestPage />} />
-                    <Route path="/metrics" element={<MetricsPage />} />
-                    <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
-                    <Route path="/settings/*" element={<SettingsPage />} />
-                    <Route path="/network/*" element={<NetworkPage />} />
-                    <Route path="/go/doc" element={<DocLinkPage />} />
-                    {/* Old addresses keep working. */}
-                    <Route path="/s/:slug" element={<LegacyServiceRedirect />} />
-                    <Route path="/monitors" element={<KeepQueryRedirect to="/status" />} />
-                    <Route path="*" element={<NotFound />} />
-                  </Routes>
-                </Shell>
-              }
-            />
-          </Routes>
+          <CloudflareProvider>
+            <Routes>
+              {/* Full screen, without the sidebar. */}
+              <Route path="/board" element={<StatusBoard />} />
+              <Route
+                path="*"
+                element={
+                  <Shell>
+                    <Routes>
+                      <Route path="/" element={<KeepQueryRedirect to="/services" />} />
+                      <Route path="/services" element={<ServicesPage />} />
+                      <Route path="/services/:slug" element={<ServicePage />} />
+                      <Route path="/services/:slug/:tab" element={<ServicePage />} />
+                      <Route path="/status" element={<StatusPage />} />
+                      <Route path="/vault" element={<VaultPage />} />
+                      <Route path="/proxmox" element={<ProxmoxPage />} />
+                      <Route path="/proxmox/:conn/:node/:kind/:vmid" element={<GuestPage />} />
+                      <Route path="/metrics" element={<MetricsPage />} />
+                      <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
+                      <Route path="/settings/*" element={<SettingsPage />} />
+                      <Route path="/network/*" element={<NetworkPage />} />
+                      <Route path="/cloudflare/*" element={<CloudflarePage />} />
+                      <Route path="/go/doc" element={<DocLinkPage />} />
+                      {/* Old addresses keep working. */}
+                      <Route path="/s/:slug" element={<LegacyServiceRedirect />} />
+                      <Route path="/monitors" element={<KeepQueryRedirect to="/status" />} />
+                      <Route path="*" element={<NotFound />} />
+                    </Routes>
+                  </Shell>
+                }
+              />
+            </Routes>
+          </CloudflareProvider>
         </GrafanaProvider>
       </ServicesProvider>
     </ThemeProvider>

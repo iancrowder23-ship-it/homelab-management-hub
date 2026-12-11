@@ -254,6 +254,31 @@ notification channels that subscribe to *Grafana alerts*.
 
 ---
 
+## Connecting Cloudflare
+
+If your domains are on Cloudflare, the hub can show their traffic, DNS, edge certificates,
+security events and Cloudflare Tunnel health. It only reads from Cloudflare (plus a Purge cache
+button) and doesn't expose the hub itself.
+
+**1. Make a token.** In Cloudflare: My Profile → API Tokens → Create Token → Custom token, with
+these permissions (Settings → Integrations lists them too):
+
+- Zone → Zone → Read, Zone → Zone Settings → Read, Zone → DNS → Read,
+  Zone → SSL and Certificates → Read, Zone → Analytics → Read
+- Account → Cloudflare Tunnel → Read
+- optional: Zone → Cache Purge → Purge, for the Purge cache button
+
+Zone Resources: all zones, or just the ones you want. Account Resources: your account.
+
+**2. Connect it.** Settings → Integrations → Cloudflare: paste the token (and, for an
+account-owned token, your account ID), then **Save & test**. Each permission gets a check
+mark or the reason it failed. The token is encrypted with the recovery key and never shown
+again. Pick which zones to show if you don't want all of them.
+
+A **Cloudflare** page then appears in the sidebar. Add the **Cloudflare traffic** or
+**Cloudflare Tunnels** widget to the Services page, and a **Cloudflare Tunnel** monitor (one click
+from the Tunnels tab) to get an alert when a tunnel drops.
+
 ## Using it
 
 - **Services** (the home page): click a card to open its site, or ↗ to open the app. Filter

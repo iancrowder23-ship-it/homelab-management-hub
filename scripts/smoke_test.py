@@ -41,6 +41,7 @@ SINK = os.environ.get("SMOKE_WEBHOOK_SINK")
 GRAFANA = os.environ.get("SMOKE_GRAFANA", "").rstrip("/")
 METRICS_OUT = os.environ.get("SMOKE_METRICS_OUT")
 BACKUPS = bool(os.environ.get("SMOKE_BACKUPS"))
+CLOUDFLARE = bool(os.environ.get("SMOKE_CLOUDFLARE"))  # needs scripts/cloudflare-test/docker-compose.yml
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -265,6 +266,8 @@ def main() -> None:
     more_add_ons(viewer, secret)
     logos(viewer)
     backgrounds(viewer)
+    if CLOUDFLARE:
+        cloudflare(viewer, secret)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -1065,6 +1068,98 @@ def backgrounds(viewer) -> None:
     assert any(e["action"] == "background.delete" for e in call("GET", "/api/audit")["entries"])
     call("PUT", "/api/settings/appearance", {"wallpaper_dark": ""})
     step("backgrounds: shared and personal uploads, SVG refused, private to their owner, fit settings validated, deletes fall back")
+
+
+def cloudflare(viewer, secret: str) -> None:
+    """The Cloudflare integration against scripts/cloudflare-test's mock API."""
+    zone_a, zone_b = "a" * 32, "b" * 32
+    assert call("GET", "/api/cloudflare/status", via=viewer) == {"connected": False}
+    call("GET", "/api/cloudflare/overview", expect=400)
+    call("PUT", "/api/integrations/cloudflare", {"token": "smoke-cf-token"}, via=viewer, expect=403)
+    call("PUT", "/api/integrations/cloudflare", {"token": "bad token!"}, expect=422)
+    call("PUT", "/api/integrations/cloudflare", {}, expect=400)
+    saved = call("PUT", "/api/integrations/cloudflare", {"token": "smoke-cf-token"})
+    assert saved["configured"] and saved["token_set"] and "smoke-cf-token" not in json.dumps(saved), saved
+    assert "smoke-cf-token" not in json.dumps(call("GET", "/api/integrations/cloudflare"))
+    test = call("POST", "/api/integrations/cloudflare/test")
+    assert test["ok"] and all(c["ok"] for c in test["checks"].values()), test
+    assert len(call("GET", "/api/integrations/cloudflare/zones")) == 2
+    call("GET", "/api/integrations/cloudflare/zones", via=viewer, expect=403)
+    step("Cloudflare: token saved encrypted and never returned, connection test passes every permission")
+
+    # The token has its own purpose string: key rotation and restoring a backup made with an
+    # older key both re-encrypt it.
+    rotate = {"password": PASSWORD}
+    k1 = call("POST", "/api/auth/recovery-key/rotate", {**rotate, "code": fresh_code(secret)})["recovery_key"]
+    assert call("POST", "/api/integrations/cloudflare/test")["ok"]
+    b64 = base64.b64encode(call("POST", "/api/backup", {**rotate, "code": fresh_code(secret)})).decode()
+    call("POST", "/api/auth/recovery-key/rotate", {**rotate, "code": fresh_code(secret)})
+    r = call("POST", "/api/backup/restore", {**rotate, "code": fresh_code(secret), "backup": b64, "recovery_key": k1})
+    assert r["restored"], r
+    assert call("POST", "/api/integrations/cloudflare/test")["ok"]
+    step("Cloudflare: token survives recovery-key rotation and a restore from an older key")
+
+    assert call("GET", "/api/cloudflare/status", via=viewer) == {"connected": True}
+    ov = call("GET", "/api/cloudflare/overview", via=viewer)
+    zones = {z["name"]: z for z in ov["zones"]}
+    assert set(zones) == {"example.com", "lab.example.net"}, zones
+    assert zones["lab.example.net"]["under_attack"] and not zones["example.com"]["under_attack"]
+    assert zones["example.com"]["traffic"]["requests"] > 0 and zones["example.com"]["traffic"]["cached_pct"] > 0
+    assert zones["lab.example.net"]["certificates"]["soonest"]["days_left"] == 12, zones["lab.example.net"]
+    assert ov["tunnels"] == {"count": 2, "by_status": {"healthy": 1, "down": 1}, "error": None}, ov["tunnels"]
+    week = call("GET", f"/api/cloudflare/zones/{zone_a}/analytics?range=7d", via=viewer)
+    assert len(week["series"]) == 7 and week["statuses"]["5xx"] > 0, week
+    call("GET", f"/api/cloudflare/zones/{zone_a}/analytics?range=1y", via=viewer, expect=422)
+    call("GET", f"/api/cloudflare/zones/{'d' * 32}/analytics", via=viewer, expect=404)
+    sec = call("GET", f"/api/cloudflare/zones/{zone_a}/security", via=viewer)
+    assert sec["total"] == 12 and sec["by_action"]["block"] == 4 and len(sec["events"]) == 12, sec
+    tunnels = {t["name"]: t for t in call("GET", "/api/cloudflare/tunnels", via=viewer)}
+    assert tunnels["homelab"]["connectors"] == 1 and len(tunnels["homelab"]["connections"]) == 2
+    assert [r["hostname"] for r in tunnels["homelab"]["routes"]] == ["media.example.com", "home.example.com"]
+    step("Cloudflare: zones, Under Attack mode, traffic, certificates, security events, tunnels and their routes")
+
+    home = call("POST", "/api/services", {"name": "CF Home", "url": "https://home.example.com"}, expect=201)
+    nas = call("POST", "/api/services", {"name": "CF NAS", "url": "http://nas.example.com", "ip": "10.0.0.6"}, expect=201)
+    gone = call("POST", "/api/services", {"name": "CF Missing", "url": "https://wiki.example.com"}, expect=201)
+    dns = call("GET", "/api/cloudflare/dns", via=viewer)
+    recs = {(r["name"], r["type"]): r for r in dns["records"]}
+    assert ("example.com", "TXT") not in recs
+    tones = lambda r: [n["tone"] for n in r["notes"]]  # noqa: E731
+    assert "bad" in tones(recs["home.example.com", "A"]) and recs["home.example.com", "A"]["services"][0]["name"] == "CF Home"
+    assert any("tunnel homelab serves" in n["text"] for n in recs["home.example.com", "A"]["notes"])
+    assert recs["media.example.com", "CNAME"]["tunnel"]["name"] == "homelab" and not recs["media.example.com", "CNAME"]["notes"]
+    assert "bad" in tones(recs["old.example.com", "CNAME"])
+    assert set(tones(recs["nas.example.com", "A"])) == {"info", "warn"}, recs["nas.example.com", "A"]
+    assert [m["host"] for m in dns["missing"]] == ["wiki.example.com"], dns["missing"]
+    assert dns["summary"]["problems"] == 3, dns["summary"]
+    for s in (home, nas, gone):
+        call("DELETE", f"/api/services/{s['id']}", expect=204)
+    step("Cloudflare: DNS records paired with services, private/proxied, dead tunnel and missing records flagged")
+
+    call("POST", f"/api/cloudflare/zones/{zone_a}/purge", {}, via=viewer, expect=403)
+    call("POST", f"/api/cloudflare/zones/{zone_a}/purge", {"files": ["/relative"]}, expect=422)
+    assert call("POST", f"/api/cloudflare/zones/{zone_a}/purge", {})["purged"] == "everything"
+    call("POST", f"/api/cloudflare/zones/{zone_b}/purge", {"files": ["https://grafana.lab.example.net/app.js"]})
+    assert any(e["action"] == "cloudflare.purge" for e in call("GET", "/api/audit")["entries"])
+    step("Cloudflare: cache purge for editors only, audited")
+
+    w = call("POST", "/api/widgets", {"type": "cloudflare", "config": {"zone": "example.com"}}, expect=201)
+    items = {i["label"]: i["value"] for i in call("GET", f"/api/widgets/{w['id']}/data")["items"]}
+    assert items["Requests"] > 0 and items["Threats"] >= 0, items
+    tw = call("POST", "/api/widgets", {"type": "cloudflare_tunnels", "config": {}}, expect=201)
+    items = {i["label"]: i["value"] for i in call("GET", f"/api/widgets/{tw['id']}/data")["items"]}
+    assert items == {"Healthy": 1, "Degraded": 0, "Down": 1}, items
+    up = call("POST", "/api/monitors", {"name": "tunnel", "type": "cf_tunnel", "target": "homelab"}, expect=201)
+    assert call("POST", f"/api/monitors/{up['id']}/run")["status"] == "up"
+    down = call("POST", "/api/monitors", {"name": "old tunnel", "type": "cf_tunnel", "target": "old-vps"}, expect=201)
+    assert call("POST", f"/api/monitors/{down['id']}/run")["status"] == "down"
+    for path in (f"/api/widgets/{w['id']}", f"/api/widgets/{tw['id']}", f"/api/monitors/{up['id']}", f"/api/monitors/{down['id']}"):
+        call("DELETE", path, expect=204)
+    step("Cloudflare: traffic and tunnel widgets, tunnel monitors")
+
+    call("DELETE", "/api/integrations/cloudflare", expect=204)
+    assert call("GET", "/api/cloudflare/status", via=viewer) == {"connected": False}
+    step("Cloudflare: disconnect")
 
 
 if __name__ == "__main__":

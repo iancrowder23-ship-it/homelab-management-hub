@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # If set, the first-run admin setup form must supply this token.
     setup_token: str | None = None
 
+    # Where the Cloudflare integration sends API calls (tests point it at a mock).
+    cloudflare_api_url: str = "https://api.cloudflare.com/client/v4"
+
     monitor_tick_seconds: int = 5
     log_level: str = "info"
 

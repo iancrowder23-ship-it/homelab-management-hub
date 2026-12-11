@@ -11,6 +11,8 @@ Types:
   promql  a Prometheus instant query (the target; {{ip}}, {{slug}}… are filled from the
           service) through the Grafana connection; up when every series it returns is above
           config.above (default 0), down when one isn't or it returns nothing.
+  cf_tunnel  a Cloudflare Tunnel (the target is its name or id) through the Cloudflare
+          connection: up when healthy, warn when degraded, down when down or inactive.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from urllib.parse import urlparse
 import httpx
 from sqlalchemy import delete, select
 
+from . import cloudflare as cf
 from .automations import on_monitor_alert
 from .automations import run_due as run_due_automations
 from .backup_schedule import run_scheduled_backup_if_due
@@ -243,7 +246,31 @@ async def check_promql(m: Snapshot) -> Result:
     return Result("down", latency, f"{shown} (needs to be above {above:g})")
 
 
-CHECKS = {"promql": check_promql, "http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping}
+async def check_cf_tunnel(m: Snapshot) -> Result:
+    conn = await asyncio.to_thread(cf.load_conn)
+    if not conn:
+        return Result("down", None, "Cloudflare is not connected (Settings → Integrations)")
+    start = time.perf_counter()
+    try:
+        tunnels = await cf.tunnels(conn)
+    except cf.CloudflareError as exc:
+        return Result("down", None, str(exc)[:500])
+    latency = int((time.perf_counter() - start) * 1000)
+    target = m.target.strip()
+    t = next((t for t in tunnels if target in (t["id"], t["name"])), None)
+    if not t:
+        return Result("down", latency, f"no tunnel called {target}")
+    n = len(t["connections"])
+    where = ", ".join(sorted({c["colo"] for c in t["connections"] if c["colo"]})) or "no edge"
+    msg = f"{t['status']}, {n} connection{'' if n == 1 else 's'} ({where})"
+    status = {"healthy": "up", "degraded": "warn"}.get(t["status"], "down")
+    return Result(status, latency, msg)
+
+
+CHECKS = {
+    "http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping,
+    "promql": check_promql, "cf_tunnel": check_cf_tunnel,
+}
 
 
 async def run_check(m: Snapshot) -> Result:

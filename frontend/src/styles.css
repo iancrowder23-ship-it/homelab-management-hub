@@ -3849,3 +3849,208 @@ table.shortcuts td {
     display: none;
   }
 }
+
+/* Cloudflare page */
+.cf-zones {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 14px;
+}
+.cf-zones > .panel + .panel,
+.cf-pair > .panel + .panel {
+  margin-top: 0;
+}
+.cf-zone .panel-head {
+  gap: 6px;
+}
+.cf-stats {
+  grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+}
+.pill.good {
+  background: color-mix(in srgb, var(--good) 20%, transparent);
+  color: var(--text);
+}
+.pill.warn {
+  background: color-mix(in srgb, var(--warn) 24%, transparent);
+  color: var(--text);
+}
+.warn-text {
+  color: var(--warn);
+}
+.cf-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+}
+.cf-facts dt {
+  color: var(--text-2);
+}
+.cf-facts dd {
+  margin: 0;
+  text-align: right;
+}
+.cf-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+  color: var(--bad);
+}
+.cf-problem svg {
+  flex: none;
+  margin-top: 2px;
+}
+.cf-spark {
+  display: block;
+  width: 100%;
+  height: 30px;
+  margin-top: 8px;
+}
+.cf-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.cf-chart {
+  position: relative;
+}
+.cf-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.cf-chart-empty {
+  padding: 30px 0;
+  text-align: center;
+}
+.cf-grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+.cf-axis {
+  fill: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cf-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.cf-cross {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.cf-point {
+  fill: var(--accent);
+  stroke: rgba(var(--glass-rgb), 1);
+  stroke-width: 2;
+}
+.cf-tip {
+  position: absolute;
+  top: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: var(--fs-sm);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+.cf-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cf-bars li {
+  display: grid;
+  grid-template-columns: minmax(70px, 140px) 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+}
+.cf-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cf-bar-track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.cf-bar {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.cf-bar.warn {
+  background: var(--warn);
+}
+.cf-bar.bad {
+  background: var(--bad);
+}
+.cf-bar-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.cf-content {
+  max-width: 280px;
+}
+.cf-pair .section-title,
+.cf-missing-title {
+  margin-bottom: 10px;
+}
+.cf-proxied,
+td .faint {
+  white-space: nowrap;
+}
+.cf-proxied {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #f38020;
+}
+td .faint svg,
+.cf-proxied svg {
+  vertical-align: -3px;
+}
+.cf-note.bad {
+  color: var(--bad);
+}
+.cf-note.warn {
+  color: var(--warn);
+}
+.cf-note.info {
+  color: var(--text-3);
+}
+.cf-perms {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: var(--fs-sm);
+  display: grid;
+  gap: 2px;
+}
+.cf-zone-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.cf-routes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--fs-sm);
+}
+.cf-zone .cf-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}

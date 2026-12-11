@@ -827,3 +827,138 @@ export interface LogoFillResult {
   updated: { id: number; name: string; icon: string; source: string }[];
   unknown: { id: number; name: string }[];
 }
+
+// --- Cloudflare -----------------------------------------------------------------------------
+
+export interface CloudflareSettings {
+  configured: boolean;
+  token_set?: boolean;
+  account_id?: string | null;
+  zone_ids?: string[];
+  permissions: { name: string; why: string }[];
+}
+
+export interface CfZone {
+  id: string;
+  name: string;
+  status: string | null;
+  paused: boolean;
+  plan: string | null;
+  account_id: string | null;
+  account_name: string | null;
+  name_servers: string[];
+}
+
+export interface CfTotals {
+  requests: number;
+  cached_requests: number;
+  bytes: number;
+  cached_bytes: number;
+  threats: number;
+  page_views: number;
+  cached_pct: number | null;
+  uniques_peak: number;
+}
+
+export interface CfCertificate {
+  id: string;
+  type: string | null;
+  status: string | null;
+  hosts: string[];
+  authority: string | null;
+  issuer: string | null;
+  expires_on: string | null;
+  days_left: number | null;
+}
+
+export interface CfZoneSummary extends CfZone {
+  settings: Record<string, string> | null;
+  under_attack: boolean;
+  traffic: CfTotals | null;
+  series: { ts: string; requests: number }[];
+  certificates: { count: number; soonest: CfCertificate | null } | null;
+  errors: Record<string, string>;
+}
+
+export interface CfOverview {
+  zones: CfZoneSummary[];
+  tunnels: { count: number; by_status: Record<string, number>; error: string | null };
+}
+
+export type CfRange = "24h" | "7d" | "30d";
+
+export interface CfTraffic {
+  range: CfRange;
+  totals: CfTotals;
+  series: { ts: string; requests: number; cached: number; bytes: number; threats: number }[];
+  countries: { country: string; requests: number; threats: number }[];
+  statuses: Record<"2xx" | "3xx" | "4xx" | "5xx", number>;
+}
+
+export interface CfSecurity {
+  range: CfRange;
+  total: number;
+  by_action: Record<string, number>;
+  by_source: Record<string, number>;
+  events: {
+    at: string;
+    action: string;
+    source: string;
+    ip: string;
+    country: string;
+    host: string;
+    path: string;
+    method: string;
+    rule: string | null;
+    user_agent: string | null;
+  }[];
+}
+
+export interface CfTunnel {
+  id: string;
+  account_id: string;
+  name: string;
+  status: "healthy" | "degraded" | "down" | "inactive" | string;
+  created_at: string | null;
+  active_at: string | null;
+  inactive_at: string | null;
+  remote_config: boolean;
+  connections: {
+    colo: string | null;
+    origin_ip: string | null;
+    opened_at: string | null;
+    version: string | null;
+    pending_reconnect: boolean;
+  }[];
+  connectors: number;
+  routes: { hostname: string; service: string; path: string | null }[];
+}
+
+export interface CfServiceRef {
+  id: number;
+  name: string;
+  slug: string;
+  icon: string | null;
+}
+
+export interface CfDnsRecord {
+  zone: string;
+  zone_id: string;
+  id: string;
+  type: string;
+  name: string;
+  content: string;
+  proxied: boolean;
+  ttl: number;
+  comment: string | null;
+  tunnel: { id: string; name: string; status: string } | null;
+  services: CfServiceRef[];
+  notes: { tone: "bad" | "warn" | "info"; text: string }[];
+}
+
+export interface CfDns {
+  records: CfDnsRecord[];
+  missing: { service: CfServiceRef; host: string }[];
+  summary: { records: number; linked: number; problems: number; missing: number };
+  errors: Record<string, string>;
+}

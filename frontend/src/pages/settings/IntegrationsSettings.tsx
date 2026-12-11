@@ -4,6 +4,7 @@ import { api, type GrafanaSettings } from "../../lib/api";
 import { useGrafana } from "../../lib/grafana";
 import { errMsg } from "../../components/common";
 import { ConfirmDialog } from "../../ui";
+import CloudflarePanel from "./CloudflarePanel";
 
 type Check = { ok: boolean; message: string };
 
@@ -54,7 +55,7 @@ enabled = true
 org_role = Viewer`;
 }
 
-/** Settings → Integrations: the Grafana connection and the hub's own metrics and webhook tokens. */
+/** Settings → Integrations: Grafana, Cloudflare, and the hub's own metrics and webhook tokens. */
 export default function IntegrationsSettings() {
   const { reload: reloadEmbed } = useGrafana();
   const [current, setCurrent] = useState<GrafanaSettings | null>(null);
@@ -227,6 +228,8 @@ export default function IntegrationsSettings() {
           </p>
         )}
       </div>
+
+      <CloudflarePanel />
 
       <HubTokens hub={hub} />
 

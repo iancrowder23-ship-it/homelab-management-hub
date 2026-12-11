@@ -31,6 +31,17 @@ from .models import Automation, Integration, NotificationChannel, ProxmoxConnect
 
 log = logging.getLogger("hub.keys")
 
+def _integration_purpose(row) -> str:
+    """Cloudflare's token has its own purpose; the other integrations share "integration"."""
+    kind = row.get("type") if isinstance(row, dict) else row.type
+    return "cloudflare" if kind == "cloudflare" else "integration"
+
+
+def purpose_of(purpose, row) -> str:
+    """A purpose is a string, or a function of the row (an ORM object or a backup's dict)."""
+    return purpose(row) if callable(purpose) else purpose
+
+
 # (model, column, purpose). Purposes must match the ones used where the value is written.
 ENCRYPTED_COLUMNS = [
     (User, "totp_secret_enc", "user-totp"),
@@ -38,7 +49,7 @@ ENCRYPTED_COLUMNS = [
     (Widget, "secret_config_enc", "widget"),
     (ProxmoxConnection, "secret_enc", "proxmox"),
     (NotificationChannel, "secret_config_enc", "notification"),
-    (Integration, "secret_config_enc", "integration"),
+    (Integration, "secret_config_enc", _integration_purpose),
     (Automation, "secret_config_enc", "automation"),
 ]
 
@@ -68,7 +79,8 @@ def reencrypt_all(db: Session, decrypt: crypto.Keyring, encrypt: crypto.Keyring)
     count = 0
     for model, column, purpose in ENCRYPTED_COLUMNS:
         for row in db.scalars(select(model).where(getattr(model, column).is_not(None))):
-            setattr(row, column, encrypt.encrypt(decrypt.decrypt(getattr(row, column), purpose), purpose))
+            p = purpose_of(purpose, row)
+            setattr(row, column, encrypt.encrypt(decrypt.decrypt(getattr(row, column), p), p))
             count += 1
     return count
 

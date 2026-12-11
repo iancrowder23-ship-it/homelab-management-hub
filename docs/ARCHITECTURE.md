@@ -151,6 +151,7 @@ service.
 | `COOKIE_SECURE` | false | force Secure cookies (otherwise automatic on HTTPS) |
 | `SETUP_TOKEN` | none | if set, first-run setup requires it |
 | `MONITOR_TICK_SECONDS` | 5 | how often the scheduler looks for due checks |
+| `CLOUDFLARE_API_URL` | `https://api.cloudflare.com/client/v4` | where Cloudflare calls go (the smoke test points it at a mock) |
 | `LOG_LEVEL` | info | Python log level |
 
 Compose-level options (`HUB_PORT`, `HUB_BIND`, `HUB_VERSION`) only affect ports and the
@@ -302,10 +303,13 @@ Code: [`app/crypto.py`](../backend/app/crypto.py).
 | `proxmox` | Proxmox token secret / password | `proxmox_connections.secret_enc` |
 | `notification` | notification channel secrets (tokens, webhook URLs, SMTP password) | `notification_channels.secret_config_enc` |
 | `integration` | the Grafana service-account token; the `/api/metrics` scrape token and Grafana webhook token | `integrations.secret_config_enc` |
+| `cloudflare` | the Cloudflare API token | `integrations.secret_config_enc` (the `cloudflare` row) |
 
   The list of encrypted columns lives in `ENCRYPTED_COLUMNS` in
   [`app/keys.py`](../backend/app/keys.py); rotation and restore both walk it, so a new
-  encrypted column must be added there.
+  encrypted column must be added there. A purpose there can also be a function of the row
+  (`purpose_of`): `integrations` uses `cloudflare` for the Cloudflare row and `integration`
+  for the others.
 
   *Why:* a ciphertext copied from one column to another fails to decrypt, so a bug or an
   attacker with write access can't, say, swap a vault blob into the Proxmox password field
@@ -596,6 +600,41 @@ admins (a viewer typing their address is sent to Overview, and the API refuses t
   layers by how deep their dependencies go; solid arrows are "depends on", dashed are
   "runs on", and each box shows its status colour. Services with no links are left out.
 
+### Cloudflare — [`app/cloudflare.py`](../backend/app/cloudflare.py), [`routers/cloudflare.py`](../backend/app/routers/cloudflare.py)
+
+One `integrations` row of type `cloudflare` holds an API token (encrypted, purpose
+`cloudflare`, write-only: the API only ever says `token_set`), an optional account id, and the
+zones to show (empty = all the token can read). Admins set it up in Settings → Integrations,
+which lists the read-only permissions to give the token and runs a test that tries each one.
+The hub only calls out to `api.cloudflare.com`; it never creates tunnels or DNS records, so the
+"local / Tailscale only" rule still holds.
+
+`/cloudflare` appears in the sidebar once connected ([`pages/CloudflarePage.tsx`](../frontend/src/pages/CloudflarePage.tsx)):
+
+- **Overview:** per zone, status (active / paused), Under Attack mode, 24-hour requests, cache
+  rate, bandwidth and threats with a sparkline, SSL/TLS mode, Always Use HTTPS, minimum TLS,
+  development mode and the soonest edge-certificate expiry; plus tunnel counts. Each piece is
+  fetched on its own (`safely`), so a token without one permission still shows the rest with
+  the error inline. **Purge cache** (editor, audited `cloudflare.purge`) purges everything or
+  up to 30 URLs.
+- **Traffic:** GraphQL `httpRequests1hGroups` for 24 hours, `httpRequests1dGroups` for 7 and 30
+  days: totals, a requests chart, top countries and response classes.
+- **DNS:** every zone's A/AAAA/CNAME records, paired with services by host name (URL, links,
+  host field) or IP. Flags: proxied to a private address (Cloudflare can't reach it), a
+  CNAME to a tunnel that is down or gone, a DNS-only record whose IP differs from the service's
+  IP in the hub, a hostname a tunnel serves while the record points elsewhere, and services
+  whose host is inside a zone with no record (wildcards count).
+- **Tunnels:** `cfd_tunnel` per account (from the setting, or the zones' accounts), with
+  connections, edge locations, cloudflared version and, for dashboard-managed tunnels, the
+  public hostnames from `configurations`. Editors can add a `cf_tunnel` monitor in one click.
+- **Certificates:** edge certificate packs per zone with expiry.
+- **Security:** `firewallEventsAdaptive` and its groups: counts by action and source, latest 50
+  events.
+
+Responses are cached in memory for 60 seconds (GraphQL for 120) so a page of zones stays far
+under Cloudflare's rate limit; saving or removing the connection clears the cache. Widgets
+`cloudflare` (traffic) and `cloudflare_tunnels` read through the same connection.
+
 **Wake-on-LAN:** `POST /services/{id}/wake` (editor, audited `service.wake`) sends a magic packet
 (6 × `FF` then the MAC 16 times) over UDP port 9 to the service's broadcast address (or
 `255.255.255.255`) and, when the service IP is an address, to that IP too. Inside Docker's
@@ -798,6 +837,7 @@ Code: [`app/monitoring.py`](../backend/app/monitoring.py),
 | `domain` | domain | DNS resolves and registration not expired (RDAP via rdap.org) | expires in < `warn_days` (30) | DNS + days to expiry |
 | `ping` | host or IP | at least one ICMP echo reply | some packets lost, or average > `warn_ms` | loss and average RTT |
 | `promql` | PromQL query (`{{ip}}`, `{{slug}}`… filled from the service) | every returned series is above `above` (0) | — | the values; "no data" when the query returns nothing |
+| `cf_tunnel` | Cloudflare Tunnel name or id | the tunnel is `healthy` | `degraded` | status, connection count and edge locations |
 
 Options live in `monitors.config`: `method`, `keyword`, `verify_tls` (http);
 `warn_days` (tls/domain); `count` (1–10, default 3) and `warn_ms` (ping); `above` (promql); `alert_after` and
@@ -1605,6 +1645,22 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/hooks/grafana/{token}` | webhook token | Grafana alert webhook (no CSRF header needed) |
 | any | `/grafana/…` (not under `/api`) | viewer | Grafana through the hub (proxy mode only), websockets included |
 
+### Cloudflare
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET / PUT / DELETE | `/integrations/cloudflare` | admin | the connection (the token is write-only: `token_set`) |
+| POST | `/integrations/cloudflare/test` | admin | checks the token and each permission |
+| GET | `/integrations/cloudflare/zones` | admin | every zone the token can read, for the zone picker |
+| GET | `/cloudflare/status` | viewer | connected? (no secrets) |
+| GET | `/cloudflare/overview` | viewer | zones with settings, 24-hour traffic and certificates; tunnel counts |
+| GET | `/cloudflare/zones/{id}/analytics` (`?range=24h\|7d\|30d`) | viewer | traffic |
+| GET | `/cloudflare/zones/{id}/security` (`?range=`) | viewer | security events |
+| GET | `/cloudflare/zones/{id}/certificates` | viewer | edge certificates |
+| GET | `/cloudflare/tunnels` | viewer | tunnels, connections and routes |
+| GET | `/cloudflare/dns` | viewer | DNS records checked against services |
+| POST | `/cloudflare/zones/{id}/purge` | editor | purge everything, or `files` (audited) |
+
 ---
 
 ## 18. Design decisions and trade-offs
@@ -1650,6 +1706,8 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 - Ping needs `net.ipv4.ping_group_range` (set in `docker-compose.yml`) or root; IPv6 targets
   need IPv6 inside the container.
 - Restoring a backup from a newer hub version is refused; upgrade first.
+- Cloudflare traffic uses the hourly and daily aggregate datasets, whose history depends on the
+  zone's plan; a range the plan doesn't keep shows Cloudflare's error on the Traffic tab.
 - Login throttling is in memory and resets on API restart.
 - Widget API paths for some apps vary by version (Speedtest Tracker, Immich, Portainer);
   the error on the card says what failed.

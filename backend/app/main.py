@@ -15,6 +15,7 @@ from .routers import (
     backgrounds,
     backup,
     bookmarks,
+    cloudflare,
     docs,
     grafana_proxy,
     hub_metrics,
@@ -75,7 +76,7 @@ def health():
 
 
 for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
-               integrations, hub_metrics, bookmarks, icons, transfer, network, passkeys, automations, backgrounds):
+               integrations, hub_metrics, bookmarks, icons, transfer, network, passkeys, automations, backgrounds, cloudflare):
     app.include_router(module.router, prefix="/api")
 # Grafana through the hub, at /grafana/ (not under /api).
 app.include_router(grafana_proxy.router)

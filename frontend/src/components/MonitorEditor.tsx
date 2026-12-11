@@ -11,6 +11,7 @@ const HINTS: Record<string, string> = {
   ping: "Host name or IP. Sends ICMP echo requests; warns on packet loss.",
   promql:
     'A PromQL query, e.g. up{job="{{slug}}"}. {{ip}}, {{host}}, {{slug}} and {{name}} come from the service. Needs Grafana connected.',
+  cf_tunnel: "The tunnel's name or id, as Cloudflare shows it. Up when healthy, warning when degraded. Needs Cloudflare connected.",
 };
 
 interface Props {
@@ -105,6 +106,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <option value="tls">TLS certificate</option>
               <option value="domain">Domain</option>
               <option value="promql">Prometheus query</option>
+              <option value="cf_tunnel">Cloudflare Tunnel</option>
             </select>
           </label>
           <label className="field full">

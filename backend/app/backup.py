@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from . import crypto
 from .db import Base
-from .keys import ENCRYPTED_COLUMNS
+from .keys import ENCRYPTED_COLUMNS, purpose_of
 
 FORMAT, VERSION = "homelab-hub-backup", 1
 HISTORY_TABLES = {"monitor_results", "notification_deliveries"}  # rebuilt quickly; optional
@@ -154,7 +154,8 @@ def restore_backup(db: Session, doc: dict, backup_key: str | None = None) -> dic
                     v = base64.b64decode(v["$b64"])
                 purpose = by_table.get((table.name, col.name))
                 if v is not None and purpose and reencrypt:
-                    v = reencrypt[1].encrypt(reencrypt[0].decrypt(v, purpose), purpose)
+                    p = purpose_of(purpose, row)
+                    v = reencrypt[1].encrypt(reencrypt[0].decrypt(v, p), p)
                 out[col.name] = v
             clean.append(out)
         db.execute(table.insert(), clean)
