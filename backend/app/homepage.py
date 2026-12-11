@@ -28,6 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .crypto import decrypt_json, encrypt_json
+from .logos import detect_local
 from .models import Bookmark, Monitor, Service, ServiceGroup, Widget
 from .widgets.registry import REGISTRY, secret_field_names
 
@@ -387,7 +388,7 @@ def apply_plan(db: Session, plan: Plan, user_id: int | None, slugify) -> dict:
         spos[grp.id] += 1
         s = Service(
             name=sp.name, slug=slugify(db, sp.name), group_id=grp.id, position=spos[grp.id], icon=sp.icon,
-            description=sp.description, url=sp.url, links=[{"label": "Web UI", "url": sp.url, "icon": None}] if sp.url else [],
+            icon_auto=not sp.icon, description=sp.description, url=sp.url, links=[{"label": "Web UI", "url": sp.url, "icon": None}] if sp.url else [],
             created_by=user_id,
         )
         db.add(s)
@@ -396,6 +397,9 @@ def apply_plan(db: Session, plan: Plan, user_id: int | None, slugify) -> dict:
         for pos, w in enumerate(x for x in sp.widgets if x.hub_type):
             db.add(_widget_row(w, s.id, pos))
             created["widgets"] += 1
+        if not s.icon:
+            s.icon = detect_local(name=sp.name, urls=[sp.url] if sp.url else [], description=sp.description,
+                                  widget_types=[w.hub_type for w in sp.widgets if w.hub_type]).icon
         for m in sp.monitors:
             db.add(Monitor(service_id=s.id, name=m["name"], type=m["type"], target=m["target"]))
             created["monitors"] += 1

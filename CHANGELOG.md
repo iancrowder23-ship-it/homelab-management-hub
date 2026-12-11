@@ -3,6 +3,29 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Official service logos, found automatically
+
+### Added
+- **Every service gets its official logo without you picking it.** Like gethomepage's icons,
+  logos come from dashboard-icons, but the hub works out what each service is: from its widget,
+  its name ("Plex Media Server"), its address (`pve1.home.arpa`, `jellyfin.lan`) or its port
+  (8989 is Sonarr). If none of that works, it asks the site itself: its page title, or else its
+  own favicon. Existing services without an icon get one when the hub starts.
+- **Find logos** (Services page, while editing) fills in every service that has no logo yet,
+  checking the sites too.
+- The service form's **Logo** field shows what was detected and why, offers other matches, and
+  lets you turn **Find the official logo automatically** off to type a name (with suggestions)
+  or paste an image URL. Logos you pick by hand are never changed.
+- Logos follow the theme: services whose logo has a light and a dark version (Proxmox, GitHub…)
+  use the one that reads on the current theme.
+
+### Changed
+- Logos are now fetched and cached by the hub (`/api/icons/…`), so phones and laptops that only
+  reach the hub over Tailscale see them too.
+
+### Upgrading
+- Migration 0008 runs on start. Services that already had an icon keep it as a hand-picked logo.
+
 ## 2026-12-11 — Final polish and cleanup (roadmap Phase 6)
 
 ### Added

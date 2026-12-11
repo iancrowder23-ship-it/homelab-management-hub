@@ -20,14 +20,14 @@ from smoke_test import PASSWORD, call, fresh_code  # noqa: E402
 OUT = sys.argv[2] if len(sys.argv) > 2 else "frontend/e2e/.auth/state.json"
 
 SERVICES = [
-    # (group index, name, icon, url, description, tags)
-    (0, "Jellyfin", "jellyfin", "http://jellyfin.lan:8096", "Movies, shows and music for the family", ["media"]),
-    (0, "Sonarr", "sonarr", "http://sonarr.lan:8989", "TV series downloads", ["media", "arr"]),
-    (0, "Radarr", "radarr", "http://radarr.lan:7878", "Movie downloads", ["media", "arr"]),
-    (0, "Immich", "immich", "http://photos.lan:2283", "Photo and video backup from everyone's phones", ["photos"]),
-    (1, "Pi-hole", "pi-hole", "http://pihole.lan/admin", "Network-wide ad blocking and local DNS", ["dns", "network"]),
-    (1, "Home Assistant", "home-assistant", "http://ha.lan:8123", "Lights, heating and the garage door", ["home"]),
-    (1, "Uptime Kuma", "uptime-kuma", "http://kuma.lan:3001", "External status checks", ["monitoring"]),
+    # (group index, name, icon, url, description, tags). No icons: the hub detects the logos.
+    (0, "Jellyfin", None, "http://jellyfin.lan:8096", "Movies, shows and music for the family", ["media"]),
+    (0, "Sonarr", None, "http://sonarr.lan:8989", "TV series downloads", ["media", "arr"]),
+    (0, "Radarr", None, "http://radarr.lan:7878", "Movie downloads", ["media", "arr"]),
+    (0, "Immich", None, "http://photos.lan:2283", "Photo and video backup from everyone's phones", ["photos"]),
+    (1, "Pi-hole", None, "http://pihole.lan/admin", "Network-wide ad blocking and local DNS", ["dns", "network"]),
+    (1, "Home Assistant", None, "http://ha.lan:8123", "Lights, heating and the garage door", ["home"]),
+    (1, "Uptime Kuma", None, "http://kuma.lan:3001", "External status checks", ["monitoring"]),
     (1, "A service with a really long name that has to be truncated", None, "http://long.lan",
      "And an equally long description that keeps going well past the edge of any card", []),
 ]

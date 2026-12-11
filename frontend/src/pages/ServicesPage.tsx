@@ -39,8 +39,9 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  WandSparkles,
 } from "lucide-react";
-import { api, canEdit, servicePath, type Group, type Service, type WidgetT } from "../lib/api";
+import { api, canEdit, servicePath, type Group, type LogoFillResult, type Service, type WidgetT } from "../lib/api";
 import { isDegraded, statusRank, useServices, worstStatus } from "../lib/services";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
@@ -116,6 +117,24 @@ export default function ServicesPage() {
   const { appearance } = useTheme();
   const { data, reload, error: loadError } = useServices();
   const toast = useToast();
+  const [findingLogos, setFindingLogos] = useState(false);
+  const findLogos = async () => {
+    setFindingLogos(true);
+    try {
+      const r = await api.post<LogoFillResult>("/icons/detect-all", { probe: true });
+      await reload();
+      const n = r.updated.length;
+      const left = r.unknown.length;
+      toast.success(
+        (n ? `Found ${n} logo${n === 1 ? "" : "s"}.` : "No new logos found.") +
+          (left ? ` ${left} service${left === 1 ? " has" : "s have"} no known logo; pick one in the service's settings.` : ""),
+      );
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setFindingLogos(false);
+    }
+  };
   const editor = canEdit(user);
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState(false);
@@ -427,6 +446,9 @@ export default function ServicesPage() {
             </button>
             <button onClick={() => setServiceModal({})}>
               <Plus /> Service
+            </button>
+            <button onClick={findLogos} disabled={findingLogos} data-tip="Give every service without a logo its official one">
+              <WandSparkles /> {findingLogos ? "Finding logos…" : "Find logos"}
             </button>
           </>
         )}

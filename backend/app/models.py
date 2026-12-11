@@ -84,6 +84,8 @@ class Service(Base):
     name: Mapped[str] = mapped_column(String(128))
     slug: Mapped[str] = mapped_column(String(160), unique=True, index=True)
     icon: Mapped[str | None] = mapped_column(String(512))
+    # On: the hub picks the logo itself (app/logos.py) and may update it; off: chosen by hand.
+    icon_auto: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     url: Mapped[str | None] = mapped_column(String(1024))
     description: Mapped[str | None] = mapped_column(Text)
     ip: Mapped[str | None] = mapped_column(String(255))
@@ -406,6 +408,19 @@ class GrafanaAlert(Base):
     url: Mapped[str | None] = mapped_column(String(1024))
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IconCache(Base):
+    """Logo files the API fetched: dashboard-icons logos ("di:svg/plex.svg") and services' own
+    favicons ("site:<sha256 prefix>"), so browsers never need internet access for logos."""
+
+    __tablename__ = "icon_cache"
+
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    content_type: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    source_url: Mapped[str | None] = mapped_column(String(1024))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AppSetting(Base):

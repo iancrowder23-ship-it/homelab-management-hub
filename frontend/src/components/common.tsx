@@ -4,17 +4,46 @@ import remarkGfm from "remark-gfm";
 import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 
+/** "light" or "dark": the theme currently applied to the page (data-theme on <html>). */
+export function usePageTheme(): "light" | "dark" {
+  const read = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+  const [theme, setTheme] = useState<"light" | "dark">(read);
+  useEffect(() => {
+    const obs = new MutationObserver(() => setTheme(read()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
+  return theme;
+}
+
+const isUrl = (icon: string) => /^(https?:)?\/\//.test(icon) || icon.startsWith("/") || icon.startsWith("data:");
+
+/**
+ * Where to load an icon from. A dashboard-icons name ("sonarr", "proxmox.svg", "sh-jellyfin")
+ * goes through the hub, which caches the logo and picks the variant that reads on the theme.
+ */
+export function iconSources(icon: string, theme: "light" | "dark"): string[] {
+  if (isUrl(icon)) return [icon];
+  const name = encodeURIComponent(icon.trim().toLowerCase());
+  return [
+    `/api/icons/logo/${name}?theme=${theme}`,
+    // The browser can sometimes reach the CDN when the hub can't.
+    `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/${icon
+      .trim()
+      .toLowerCase()
+      .replace(/\.(svg|png|webp)$/, "")}.svg`,
+  ];
+}
+
 /** Service icon: an image URL, a dashboard-icons name (e.g. "sonarr"), or a letter fallback. */
 export function ServiceIcon({ icon, name, size }: { icon?: string | null; name: string; size?: "lg" }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [icon]);
+  const theme = usePageTheme();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => setAttempt(0), [icon, theme]);
   const cls = `svc-icon ${size ?? ""}`;
-  if (icon && !failed) {
-    const src =
-      /^(https?:)?\/\//.test(icon) || icon.startsWith("/") || icon.startsWith("data:")
-        ? icon
-        : `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/${icon.replace(/\.(svg|png)$/, "")}.svg`;
-    return <img className={cls} src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
+  const sources = icon ? iconSources(icon, theme) : [];
+  if (attempt < sources.length) {
+    return <img className={cls} src={sources[attempt]} alt="" loading="lazy" onError={() => setAttempt((a) => a + 1)} />;
   }
   return <div className={`${cls} letter`}>{name.slice(0, 1).toUpperCase()}</div>;
 }

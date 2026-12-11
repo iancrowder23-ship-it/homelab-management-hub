@@ -450,6 +450,26 @@ label.check {
   gap: 8px;
   font-size: var(--fs-ui);
 }
+.logo-field .row input {
+  flex: 1;
+}
+.logo-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.logo-options button {
+  padding: 2px;
+}
+.logo-options button.selected {
+  outline: 2px solid var(--accent);
+}
+.logo-options .svc-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
 .field-help {
   font-size: var(--fs-xs);
   color: var(--text-3);

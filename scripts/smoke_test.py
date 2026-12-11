@@ -263,6 +263,7 @@ def main() -> None:
     finishing(viewer, secret)
     add_ons(viewer)
     more_add_ons(viewer, secret)
+    logos(viewer)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -970,6 +971,43 @@ def more_add_ons(viewer, secret: str) -> None:
     assert call("GET", "/api/auth/passkeys") == []
     call("DELETE", f"/api/services/{other['id']}", expect=204)
     step("passkeys: added with a TOTP code, sign in after the password step, replays refused, removable")
+
+
+def logos(viewer) -> None:
+    """Service logos: detected from what the service is, served (and cached) by the hub."""
+    d = call("POST", "/api/icons/detect", {"name": "Plex Media Server"})
+    assert d["icon"] == "plex" and d["source"] == "name", d
+    d = call("POST", "/api/icons/detect", {"name": "TV", "urls": ["http://10.0.0.5:8989"]})
+    assert d["icon"] == "sonarr" and d["source"] == "port", d
+    d = call("POST", "/api/icons/detect", {"name": "Downloads", "widget_types": ["qbittorrent"]})
+    assert d["icon"] == "qbittorrent" and d["source"] == "widget", d
+    assert call("POST", "/api/icons/detect", {"name": "Media"})["icon"] is None  # generic words don't guess
+    call("POST", "/api/icons/detect", {"name": "Plex"}, via=viewer, expect=403)
+    assert "jellyfin" in call("GET", "/api/icons/search?q=jelly", via=viewer)["results"]
+
+    auto = call("POST", "/api/services", {"name": "Jellyfin", "url": "http://jellyfin.lan:8096"}, expect=201)
+    assert auto["icon"] == "jellyfin" and auto["icon_auto"] is True, auto
+    by_host = call("POST", "/api/services", {"name": "Hypervisor", "url": "https://pve1.home.arpa:8006"}, expect=201)
+    assert by_host["icon"] == "proxmox", by_host
+    manual = call("POST", "/api/services", {"name": "Grafana", "icon": "https://example.invalid/g.png"}, expect=201)
+    assert manual["icon_auto"] is False and manual["icon"] == "https://example.invalid/g.png", manual
+    # Renaming an auto service updates its logo; a hand-picked one is left alone.
+    body = {"name": "Home Assistant", "url": "http://ha.lan:8123", "icon": auto["icon"], "icon_auto": True}
+    assert call("PUT", f"/api/services/{auto['id']}", body)["icon"] == "home-assistant"
+    filled = call("POST", "/api/icons/detect-all", {"probe": False})
+    assert all(u["id"] != manual["id"] for u in filled["updated"]), filled
+    call("POST", "/api/icons/detect-all", {}, via=viewer, expect=403)
+
+    info: dict = {}
+    call("GET", "/api/icons/logo/nope-not-a-logo", via=viewer, expect=404)
+    call("GET", "/api/icons/site/zz", via=viewer, expect=404)
+    if os.environ.get("SMOKE_OFFLINE_LOGOS") != "1":  # the CI runner can reach the logo CDN
+        raw = call("GET", "/api/icons/logo/proxmox?theme=dark", via=viewer, info=info)
+        assert raw[:200].lstrip().startswith(b"<svg") or b"<svg" in raw[:500], raw[:80]
+        assert info.get("Content-Type", "").startswith("image/svg+xml") and "sandbox" in info.get("Content-Security-Policy", ""), info
+    for s in (auto, by_host, manual):
+        call("DELETE", f"/api/services/{s['id']}", expect=204)
+    step("logos: detected from widget, name, host and port; generic names left alone; hand-picked kept; served from the hub's cache")
 
 
 if __name__ == "__main__":

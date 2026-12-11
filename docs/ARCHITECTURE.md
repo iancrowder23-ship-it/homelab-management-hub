@@ -369,7 +369,7 @@ automations        (monitor webhooks and scheduled guest backups)
 |---|---|---|
 | `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, role, is_active, session_version, preferences (JSONB) | |
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
-| `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), mac, wol_broadcast, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
+| `services` | name, slug (unique), icon, icon_auto, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), mac, wol_broadcast, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
 | `doc_versions` | doc_id, title, content, created_by, created_at | the text before each change; newest 50 kept per doc |
@@ -387,6 +387,7 @@ automations        (monitor webhooks and scheduled guest backups)
 | `audit_log` | user_id, action, target, service_id, detail (JSONB), ip, created_at | `service_id` puts an entry on that service's Activity tab |
 | `integrations` | type (unique), url, config (JSONB), secret_config_enc | `grafana`: the connection and the Metrics page's dashboards; `hub_metrics`: generated tokens (§21) |
 | `bookmarks` | category, name, url, icon, abbr, description, position | one `position` across all bookmarks; a category is ordered by its first bookmark |
+| `icon_cache` | key, content_type, data, source_url, fetched_at | logo files fetched by the API: `di:<file>` (dashboard-icons) and `site:<sha256>` (a service's own favicon); in backups so favicon logos survive a restore |
 | `grafana_alerts` | fingerprint (unique), service_id?, name, summary, severity, labels (JSONB), url, starts_at | firing alerts only; resolved ones are deleted (their history is in the audit log) |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
@@ -448,6 +449,44 @@ Code: [`routers/services.py`](../backend/app/routers/services.py).
   to the end of that category. *Why one `position` and a text category instead of a
   categories table:* it's the same shape as Homepage's `bookmarks.yaml`, so import and export
   are direct, and an empty category simply disappears.
+
+### Service logos — [`app/logos.py`](../backend/app/logos.py), [`routers/icons.py`](../backend/app/routers/icons.py)
+
+Like gethomepage's `icon:`, a service's `icon` is a [dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
+name (`plex`, `proxmox.svg`), an image URL, or empty (a letter). The difference: the hub
+works out the logo itself.
+
+- **`icon_auto`** (default on) means the hub picks and may update the logo; choosing or typing a
+  logo by hand turns it off, and hand-picked logos are never changed. Migration 0008 set it off
+  for services that already had an icon. API clients that leave `icon_auto` out get it on when
+  they send no icon.
+- **Detection** (`detect_local`, offline, against the bundled `logo_catalog.json` of names,
+  aliases and light/dark variants) tries in order: the service's widget types, its name (whole,
+  then runs of words: "Plex Media Server" → plex), host names in its links and host field
+  (`pve1.home.arpa` → proxmox, with a small nickname table: pve, npm, ha…), well-known unique
+  ports (8989 → sonarr), and a description that starts with an app name. Generic words
+  ("Media", "Backup", "NAS") never match on their own, and dashboard-icons aliases only count
+  when they spell the logo's name, not describe it ("Media Server" isn't serviio).
+- **Asking the service** (`probe`): when nothing matched and the service has a link, the API
+  fetches the page (4 s timeout, TLS not verified, 256 KB max) and matches its `<title>`,
+  `og:site_name`/`application-name` and web manifest name; failing that it saves the site's own
+  SVG/apple-touch/favicon into `icon_cache` and sets `icon` to `/api/icons/site/<key>`. This runs
+  after saving (a background task, so saves stay fast), from **Ask the site** in the form, and
+  from **Find logos**.
+- **When it runs:** on every create/update of an auto service (offline), at API start for auto
+  services without a logo (offline), on Homepage import for services without an icon, and from
+  **Find logos** on the Services page while editing (`POST /icons/detect-all`, with probing,
+  audited as `service.logos`). The form previews detection live (`POST /icons/detect`) and shows
+  other matches to pick from; manual mode suggests names from `GET /icons/search`.
+- **Serving:** the browser loads `/api/icons/logo/<name>?theme=light|dark`. The API picks the
+  variant that reads on the theme (dashboard-icons' `-light` files are light-coloured, for dark
+  themes), fetches it once from jsDelivr (falling back to raw.githubusercontent.com) and caches
+  it in `icon_cache`, so phones on Tailscale with no internet still see logos. Responses carry a
+  sandboxing CSP, since favicons come from arbitrary sites. If the hub can't fetch a logo the
+  browser tries jsDelivr directly, then shows the letter. Homepage's `sh-`/`si-`/`mdi-` names
+  map to the dashboard-icons logo of the same name when there is one.
+- **Refreshing the catalog:** `python3 scripts/update_logo_catalog.py` rewrites
+  `backend/app/logo_catalog.json` from dashboard-icons' `metadata.json`.
 
 ### Import from and export to Homepage
 
