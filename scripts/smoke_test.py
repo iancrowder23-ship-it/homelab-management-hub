@@ -1594,7 +1594,8 @@ def phase7_proxmox(viewer) -> None:
     step("new container: created from a template, started, with its service page")
 
     found = call("GET", "/api/network/discover")
-    assert any(g["vmid"] == 201 for g in found["guests"]) and all(g["vmid"] != job["vmid"] for g in found["guests"]), found
+    ours = [g for g in found["guests"] if g["connection_id"] == cid]  # the recipes section's connection sees the same mock
+    assert any(g["vmid"] == 201 for g in ours) and all(g["vmid"] != job["vmid"] for g in ours), found
     call("POST", "/api/proxmox/stacks", {"connection_id": cid, "node": "pve", "kind": "lxc", "vmid": 101, "name": "web",
                                          "compose": "not: [valid"}, expect=400)
     call("POST", "/api/proxmox/stacks", {"connection_id": cid, "node": "pve", "kind": "lxc", "vmid": 101, "name": "web",
