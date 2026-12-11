@@ -69,3 +69,6 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
 }
 
 export const pct = (used?: number, max?: number) => (used && max ? Math.min(100, (used / max) * 100) : 0);
+
+/** This browser's time zone, e.g. "America/Boise". */
+export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";

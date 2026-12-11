@@ -7,8 +7,28 @@ import { useAuth } from "../auth";
 import { Dot, MonitorMessage, usePoll } from "../components/common";
 import MonitorEditor from "../components/MonitorEditor";
 import MonitorHistory from "../components/MonitorHistory";
-import { EmptyState, TimeAgo, ErrorState, PageSkeleton } from "../ui";
+import { EmptyState, TimeAgo, ErrorState, PageSkeleton, Tabs } from "../ui";
+import { IncidentList } from "../components/Incidents";
 import { usePageTitle } from "../lib/title";
+
+const STATUS_TABS = [
+  { id: "monitors", label: "Monitors", to: "/status" },
+  { id: "incidents", label: "Incidents", to: "/status/incidents" },
+];
+
+/** Status → Incidents: the incident log across every service. */
+export function IncidentsPage() {
+  usePageTitle("Incidents", "Status");
+  return (
+    <div>
+      <div className="page-head">
+        <h1>Status</h1>
+      </div>
+      <Tabs items={STATUS_TABS} label="Status sections" className="mb-12" />
+      <IncidentList />
+    </div>
+  );
+}
 
 /** Works on phones too: status at a glance is one of the mobile use cases. */
 export default function StatusPage() {
@@ -57,6 +77,7 @@ export default function StatusPage() {
         )}
       </div>
 
+      <Tabs items={STATUS_TABS} label="Status sections" className="mb-12" />
       {error &&
         (monitors ? (
           <ErrorState inline error={error} onRetry={retry} title="Couldn't refresh" />
@@ -94,7 +115,11 @@ export default function StatusPage() {
                             <Link to={servicePath(s.slug)}>{s.name}</Link> ·{" "}
                           </>
                         )}
-                        {m.target}
+                        {m.type === "push"
+                          ? m.last_push
+                            ? `last check-in ${new Date(m.last_push.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
+                            : "waiting for the first check-in"
+                          : m.target}
                       </div>
                     </td>
                     <td className="subtle fs-md">

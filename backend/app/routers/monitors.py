@@ -47,7 +47,7 @@ class MonitorIn(BaseModel):
     type: str = Field(pattern=r"^(http|tcp|tls|domain|ping|promql|cf_tunnel|push)$")
     target: str = Field(min_length=1, max_length=1024)
     service_id: int | None = None
-    interval_seconds: int = Field(default=60, ge=10, le=86400)
+    interval_seconds: int = Field(default=60, ge=10, le=7 * 86400)  # a week, for weekly heartbeat jobs
     timeout_seconds: int = Field(default=10, ge=1, le=120)
     expected_status: int | None = None
     config: dict = {}

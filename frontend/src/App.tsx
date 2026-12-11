@@ -11,7 +11,7 @@ import ServicePage from "./pages/ServicePage";
 import ProxmoxPage from "./pages/ProxmoxPage";
 import ConsolePage from "./pages/ConsolePage";
 import GuestPage from "./pages/GuestPage";
-import StatusPage from "./pages/StatusPage";
+import StatusPage, { IncidentsPage } from "./pages/StatusPage";
 import SettingsPage from "./pages/SettingsPage";
 import VaultPage from "./pages/VaultPage";
 import MetricsPage from "./pages/MetricsPage";
@@ -77,6 +77,7 @@ export default function App() {
                       <Route path="/services/:slug" element={<ServicePage />} />
                       <Route path="/services/:slug/:tab" element={<ServicePage />} />
                       <Route path="/status" element={<StatusPage />} />
+                      <Route path="/status/incidents" element={<IncidentsPage />} />
                       <Route path="/vault" element={<VaultPage />} />
                       <Route path="/proxmox" element={<ProxmoxPage />} />
                       <Route path="/proxmox/:conn/:node/:kind/:vmid" element={<GuestPage />} />

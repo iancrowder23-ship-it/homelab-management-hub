@@ -12,7 +12,47 @@ const HINTS: Record<string, string> = {
   promql:
     'A PromQL query, e.g. up{job="{{slug}}"}. {{ip}}, {{host}}, {{slug}} and {{name}} come from the service. Needs Grafana connected.',
   cf_tunnel: "The tunnel's name or id, as Cloudflare shows it. Up when healthy, warning when degraded. Needs Cloudflare connected.",
+  push: "Nothing to fill in: your job calls the check-in URL instead. Down when it reports a failure or goes quiet for too long.",
 };
+
+/** A heartbeat monitor's check-in URL with copy and "new URL", and how to call it. */
+function PushUrl({ monitor, onChanged }: { monitor: Monitor; onChanged: (m: Monitor) => void }) {
+  const confirm = useConfirm();
+  const url = monitor.push_path ? `${window.location.origin}${monitor.push_path}` : null;
+  const [copied, setCopied] = useState(false);
+  const rotate = async () => {
+    if (!(await confirm({ title: "Make a new check-in URL?", message: "The old URL stops working right away.", confirmLabel: "New URL" })))
+      return;
+    onChanged(await api.post<Monitor>(`/monitors/${monitor.id}/push-url`));
+  };
+  if (!url) return null;
+  return (
+    <div className="field full">
+      Check-in URL
+      <div className="row gap-6">
+        <input readOnly value={url} className="grow mono" onFocus={(e) => e.target.select()} aria-label="Check-in URL" />
+        <button
+          type="button"
+          onClick={() =>
+            navigator.clipboard?.writeText(url).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            })
+          }
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button type="button" className="ghost" onClick={rotate}>
+          New URL
+        </button>
+      </div>
+      <span className="field-help">
+        Call it when the job finishes, e.g. <code>curl -fsS {url}</code>. Add <code>?status=down&amp;msg=…</code> to report a failure.
+        Anyone with the URL can check in, so keep it like a password.
+      </span>
+    </div>
+  );
+}
 
 interface Props {
   monitor?: Monitor;
@@ -41,7 +81,10 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     count: Number(monitor?.config.count ?? 3),
     warn_ms: monitor?.config.warn_ms == null ? null : Number(monitor.config.warn_ms),
     above: Number(monitor?.config.above ?? 0),
+    grace_seconds: Number(monitor?.config.grace_seconds ?? 300),
   });
+  const [created, setCreated] = useState<Monitor | null>(null);
+  const [current, setCurrent] = useState(monitor);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
 
@@ -57,12 +100,13 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
       if (f.warn_ms) config.warn_ms = f.warn_ms;
     }
     if (f.type === "promql") config.above = f.above;
+    if (f.type === "push") config.grace_seconds = Math.max(0, f.grace_seconds);
     if (!f.notify) config.notify = false;
     if (f.alert_after !== 2) config.alert_after = Math.max(1, f.alert_after);
     const body = {
       name: f.name,
       type: f.type,
-      target: f.target,
+      target: f.type === "push" ? "push" : f.target,
       service_id: f.service_id,
       interval_seconds: f.interval_seconds,
       timeout_seconds: f.timeout_seconds,
@@ -72,7 +116,10 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
     };
     try {
       if (monitor) await api.put(`/monitors/${monitor.id}`, body);
-      else await api.post("/monitors", body);
+      else {
+        const m = await api.post<Monitor>("/monitors", body);
+        if (m.type === "push") return setCreated(m); // show the new URL before closing
+      }
       onSaved();
     } catch (e) {
       setError(errMsg(e));
@@ -88,6 +135,20 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
       setError(errMsg(e));
     }
   };
+
+  if (created)
+    return (
+      <Dialog title="Heartbeat monitor added" onClose={onSaved}>
+        <div className="stack">
+          <PushUrl monitor={created} onChanged={setCreated} />
+          <div className="row end">
+            <button className="primary" onClick={onSaved}>
+              Done
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    );
 
   return (
     <Dialog title={monitor ? "Edit monitor" : "Add monitor"} onClose={onClose}>
@@ -107,13 +168,22 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
               <option value="domain">Domain</option>
               <option value="promql">Prometheus query</option>
               <option value="cf_tunnel">Cloudflare Tunnel</option>
+              <option value="push">Heartbeat (check-in URL)</option>
             </select>
           </label>
-          <label className="field full">
-            Target
-            <input value={f.target} onChange={(e) => set("target", e.target.value)} />
-            <span className="field-help">{HINTS[f.type]}</span>
-          </label>
+          {f.type === "push" ? (
+            monitor?.type === "push" ? (
+              <PushUrl monitor={current ?? monitor} onChanged={setCurrent} />
+            ) : (
+              <div className="field-help full">{HINTS.push} The URL appears when you save.</div>
+            )
+          ) : (
+            <label className="field full">
+              Target
+              <input value={f.target} onChange={(e) => set("target", e.target.value)} />
+              <span className="field-help">{HINTS[f.type]}</span>
+            </label>
+          )}
           {services && (
             <label className="field full">
               Service
@@ -128,13 +198,20 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
             </label>
           )}
           <label className="field">
-            Interval (s)
+            {f.type === "push" ? "Expect a check-in every (s)" : "Interval (s)"}
             <input type="number" min={10} value={f.interval_seconds} onChange={(e) => set("interval_seconds", Number(e.target.value))} />
           </label>
-          <label className="field">
-            Timeout (s)
-            <input type="number" min={1} value={f.timeout_seconds} onChange={(e) => set("timeout_seconds", Number(e.target.value))} />
-          </label>
+          {f.type === "push" ? (
+            <label className="field">
+              Grace period (s)
+              <input type="number" min={0} value={f.grace_seconds} onChange={(e) => set("grace_seconds", Number(e.target.value))} />
+            </label>
+          ) : (
+            <label className="field">
+              Timeout (s)
+              <input type="number" min={1} value={f.timeout_seconds} onChange={(e) => set("timeout_seconds", Number(e.target.value))} />
+            </label>
+          )}
           {f.type === "http" && (
             <>
               <label className="field">
@@ -205,7 +282,7 @@ export default function MonitorEditor({ monitor, service, services, onClose, onS
           )}
           <div className="grow" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={!f.name || !f.target} onClick={save}>
+          <button className="primary" disabled={!f.name || (!f.target && f.type !== "push")} onClick={save}>
             Save
           </button>
         </div>

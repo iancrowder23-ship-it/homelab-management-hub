@@ -1,0 +1,122 @@
+/* Phase 7 screens: notifications routing, health, updates, wizard, hardware, wall display. */
+
+.service-picker > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--input-bg);
+  list-style: none;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+.service-picker > summary::after {
+  content: "▾";
+  margin-left: auto;
+  opacity: 0.6;
+}
+.service-picker[open] > summary {
+  margin-bottom: 6px;
+}
+.service-picker-list {
+  max-height: 220px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 4px 12px;
+}
+
+.subsection {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+
+.day-picker {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.day-picker button {
+  min-width: 44px;
+}
+.day-picker button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+.stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+}
+.stat .stat-value {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.stat.bad .stat-value {
+  color: var(--bad);
+}
+.stat.warn .stat-value {
+  color: var(--warn);
+}
+
+.problem-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.problem-list li {
+  color: var(--warn);
+}
+
+.diff-view {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+}
+.diff-view .add {
+  background: color-mix(in srgb, var(--good) 18%, transparent);
+}
+.diff-view .del {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--bad) 50%, transparent);
+}
+
+.job-log {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+}
+
+.pair-code {
+  font-family: var(--mono);
+  font-size: clamp(2.5rem, 10vw, 6rem);
+  letter-spacing: 0.15em;
+  font-weight: 700;
+}
+.display-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+}
