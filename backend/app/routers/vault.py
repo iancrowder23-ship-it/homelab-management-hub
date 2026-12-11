@@ -58,13 +58,21 @@ def item_out(item: VaultItem) -> dict:
 
 
 def _build_payload(body: VaultIn, existing: dict | None) -> dict:
+    from datetime import UTC, datetime
+
     payload = {"username": body.username, "url": body.url, "notes": body.notes}
+    # When the secret last changed (the hygiene report's "old" check), kept inside the ciphertext.
+    changed = (existing or {}).get("changed_at")
     if body.secret is None:
         if not existing:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "secret is required")
         payload["secret"] = existing.get("secret")
         payload["totp"] = existing.get("totp")
+        payload["changed_at"] = changed
         return payload
+    if not existing or body.secret != existing.get("secret"):
+        changed = datetime.now(UTC).isoformat()
+    payload["changed_at"] = changed
     if body.type == "totp":
         try:
             payload["totp"] = parse_totp_input(body.secret)
@@ -237,3 +245,168 @@ def totp_code(item_id: int, db: Session = Depends(get_db), _: User = Depends(req
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "not a TOTP item")
     code, remaining = current_totp(_payload(item)["totp"])
     return {"code": code, "remaining": remaining}
+
+
+# --- hygiene ---------------------------------------------------------------------------------------
+
+
+def _strength(pw: str) -> tuple[int, str | None]:
+    """A rough guess in bits, and why it's weak. Not a cracking estimate: it catches the obvious."""
+    import math
+    import re
+
+    if not pw:
+        return 0, "empty"
+    pool = sum(n for pattern, n in ((r"[a-z]", 26), (r"[A-Z]", 26), (r"\d", 10), (r"[^A-Za-z0-9]", 33)) if re.search(pattern, pw))
+    unique = len(set(pw))
+    bits = int(min(len(pw), unique * 2) * math.log2(max(pool, 2)))
+    low = pw.lower()
+    if low in COMMON or re.fullmatch(r"(.)\1+", pw) or low.rstrip("0123456789!") in COMMON:
+        return min(bits, 10), "a very common password"
+    if len(pw) < 10:
+        return bits, f"only {len(pw)} characters"
+    if bits < 50:
+        return bits, "too simple"
+    return bits, None
+
+
+COMMON = {"password", "admin", "changeme", "letmein", "welcome", "qwerty", "123456", "12345678", "123456789", "iloveyou", "monkey",
+          "dragon", "abc123", "football", "baseball", "master", "proxmox", "root", "toor", "raspberry", "ubnt", "default", "homelab",
+          "passw0rd", "p@ssw0rd", "secret", "login", "guest", "test", "pihole", "1q2w3e4r", "qwertyuiop", "trustno1"}
+
+
+@router.get("/vault/hygiene")
+def hygiene(request: Request, old_days: int = Query(default=365, ge=30, le=3650), db: Session = Depends(get_db),
+            user: User = Depends(require_role("editor"))):
+    """Reused, weak and old passwords. Worked out on the server; only names come back, never the
+    passwords. Audited, because it reads every secret."""
+    import hashlib
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    services = {s.id: {"id": s.id, "name": s.name, "slug": s.slug, "icon": s.icon} for s in db.scalars(select(Service))}
+    by_hash: dict[str, list[dict]] = {}
+    weak, old = [], []
+    count = 0
+    for item in db.scalars(select(VaultItem).where(VaultItem.type == "password").order_by(VaultItem.name)):
+        p = _payload(item)
+        pw = p.get("secret") or ""
+        count += 1
+        ref = {"id": item.id, "name": item.name, "username": p.get("username"), "service": services.get(item.service_id)}
+        if pw:
+            by_hash.setdefault(hashlib.sha256(pw.encode()).hexdigest(), []).append(ref)
+        bits, why = _strength(pw)
+        if why:
+            weak.append({**ref, "reason": why, "bits": bits})
+        changed = p.get("changed_at")
+        since = datetime.fromisoformat(changed) if changed else item.created_at
+        age = (now - since).days
+        if age >= old_days:
+            old.append({**ref, "days": age, "known": bool(changed)})
+    reused = [group for group in by_hash.values() if len(group) > 1]
+    audit(db, user, "vault.hygiene", "vault", {"passwords": count}, request)
+    return {"passwords": count, "reused": reused, "weak": weak, "old": sorted(old, key=lambda r: -r["days"]), "old_days": old_days}
+
+
+# --- import ----------------------------------------------------------------------------------------
+
+
+class ImportIn(BaseModel):
+    data: dict
+    apply: bool = False
+    # Where items go: "shared", "match" (a service whose name matches the item's folder, or whose
+    # address matches the item's URL; shared otherwise), or a service id.
+    target: str = Field(default="match", pattern=r"^(shared|match|\d+)$")
+
+
+def _bitwarden_items(data: dict) -> list[dict]:
+    """Items from a Bitwarden / Vaultwarden *unencrypted* JSON export."""
+    if data.get("encrypted"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "this export is encrypted: export again as JSON (not the encrypted kind)")
+    if not isinstance(data.get("items"), list):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "this isn't a Bitwarden or Vaultwarden JSON export (no items)")
+    folders = {f.get("id"): f.get("name") for f in data.get("folders") or [] if isinstance(f, dict)}
+    out = []
+    for it in data["items"]:
+        if not isinstance(it, dict) or not it.get("name"):
+            continue
+        folder = folders.get(it.get("folderId"))
+        notes = it.get("notes") or None
+        fields = [f"{f.get('name')}: {f.get('value')}" for f in it.get("fields") or [] if isinstance(f, dict) and f.get("name")]
+        if fields:
+            notes = ((notes + "\n\n") if notes else "") + "\n".join(fields)
+        t = it.get("type")
+        if t == 1:
+            login = it.get("login") or {}
+            uris = [u.get("uri") for u in login.get("uris") or [] if isinstance(u, dict) and u.get("uri")]
+            out.append({"type": "password", "name": it["name"], "username": login.get("username"), "url": uris[0] if uris else None,
+                        "notes": notes, "secret": login.get("password") or "", "folder": folder})
+            if login.get("totp"):
+                out.append({"type": "totp", "name": f"{it['name']} (2FA)", "username": login.get("username"), "url": uris[0] if uris else None,
+                            "notes": None, "secret": login["totp"], "folder": folder})
+        elif t == 2:
+            out.append({"type": "note", "name": it["name"], "username": None, "url": None, "notes": None, "secret": notes or "",
+                        "folder": folder})
+        elif t in (3, 4):  # cards and identities become notes with their fields
+            block = it.get("card") if t == 3 else it.get("identity")
+            body = "\n".join(f"{k}: {v}" for k, v in (block or {}).items() if v)
+            out.append({"type": "note", "name": it["name"], "username": None, "url": None, "notes": None,
+                        "secret": body + (f"\n\n{notes}" if notes else ""), "folder": folder})
+    return out
+
+
+@router.post("/vault/import")
+def import_items(body: ImportIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+    """Preview (``apply: false``) or import a Bitwarden / Vaultwarden JSON export. Items that are
+    already in the vault (same name and username in the same place) are skipped."""
+    from urllib.parse import urlparse
+
+    items = _bitwarden_items(body.data)
+    services = list(db.scalars(select(Service)))
+    by_name = {s.name.lower(): s for s in services}
+
+    def host(u: str | None) -> str | None:
+        return (urlparse(u if u and "://" in u else f"http://{u}").hostname or "").lower() if u else None
+
+    def place(it: dict) -> Service | None:
+        if body.target == "shared":
+            return None
+        if body.target.isdigit():
+            return db.get(Service, int(body.target))
+        if it["folder"] and it["folder"].lower() in by_name:
+            return by_name[it["folder"].lower()]
+        h = host(it["url"])
+        if h:
+            for s in services:
+                if h in {host(s.url), (s.ip or "").lower(), (s.host or "").lower()}:
+                    return s
+        return None
+
+    existing = {(i.service_id, i.name.lower(), (_payload(i).get("username") or "").lower()) for i in db.scalars(select(VaultItem))}
+    plan = []
+    for it in items:
+        s = place(it)
+        key = (s.id if s else None, it["name"].lower(), (it["username"] or "").lower())
+        dup = key in existing
+        if not dup:
+            existing.add(key)
+        plan.append({"type": it["type"], "name": it["name"][:255], "username": it["username"], "url": it["url"],
+                     "service": {"id": s.id, "name": s.name} if s else None, "duplicate": dup, "_item": it, "_service_id": s.id if s else None})
+    created = 0
+    if body.apply:
+        for row in plan:
+            if row["duplicate"]:
+                continue
+            it = row["_item"]
+            vin = VaultIn(type=it["type"], name=it["name"][:255], username=it["username"], url=it["url"], notes=it["notes"], secret=it["secret"])
+            try:
+                payload = _build_payload(vin, None)
+            except HTTPException:
+                continue  # a TOTP seed the hub can't read
+            db.add(VaultItem(service_id=row["_service_id"], type=it["type"], name=vin.name, encrypted_value=encrypt_json(payload, PURPOSE),
+                             created_by=user.id))
+            created += 1
+        db.commit()
+        audit(db, user, "vault.import", "vault", {"created": created, "skipped": len(plan) - created, "format": "bitwarden"}, request)
+    return {"items": [{k: v for k, v in r.items() if not k.startswith("_")} for r in plan], "created": created,
+            "new": sum(1 for r in plan if not r["duplicate"])}

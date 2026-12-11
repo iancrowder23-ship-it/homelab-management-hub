@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { api, type Role, type User } from "../../lib/api";
 import { errMsg } from "../../components/common";
-import { Dialog, useConfirm, TimeAgo, ErrorState, Skeleton } from "../../ui";
+import { Dialog, useConfirm, TimeAgo, DateTime, ErrorState, Skeleton, useToast } from "../../ui";
 import { useApi } from "../../lib/hooks";
 
 function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => void; onSaved: () => void }) {
@@ -113,60 +113,199 @@ export default function UsersSettings() {
   const { data: users, error, reload: load } = useApi<User[]>("/users");
   const [modal, setModal] = useState<{ user?: User } | null>(null);
   return (
+    <div className="stack">
+      <div className="glass panel">
+        <div className="panel-head">
+          <h3>Users</h3>
+          <div className="grow" />
+          <button onClick={() => setModal({})}>
+            <Plus /> Add user
+          </button>
+        </div>
+        {error && <ErrorState inline error={error} onRetry={load} />}
+        {!users && !error && <Skeleton lines={4} />}
+        {users && (
+          <table className="list">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>2FA</th>
+                <th>Last sign-in</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => (
+                <tr key={u.id} className={u.is_active ? undefined : "dimmed"}>
+                  <td>
+                    <div className="strong">{u.display_name || u.username}</div>
+                    <div className="faint fs-sm">{u.username}</div>
+                  </td>
+                  <td>
+                    <span className="pill">{u.role}</span>
+                  </td>
+                  <td>{u.totp_enabled ? "On" : <span className="faint">Pending</span>}</td>
+                  <td className="subtle">
+                    <TimeAgo iso={u.last_login_at} />
+                  </td>
+                  <td className="text-right">
+                    <button className="ghost icon" aria-label={`Edit ${u.username}`} data-tip="Edit" onClick={() => setModal({ user: u })}>
+                      <Pencil />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {modal && (
+          <UserEditor
+            user={modal.user}
+            onClose={() => setModal(null)}
+            onSaved={() => {
+              setModal(null);
+              load();
+            }}
+          />
+        )}
+      </div>
+      <WallDisplays />
+    </div>
+  );
+}
+
+interface DisplayDevice {
+  id: number;
+  name: string;
+  created_at: string;
+  created_by: string | null;
+  last_seen_at: string | null;
+  last_ip: string | null;
+}
+
+/** Pair a wall tablet (it shows a code at /display) and remove paired ones. */
+function WallDisplays() {
+  const confirm = useConfirm();
+  const toast = useToast();
+  const { data, reload } = useApi<DisplayDevice[]>("/display/devices");
+  const [f, setF] = useState({ pair_code: "", name: "", password: "", code: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const pair = async () => {
+    setError(null);
+    try {
+      await api.post("/display/pair/approve", f);
+      setF({ pair_code: "", name: "", password: "", code: "" });
+      setAdding(false);
+      toast.success("Paired. The display shows the board within a few seconds.");
+      reload();
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+  const remove = async (d: DisplayDevice) => {
+    if (
+      !(await confirm({
+        title: `Remove ${d.name}?`,
+        message: "It stops showing the board right away and has to be paired again.",
+        confirmLabel: "Remove",
+      }))
+    )
+      return;
+    await api.del(`/display/devices/${d.id}`);
+    reload();
+  };
+  return (
     <div className="glass panel">
       <div className="panel-head">
-        <h3>Users</h3>
+        <h3>Wall displays</h3>
         <div className="grow" />
-        <button onClick={() => setModal({})}>
-          <Plus /> Add user
-        </button>
+        {!adding && (
+          <button onClick={() => setAdding(true)}>
+            <Plus /> Pair a display
+          </button>
+        )}
       </div>
-      {error && <ErrorState inline error={error} onRetry={load} />}
-      {!users && !error && <Skeleton lines={4} />}
-      {users && (
+      <div className="subtle fs-ui mb-10">
+        A tablet on the wall can show the status board without anyone&rsquo;s account: open <code>{window.location.origin}/display</code> on
+        it, then enter the code it shows here. It only sees service names, logos and states.
+      </div>
+      {adding && (
+        <div className="stack mb-12">
+          <div className="form-grid">
+            <label className="field">
+              Code on the display
+              <input
+                value={f.pair_code}
+                placeholder="ABCD-EFGH"
+                autoComplete="off"
+                onChange={(e) => setF({ ...f, pair_code: e.target.value.toUpperCase() })}
+              />
+            </label>
+            <label className="field">
+              Name
+              <input value={f.name} placeholder="Kitchen tablet" onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </label>
+            <label className="field">
+              Your password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={f.password}
+                onChange={(e) => setF({ ...f, password: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              Your 2FA code
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={f.code}
+                onChange={(e) => setF({ ...f, code: e.target.value })}
+              />
+            </label>
+          </div>
+          {error && <div className="error-text">{error}</div>}
+          <div className="row end">
+            <button onClick={() => setAdding(false)}>Cancel</button>
+            <button className="primary" disabled={!f.pair_code || !f.name || !f.password || !f.code} onClick={pair}>
+              Pair
+            </button>
+          </div>
+        </div>
+      )}
+      {data && data.length > 0 && (
         <table className="list">
-          <thead>
-            <tr>
-              <th>User</th>
-              <th>Role</th>
-              <th>2FA</th>
-              <th>Last sign-in</th>
-              <th />
-            </tr>
-          </thead>
           <tbody>
-            {users.map((u) => (
-              <tr key={u.id} className={u.is_active ? undefined : "dimmed"}>
+            {data.map((d) => (
+              <tr key={d.id}>
                 <td>
-                  <div className="strong">{u.display_name || u.username}</div>
-                  <div className="faint fs-sm">{u.username}</div>
+                  <div className="strong">{d.name}</div>
+                  <div className="faint fs-sm">
+                    paired <DateTime iso={d.created_at} />
+                    {d.created_by ? ` by ${d.created_by}` : ""}
+                  </div>
                 </td>
-                <td>
-                  <span className="pill">{u.role}</span>
-                </td>
-                <td>{u.totp_enabled ? "On" : <span className="faint">Pending</span>}</td>
-                <td className="subtle">
-                  <TimeAgo iso={u.last_login_at} />
+                <td className="subtle fs-md">
+                  {d.last_seen_at ? (
+                    <>
+                      last seen <TimeAgo iso={d.last_seen_at} />
+                      {d.last_ip ? ` from ${d.last_ip}` : ""}
+                    </>
+                  ) : (
+                    "not seen yet"
+                  )}
                 </td>
                 <td className="text-right">
-                  <button className="ghost icon" aria-label={`Edit ${u.username}`} data-tip="Edit" onClick={() => setModal({ user: u })}>
-                    <Pencil />
+                  <button className="ghost" onClick={() => remove(d)}>
+                    Remove
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
-      {modal && (
-        <UserEditor
-          user={modal.user}
-          onClose={() => setModal(null)}
-          onSaved={() => {
-            setModal(null);
-            load();
-          }}
-        />
       )}
     </div>
   );

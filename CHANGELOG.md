@@ -3,6 +3,69 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Phase 7: filling the gaps
+
+### Added
+- **Backup coverage** (Proxmox › Backups): every guest's newest backup, guests that were never
+  backed up or whose backup is too old (8 days by default), guests outside every backup job,
+  and failed backup tasks. A *Health* notification goes out when one fails.
+- **Nodes view** (Proxmox › Nodes): CPU model, load, RAM, swap, root disk, versions, kernel,
+  subscription, and warnings such as the enterprise repository being on without a subscription.
+  Disks with SMART state and wear, and ZFS pools with their state, scrub and fill (warns above
+  80%). Read only: the hub never changes disks, pools or packages.
+- **Updates page**: which containers (from Docker or Portainer widgets) run an older image than
+  their registry tag, checked twice a day, plus each Proxmox host's upgradable packages.
+- **Recurring maintenance windows** (Settings › Notifications), for the whole hub or some
+  services, with a banner while one is open.
+- **Heartbeat monitors**: a check-in URL for cron jobs and backup scripts; down when the job
+  reports a failure or doesn't check in on time.
+- **Incidents** (Status › Incidents and each service's Activity tab): opened and resolved by
+  monitors, or logged by hand, with cause and Markdown notes.
+- **Your own notifications** (Settings › Account): personal channels for any role, limited to
+  the events your role can see, with a service filter, quiet hours (down alerts can still come
+  through) and a daily summary. Hub channels get the same options.
+- **App notifications** on phones and computers (Web Push), from Settings › Account › *Turn on
+  app notifications for this device*. Needs the hub opened over HTTPS (for example with
+  `tailscale serve`); on iPhone, add the hub to the home screen first.
+- **New container wizard** (Proxmox › New container): template, disk, CPU, memory, network,
+  root password or SSH key, then updates, tools, time zone, Docker and any saved recipes, and a
+  service page for it.
+- **Run a recipe on each new tagged guest**, a new automation kind.
+- **Deploy a compose stack** from a guest's page: writes `/opt/stacks/<name>`, installs Docker
+  if needed, starts it, and adds a service page with the compose file as a doc.
+- **Guest notes and tags** editable from the guest page, and **config history** with what
+  changed between versions.
+- **Discover** (Network › Discover): guests without a service page with their addresses, and a
+  port scan of one address that guesses what runs there.
+- **Reverse proxy** (Network › Reverse proxy): every Nginx Proxy Manager host, the service it
+  points at, certificates close to expiry, and services without a proxy host.
+- **Hardware page**: machines and what's inside them, with serials, purchase and warranty dates
+  (reminder a month before a warranty ends).
+- **Widgets**: MeTube, FlareSolverr, Vaultwarden, Mailcow, Wallos, Actual Budget and AMP.
+- **Vault**: a password generator in the editor, *Import* from a Bitwarden or Vaultwarden JSON
+  export (preview first, duplicates skipped), and *Check passwords* for reused, weak and old ones.
+- **Signed-in devices** in Settings › Account, each with its own *Sign out*.
+- **Wall displays**: open `/display` on a tablet and enter the code it shows in Settings ›
+  Users, with your password and 2FA code. The display only sees service names, logos and states,
+  and removing it ends it at once.
+
+### Changed
+- Sign-in throttling and notification retries are kept in the database, so a restart doesn't
+  reset a lockout or drop a retry. A failed send is retried three times (after 10 seconds, 1 minute and 5 minutes).
+- Proxmox › Backups starts with the coverage summary.
+
+### Upgrade notes
+- Database migration 0011 runs automatically. **Everyone signs in once more** after the
+  update, because sessions now have their own records.
+- For host package updates without extra Proxmox privileges, open Settings › Proxmox › *Set up
+  command access* and paste the commands again (the helper gained an `apt-list` action).
+  Otherwise give the hub's role `Sys.Modify` on `/nodes`.
+- The new container wizard needs `VM.Allocate`, `VM.Config.*`, `Datastore.AllocateSpace`,
+  `Datastore.AllocateTemplate` and `SDN.Use`; editing notes and tags needs `VM.Config.Options`.
+  Everything else works with the existing read-only role.
+- For image update checks through a Docker socket proxy, add `IMAGES=1` to it (faster and more
+  exact); without it the hub compares image IDs instead.
+
 ## 2026-12-11 — Recipes: run commands on containers
 
 ### Added

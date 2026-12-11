@@ -380,6 +380,8 @@ class Monitor(Base):
     # (None until the first state is established). See monitoring.save_result.
     consecutive: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     alert_state: Mapped[str | None] = mapped_column(String(16))
+    # Heartbeat ("push") monitors: the last check-in, {at, status, message}. See app/heartbeat.py.
+    last_push: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     service: Mapped[Service | None] = relationship(back_populates="monitors")
@@ -411,8 +413,29 @@ class NotificationChannel(Base):
     # Event kinds this channel receives, e.g. ["monitor.down", "monitor.up", "security"].
     events: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # A personal channel (Settings → Account → My notifications) belongs to one user and only
+    # gets the events that user may see. Null: a hub channel, managed by admins.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # Only events about these services (monitor alerts, incidents); empty = every service.
+    service_ids: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    # Quiet hours {enabled, start "22:00", end "07:00", timezone, urgent}: events are held and
+    # sent as one summary when they end; with urgent on, "down" alerts still go out at once.
+    quiet: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # Daily digest {enabled, hour, timezone}: everything is held and sent once a day.
+    digest: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NotificationQueue(Base):
+    """An event held back for a channel's quiet hours or daily digest (app/notify.py)."""
+
+    __tablename__ = "notification_queue"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("notification_channels.id", ondelete="CASCADE"), index=True)
+    payload: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -430,6 +453,9 @@ class NotificationDelivery(Base):
     ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     error: Mapped[str | None] = mapped_column(Text)
+    # The event, and when to try again while retries are pending, so a restart resumes them.
+    payload: Mapped[dict | None] = mapped_column(JSONB)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -533,3 +559,112 @@ class AuditLog(Base):
     detail: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     ip: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class UserSession(Base):
+    """One signed-in browser or device. The session cookie carries ``id``; deleting the row signs
+    that device out. Rows are removed on sign-out and pruned after they expire."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LoginAttempt(Base):
+    """Sign-in and code attempts, for throttling that survives a restart (routers/auth.py)."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (Index("ix_login_attempts_key_at", "key", "at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    key: Mapped[str] = mapped_column(String(160))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class Incident(Base):
+    """An outage with a note on what happened. Monitors open one when they alert "down" and
+    resolve it when they recover; people add the cause and notes, or log one by hand."""
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"), index=True)
+    monitor_id: Mapped[int | None] = mapped_column(ForeignKey("monitors.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), default="open", server_default="open")  # open | resolved
+    severity: Mapped[str] = mapped_column(String(16), default="down", server_default="down")  # down | warn | info
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cause: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class GuestConfig(Base):
+    """A Proxmox guest's config as it was at ``captured_at``. A new row is stored only when the
+    config changed (``digest``), so the rows are the guest's config history (app/health.py)."""
+
+    __tablename__ = "guest_configs"
+    __table_args__ = (Index("ix_guest_configs_guest", "connection_id", "vmid", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    connection_id: Mapped[int] = mapped_column(ForeignKey("proxmox_connections.id", ondelete="CASCADE"))
+    vmid: Mapped[int] = mapped_column(Integer)
+    node: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(8))
+    name: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    digest: Mapped[str] = mapped_column(String(64))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Asset(Base):
+    """A piece of hardware: a server, a drive in it, a switch, a UPS... (Hardware page).
+    ``parent_id`` puts a drive or card inside its machine."""
+
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(32), default="other", server_default="other")
+    status: Mapped[str] = mapped_column(String(16), default="in_use", server_default="in_use")  # in_use | spare | planned | retired
+    make: Mapped[str | None] = mapped_column(String(128))
+    model: Mapped[str | None] = mapped_column(String(128))
+    serial: Mapped[str | None] = mapped_column(String(128))
+    location: Mapped[str | None] = mapped_column(String(128))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), index=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="SET NULL"), index=True)
+    vendor: Mapped[str | None] = mapped_column(String(128))
+    price: Mapped[str | None] = mapped_column(String(32))
+    purchased_on: Mapped[date | None] = mapped_column(Date)
+    warranty_until: Mapped[date | None] = mapped_column(Date)
+    specs: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class DisplayDevice(Base):
+    """A wall display paired by an admin: it may show the status board and nothing else.
+    Only a hash of its token is kept; deleting the row unpairs it."""
+
+    __tablename__ = "display_devices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ip: Mapped[str | None] = mapped_column(String(64))

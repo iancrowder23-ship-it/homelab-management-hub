@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldCheck, StickyNote } from "lucide-react";
+import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldAlert, ShieldCheck, StickyNote, Upload } from "lucide-react";
 import { api, canEdit, servicePath, type VaultRow } from "../lib/api";
 import { useAuth } from "../auth";
 import { useServices } from "../lib/services";
 import { ServiceIcon, errMsg } from "../components/common";
 import { TotpCode, VaultEditor, copyText } from "../components/VaultPanel";
+import { HygieneDialog, ImportDialog } from "../components/VaultTools";
 import { EmptyState, useToast, ErrorState, Skeleton } from "../ui";
 import { usePageTitle } from "../lib/title";
 
@@ -28,6 +29,7 @@ export default function VaultPage() {
   const [owner, setOwner] = useState(""); // "" all, "shared", or a service id
   const [revealed, setRevealed] = useState<Record<number, string>>({});
   const [modal, setModal] = useState<{ item?: VaultRow } | null>(null);
+  const [tool, setTool] = useState<"hygiene" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
 
@@ -93,10 +95,18 @@ export default function VaultPage() {
           </span>
         )}
         <div className="grow" />
+        <button onClick={() => setTool("hygiene")}>
+          <ShieldAlert /> Check passwords
+        </button>
+        <button onClick={() => setTool("import")}>
+          <Upload /> Import
+        </button>
         <button className="primary" onClick={() => setModal({})}>
           <Plus /> Add
         </button>
       </div>
+      {tool === "hygiene" && <HygieneDialog onClose={() => setTool(null)} />}
+      {tool === "import" && <ImportDialog onClose={() => setTool(null)} onDone={load} />}
       <div className="toolbar">
         <input
           type="search"

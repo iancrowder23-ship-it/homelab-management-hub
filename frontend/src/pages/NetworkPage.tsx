@@ -1,7 +1,8 @@
 import NotFound from "./NotFound";
 import { useEffect, useMemo, useState } from "react";
+import { ProxyView, DiscoverView } from "../components/NetworkExtras";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
-import { AlertTriangle, Network, ShieldCheck, Sparkles, Waypoints } from "lucide-react";
+import { AlertTriangle, Network, ShieldCheck, Sparkles, Waypoints, Radar, Shuffle } from "lucide-react";
 import { api, canEdit, servicePath, type CertificateRow, type FillSuggestion, type Inventory, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useServices, worstStatus, isDegraded } from "../lib/services";
@@ -22,6 +23,8 @@ export default function NetworkPage() {
           { id: "inventory", to: "inventory", icon: <Network size={14} />, label: "Inventory" },
           { id: "certificates", to: "certificates", icon: <ShieldCheck size={14} />, label: "Certificates and domains" },
           { id: "map", to: "map", icon: <Waypoints size={14} />, label: "Dependency map" },
+          { id: "proxy", to: "proxy", icon: <Shuffle size={14} />, label: "Reverse proxy" },
+          { id: "discover", to: "discover", icon: <Radar size={14} />, label: "Discover" },
         ]}
       />
       <Routes>
@@ -29,6 +32,8 @@ export default function NetworkPage() {
         <Route path="inventory" element={<InventoryView />} />
         <Route path="certificates" element={<CertificatesView />} />
         <Route path="map" element={<DependencyMap />} />
+        <Route path="proxy" element={<ProxyView />} />
+        <Route path="discover" element={<DiscoverView />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </div>

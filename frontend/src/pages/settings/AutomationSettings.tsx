@@ -27,6 +27,12 @@ const EVENTS: [string, string][] = [
 ];
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
+const tagList = (s: string) =>
+  s
+    .split(/[;, ]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
 function scheduleText(s: Schedule | Record<string, never>): string {
   if (!("hour" in s)) return "";
   const hour = new Date(2000, 0, 1, s.hour).toLocaleTimeString([], { hour: "numeric" });
@@ -36,6 +42,10 @@ function scheduleText(s: Schedule | Record<string, never>): string {
 function summary(a: Automation, names: Map<number, string>, recipes: Recipe[]): string {
   const c = a.config as Record<string, string | number | string[] | null>;
   if (a.kind === "guest_backup") return `Back up ${c.kind} ${c.vmid} on ${c.node} to ${c.storage} · ${scheduleText(a.schedule)}`;
+  if (a.kind === "recipe_on_new") {
+    const r = recipes.find((x) => x.id === Number(c.recipe_id));
+    return `Run ${r?.name ?? "a deleted recipe"} on each new guest tagged ${((c.tags as string[]) ?? []).join(" or ")}`;
+  }
   if (a.kind === "recipe") {
     const r = recipes.find((x) => x.id === Number(c.recipe_id));
     const targets = (a.config.targets as RunTarget[] | undefined) ?? [];
@@ -51,6 +61,7 @@ function summary(a: Automation, names: Map<number, string>, recipes: Recipe[]): 
 const RUN_LABEL: Record<Automation["kind"], string> = {
   guest_backup: "Back up now",
   recipe: "Run now",
+  recipe_on_new: "Check for new guests now",
   monitor_webhook: "Send a test event",
 };
 
@@ -427,6 +438,9 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
   const [recipeId, setRecipeId] = useState<number | null>(cfg.recipe_id ? Number(cfg.recipe_id) : null);
   const [targets, setTargets] = useState<RunTarget[]>((cfg.targets as RunTarget[]) ?? []);
   const [tags, setTags] = useState<string[]>((cfg.tags as string[]) ?? []);
+  const [newTags, setNewTags] = useState(((cfg.tags as string[]) ?? []).join(", "));
+  const onNew = kind === "recipe_on_new";
+  const isRecipe = kind === "recipe" || onNew;
   const [values, setValues] = useState<Record<string, string | { vault: number }>>(
     (cfg.variables as Record<string, string | { vault: number }>) ?? {},
   );
@@ -477,14 +491,14 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
   const save = async () => {
     setError(null);
     let body: Record<string, unknown> = {
-      name: name.trim() || (kind === "guest_backup" ? "Guest backup" : kind === "recipe" ? (recipe?.name ?? "Recipe") : "Monitor webhook"),
+      name: name.trim() || (kind === "guest_backup" ? "Guest backup" : isRecipe ? (recipe?.name ?? "Recipe") : "Monitor webhook"),
       kind,
       enabled,
     };
     if (kind === "guest_backup") {
       const [c, n, k, v] = guest.split("|");
       body = { ...body, config: { connection_id: Number(c), node: n, kind: k, vmid: Number(v), storage, mode }, schedule };
-    } else if (kind === "recipe") {
+    } else if (isRecipe) {
       const secretNames = new Set((recipe?.variables ?? []).filter((v) => v.secret).map((v) => v.name));
       const plain = Object.fromEntries(
         Object.entries(values).filter(([k, v]) => (typeof v === "object" ? true : !secretNames.has(k) && v !== "")),
@@ -494,13 +508,12 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
         ...body,
         config: {
           recipe_id: recipeId,
-          targets,
-          tags,
+          ...(onNew ? { tags: tagList(newTags) } : { targets, tags }),
           ...opts,
           rollback_on_failure: opts.snapshot && opts.rollback_on_failure,
           variables: plain,
         },
-        schedule,
+        ...(onNew ? {} : { schedule }),
         ...(Object.keys(typed).length ? { secrets: typed } : {}),
       };
     } else {
@@ -540,7 +553,9 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
       ? !!guest && !!storage
       : kind === "recipe"
         ? !!recipe && (targets.length > 0 || tags.length > 0)
-        : /^https?:\/\/\S+$/.test(url.trim()) && events.length > 0;
+        : onNew
+          ? !!recipe && tagList(newTags).length > 0
+          : /^https?:\/\/\S+$/.test(url.trim()) && events.length > 0;
 
   return (
     <Dialog title={automation ? `Edit ${automation.name}` : "Add automation"} onClose={onClose} wide>
@@ -550,6 +565,7 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
             What it does
             <select value={kind} disabled={!!automation} onChange={(e) => setKind(e.target.value as Automation["kind"])}>
               <option value="recipe">Run a recipe on a schedule</option>
+              <option value="recipe_on_new">Run a recipe on each new tagged guest</option>
               <option value="guest_backup">Back up a Proxmox guest on a schedule</option>
               <option value="monitor_webhook">Call a URL when a monitor alerts</option>
             </select>
@@ -559,13 +575,21 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={kind === "guest_backup" ? "Nightly Plex backup" : kind === "recipe" ? "Weekly updates" : "Tell Home Assistant"}
+              placeholder={
+                kind === "guest_backup"
+                  ? "Nightly Plex backup"
+                  : kind === "recipe"
+                    ? "Weekly updates"
+                    : onNew
+                      ? "Set up new Docker CTs"
+                      : "Tell Home Assistant"
+              }
               maxLength={128}
             />
           </label>
         </div>
 
-        {kind === "recipe" ? (
+        {isRecipe ? (
           <div className="stack">
             <label className="field">
               Recipe
@@ -588,16 +612,27 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
             </label>
             {recipe && (
               <>
-                <GuestPicker
-                  inventory={inventory}
-                  targets={targets}
-                  tags={tags}
-                  appliesTo={recipe.applies_to}
-                  onChange={(t, g) => {
-                    setTargets(t);
-                    setTags(g);
-                  }}
-                />
+                {onNew ? (
+                  <label className="field">
+                    Guests with any of these tags
+                    <input value={newTags} placeholder="docker" onChange={(e) => setNewTags(e.target.value)} />
+                    <span className="field-help">
+                      The hub looks for new guests every two minutes. Guests that already exist when you save are left alone; tag a guest
+                      when you create it (the new container wizard can) and the recipe runs once it&rsquo;s up.
+                    </span>
+                  </label>
+                ) : (
+                  <GuestPicker
+                    inventory={inventory}
+                    targets={targets}
+                    tags={tags}
+                    appliesTo={recipe.applies_to}
+                    onChange={(t, g) => {
+                      setTargets(t);
+                      setTags(g);
+                    }}
+                  />
+                )}
                 <VariableFields
                   variables={recipe.variables}
                   values={values}
@@ -632,7 +667,7 @@ function AutomationEditor({ automation, onClose, onSaved }: { automation?: Autom
               </>
             )}
             <div className="form-grid">
-              <ScheduleFields schedule={schedule} onChange={setSchedule} />
+              {!onNew && <ScheduleFields schedule={schedule} onChange={setSchedule} />}
               <div className="field-help full">
                 Each guest's run, with its output, is in Run history. Secret values typed here are stored encrypted; vault items are read
                 when it runs. Snapshots taken by scheduled runs are kept until you delete them.

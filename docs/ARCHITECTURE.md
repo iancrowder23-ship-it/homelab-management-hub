@@ -169,7 +169,7 @@ Code: [`routers/auth.py`](../backend/app/routers/auth.py),
 One HttpOnly cookie, `hh_session`, holds an HS256 JWT signed with `secret_key`:
 
 ```json
-{ "sub": "<user id>", "sv": <session_version>, "stage": "mfa|enroll|full", "iat": …, "exp": … }
+{ "sub": "<user id>", "sv": <session_version>, "stage": "mfa|enroll|full", "sid": "<session id>", "iat": …, "exp": … }
 ```
 
 | Stage | Meaning | Lifetime | Can reach |
@@ -181,7 +181,15 @@ One HttpOnly cookie, `hh_session`, holds an HS256 JWT signed with `secret_key`:
 `get_current_user` accepts only `full`. On every request the user is reloaded from the
 database and the token's `sv` must equal `users.session_version`, and the account must be
 active. Bumping `session_version` (password change, 2FA reset, deactivation) therefore
-signs out every other session immediately, without a session table.
+signs out every other session immediately.
+
+**Signed-in devices** ([`app/sessions.py`](../backend/app/sessions.py)): a `full` sign-in also
+creates a row in `sessions` (random id, user agent, IP, created/last-seen, expiry) and puts its
+id in the token as `sid`. A `full` token is only accepted while its row exists, so Settings →
+Account can list devices and sign out one of them (`DELETE /auth/sessions/{sid}`, audited as
+`auth.session_revoked`). `last_seen_at` is written at most every 5 minutes. Password changes,
+2FA resets, "sign out everywhere" and deactivation delete the rows too. Sessions and login
+attempts are never in hub backups; a restore keeps the current admin's row.
 
 Cookies are `SameSite=Lax`, `Path=/`, and `Secure` when the request arrived over HTTPS
 (uvicorn runs with `--proxy-headers`, so it sees nginx's `X-Forwarded-Proto`).
@@ -237,9 +245,22 @@ current TOTP code, and TOTP stays enrolled on every account, so the 2FA rule doe
 - Argon2id via `argon2-cffi` defaults. Minimum length 10.
 - Unknown usernames are verified against a dummy hash so response time doesn't reveal
   which usernames exist; the error message is identical.
-- In-memory throttle: 10 attempts per 5 minutes per IP and per username for login, and
-  per user for TOTP and recovery-key checks. *Trade-off:* it resets when the API restarts
-  and is per-process; fine for a single-container homelab app.
+- Throttle: 10 attempts per 5 minutes per IP and per username for login, and per user for
+  TOTP and recovery-key checks. Attempts are rows in `login_attempts` (pruned now and then),
+  so a restart doesn't reset a lockout.
+
+### Wall displays — [`routers/display.py`](../backend/app/routers/display.py)
+
+A tablet can show the status board without an account. `/display` (outside the sign-in flow)
+asks `POST /display/pair/start` for an 8-character code and a poll secret, and polls
+`/display/pair/poll`. An admin enters the code in Settings → Users with their **password and a
+fresh TOTP code** (`POST /display/pair/approve`, the same re-authentication as recovery-key
+reveals). The display then gets an `hh_display` cookie (HttpOnly, path `/api/display`, 400
+days); only a SHA-256 of it is stored in `display_devices`. `GET /display/board` is the only
+thing it opens: service names, slugs, logos, states and maintenance, plus the hub title. No
+URLs, IPs, docs or secrets. Removing the display deletes its row, which ends it at once.
+Pending codes live in memory for 10 minutes. *Why pairing:* it keeps "every account has TOTP"
+true, because the display is not an account and a human with 2FA approved it.
 
 ### First-run setup
 
@@ -603,6 +624,25 @@ admins (a viewer typing their address is sent to Overview, and the API refuses t
   layers by how deep their dependencies go; solid arrows are "depends on", dashed are
   "runs on", and each box shows its status colour. Services with no links are left out.
 
+### Discover, reverse proxy and hardware
+
+- [`routers/discover.py`](../backend/app/routers/discover.py) (prefix `/network`):
+  `GET /discover` (editor) lists Proxmox guests not linked to any service, with their IPv4
+  addresses from the guest agent or LXC interfaces. `POST /scan` (editor) tries ~40 well-known
+  ports on **one private address** (refuses public ones) and suggests what runs there.
+  `GET /proxy-hosts` reads every Nginx Proxy Manager widget's proxy hosts and matches them to
+  services by domain or forward address:port, with certificate expiry and services that have
+  no proxy host.
+- [`routers/assets.py`](../backend/app/routers/assets.py): hardware records (`assets`) with
+  kind, serial, location, purchase and warranty dates; `parent_id` puts a drive inside its
+  machine (loops refused). Everyone reads, editors change.
+- Container image updates ([`app/image_updates.py`](../backend/app/image_updates.py),
+  `/updates/images`, editor): for each Docker / Portainer containers widget, compares the
+  local image's `RepoDigests` with the registry's manifest digest for its tag (anonymous token
+  for Docker Hub, GHCR and others; HEAD request; 6-hour cache). Without image access through a
+  socket proxy it falls back to comparing config digests. Results are stored in
+  `app_settings["image_updates"]`.
+
 ### Cloudflare — [`app/cloudflare.py`](../backend/app/cloudflare.py), [`routers/cloudflare.py`](../backend/app/routers/cloudflare.py)
 
 One `integrations` row of type `cloudflare` holds an API token (encrypted, purpose
@@ -714,6 +754,16 @@ ciphertext; only `name` and `type` are plaintext (so lists and search work).
   every 30 s.
 - Updating with `secret: null` keeps the existing secret, so editing a username doesn't
   require re-typing the password.
+
+**Generator, import and check:** the editor's *Generate* makes passwords in the browser with
+`crypto.getRandomValues` (no modulo bias, at least one of each character kind, look-alikes
+left out). `POST /vault/import` (editor) takes an unencrypted Bitwarden / Vaultwarden JSON
+export: without `apply` it returns a preview (where each item goes, duplicates by name and
+username), with `apply` it creates the items (logins → passwords plus a TOTP item when the
+login has a seed, secure notes → notes), audited as `vault.import`. `GET /vault/hygiene`
+(editor, audited as `vault.hygiene` because it decrypts every password) groups reused passwords
+by SHA-256 in memory, flags weak ones (length, common, entropy estimate) and ones older than a
+year (`changed_at` in the payload, set whenever the secret changes).
 
 **Copy to clipboard:** `navigator.clipboard` only works on HTTPS or localhost. Over plain
 HTTP (e.g. `http://10.2.2.130:8080`) the UI falls back to a hidden textarea +
@@ -841,6 +891,14 @@ Code: [`app/monitoring.py`](../backend/app/monitoring.py),
 | `ping` | host or IP | at least one ICMP echo reply | some packets lost, or average > `warn_ms` | loss and average RTT |
 | `promql` | PromQL query (`{{ip}}`, `{{slug}}`… filled from the service) | every returned series is above `above` (0) | — | the values; "no data" when the query returns nothing |
 | `cf_tunnel` | Cloudflare Tunnel name or id | the tunnel is `healthy` | `degraded` | status, connection count and edge locations |
+| `push` | (none, `push`) | the job checked in within `interval + grace_seconds` and didn't report a failure | the job reported `warn` | the job's `msg`, or how long it's been quiet |
+
+**Heartbeat (`push`) monitors** ([`app/heartbeat.py`](../backend/app/heartbeat.py)): the job calls
+`GET|POST /api/hooks/push/{id}/{token}?status=up|down|warn&msg=…` (no session, no CSRF header).
+The token is `HMAC(secret_key, "push:{id}:{nonce}")[:32]`; the nonce is in `config.nonce`, set by
+the server only, so nothing secret is stored and "New URL" (`POST /monitors/{id}/push-url`)
+rotates it. A check-in saves `last_push` and a result straight away; the scheduler only runs
+the check when the deadline has passed. Editors see `push_path`; viewers don't.
 
 Options live in `monitors.config`: `method`, `keyword`, `verify_tls` (http);
 `warn_days` (tls/domain); `count` (1–10, default 3) and `warn_ms` (ping); `above` (promql); `alert_after` and
@@ -915,13 +973,41 @@ Code: [`app/notify.py`](../backend/app/notify.py),
   webhook never delays a check or a request. Each channel records `last_sent_at` or
   `last_error`; **Test** sends a sample and returns the error inline (tests aren't retried).
 - **Retries and the delivery log:** every send writes a `notification_deliveries` row
-  (event, title, attempts, ok, error, `finished_at` null while retries are due). A failure
-  is retried three times, 10 s, 1 min and 5 min later, on a `threading.Timer` that hands the
-  retry back to the pool. Retries live in memory, so a restart drops pending ones. The last
-  50 rows per channel are kept (`GET /notifications/channels/{id}/deliveries`, shown from
+  (event, title, attempts, ok, error, `finished_at` null while retries are due, plus the
+  event as `payload` and `next_attempt_at`). A failure is retried three times (10 s, 1 min, 5 min)
+  later. The monitor loop calls `process_due()`, which claims due rows with
+  `UPDATE … RETURNING` and resends them, so retries survive a restart
+  (`recover_on_start()` picks up rows that were mid-send). The last 50 rows per channel are kept (`GET /notifications/channels/{id}/deliveries`, shown from
   the log button on each channel). `hub_notifications_failed_total` counts an event once,
   after its last attempt. HTML error pages are reduced to their text.
 - `app_settings["notifications"].base_url` (the hub's own URL) turns event paths into links.
+- **Routing per channel:** `service_ids` (only monitor and incident events about those
+  services; `event.data["service_id"]`), `quiet` (`{enabled, start, end, timezone, urgent}`:
+  events are held, `monitor.down` still goes out when `urgent`) and `digest` (`{enabled, hour,
+  timezone}`: everything is held for one message a day). Held events are rows in
+  `notification_queue`; the loop flushes them as one summary when quiet hours end or the
+  digest hour comes. The delivery log shows how many are held.
+- **Personal channels** (`owner_id` set, `/notifications/mine`, any role): the same types, but
+  only the event kinds the owner's role may see (`notify.ROLE_KINDS`: viewers get monitor and
+  incident events; editors also Proxmox, Grafana and health; admins everything). Deleted with
+  the user.
+- **App notifications (Web Push)** ([`app/webpush.py`](../backend/app/webpush.py)): a personal-only
+  `webpush` channel whose secret field is the browser's push subscription. The hub's VAPID key
+  pair is generated on first use and stored in `integrations` (private key encrypted with
+  purpose `integration`); `GET /notifications/push-key` serves the public key. Payloads are
+  encrypted per RFC 8291 (aes128gcm) and signed with a VAPID ES256 JWT, without extra
+  dependencies. A 404/410 from the push service means the browser unsubscribed. The service
+  worker is `frontend/public/sw.js` (shows the push, opens the hub on tap; caches nothing).
+  Browsers only allow push on HTTPS, so it needs `tailscale serve` or similar.
+- **Recurring maintenance windows** (`app_settings["maintenance_windows"]`, Settings →
+  Notifications, `GET|PUT /maintenance/windows`): days of the week, a local start time, a length
+  and an optional list of services. `maintenance.quiet_scope()` combines them with the one-off
+  hub window into "whole hub quiet" plus a set of quiet service ids, which `alert_for` uses.
+  `GET /maintenance` also lists the windows open now, for the banner.
+- **Incidents** ([`app/incidents.py`](../backend/app/incidents.py), Status → Incidents): an alert
+  going down opens one for the monitor (if none is open) and recovery resolves it. Editors log
+  incidents by hand and add a cause and Markdown notes; manual logs and resolutions send an
+  `incident` event.
 
 ### Automations — [`app/automations.py`](../backend/app/automations.py)
 
@@ -941,6 +1027,10 @@ Admins add small rules in Settings → Automations:
   `{"vault": id}`), secret ones in `secret_config_enc` (`{"variables": {...}}`, the API returns
   only `secrets_set`). The automation records "N of M guests OK"; each guest's run is in the
   run history.
+
+- **Recipe on new guests** (`recipe_on_new`): every two minutes the health watcher looks for
+  guests with one of the rule's tags that it hasn't seen (`config.seen`); guests that existed
+  when the rule was saved are seeded as seen. Each new one gets the recipe once it's running.
 
 Each run updates `last_run_at`, `last_ok` and `last_message` and is audited as
 `automation.run` or `automation.failed` (with the service, so it shows on its Activity tab).
@@ -1067,6 +1157,41 @@ Code: [`components/ProxmoxViews.tsx`](../frontend/src/components/ProxmoxViews.ts
   every 5 s; an open log polls every 2 s while the task runs.
 
 The page's view (Guests · Storage · Backups · Tasks) is kept in `?view=`.
+
+### Health watcher, nodes and backup coverage — [`app/health.py`](../backend/app/health.py)
+
+A task in the monitor runner, read only. On its own timers (`EVERY`): new tagged guests (2 min),
+guest config snapshots (30 min), backups and disks (15 min), container images (12 h) and
+warranties (daily). Findings are compared with `app_settings["health_state"]` so each problem
+sends one `health` event when it appears (failed backup task, guest whose backup is older than
+`backup_stale_days`, SMART failure or low wear, pool not ONLINE or above `pool_warn_percent`,
+image update, warranty ending within 30 days). Settings in `app_settings["health"]`, edited in
+Settings → Proxmox.
+
+- `GET /proxmox/{conn}/backup-coverage`: the newest backup per guest across backup storages,
+  guests not in any job (`cluster/backup-info/not-backed-up`), jobs, and failed `vzdump` tasks.
+- `GET /proxmox/{conn}/nodes`: status, CPU model, versions, boot mode, subscription and
+  repositories, with warnings (enterprise repo without a subscription, no update repo).
+- `GET /proxmox/{conn}/{node}/disks`: `disks/list` (SMART health, wear) and `disks/zfs` with
+  each pool's detail.
+- `GET /proxmox/{conn}/{node}/updates` (editor): `apt/update` from the API (needs
+  `Sys.Modify`), else the command-access helper's `apt-list` verb (helper version 2).
+- **Config history:** `guest_configs` keeps the last 50 distinct configs per guest (by digest),
+  recorded by the watcher and whenever the history is opened. The UI diffs neighbours.
+- **Notes and tags:** `PATCH …/{kind}/{vmid}/meta` writes `description` and `tags` through the
+  API (needs `VM.Config.Options`), audited as `proxmox.guest_meta`.
+
+### Making things: new containers and compose stacks — [`app/provision.py`](../backend/app/provision.py)
+
+Admin only, as background jobs kept in memory (`GET /proxmox/jobs/{id}`, newest 50; a restart
+forgets them). **New container** (`POST /proxmox/{conn}/{node}/lxc`) creates the CT from a
+template with nesting/keyctl when asked, starts it, runs a setup plan built from the starter
+recipes' steps (updates, tools, time zone, Docker, plus chosen saved recipes) through the recipe
+engine, and adds a service page (the DHCP address is read once it's up). The Docker host step
+(AppArmor) only runs with command access. **Compose stacks** (`POST /proxmox/stacks`) check the
+YAML, write `/opt/stacks/<name>/compose.yaml` and `.env` in the guest, install Docker if it's
+missing, run `docker compose up -d`, and add a service page with the compose file as a doc.
+Creating is audited as `proxmox.create`.
 
 ### Console
 
@@ -1706,6 +1831,30 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/maintenance` | admin | `{enabled, until?, reason?}` (audited) |
 | GET | `/health` | — | liveness (used by healthchecks and CI) |
 
+### Phase 7
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET / DELETE | `/auth/sessions`, `/auth/sessions/{sid}` | any | signed-in devices; sign one out |
+| GET / PUT | `/maintenance/windows` | editor / admin | recurring windows |
+| GET / POST / PUT / DELETE | `/incidents[/{id}]` (`?service_id=&state=&limit=`) | viewer / editor | incidents |
+| GET \| POST | `/hooks/push/{id}/{token}?status=&msg=` | — | heartbeat check-in |
+| POST | `/monitors/{id}/push-url` | editor | new check-in URL |
+| GET / POST / PUT / DELETE | `/notifications/mine[/{id}]`, `…/{id}/test`, `…/{id}/deliveries` | any | personal channels |
+| GET | `/notifications/push-key` | any | VAPID public key |
+| GET | `/proxmox/{conn}/backup-coverage`, `/proxmox/{conn}/nodes`, `/proxmox/{conn}/{node}/disks` | viewer | health |
+| GET | `/proxmox/{conn}/{node}/updates` | editor | host packages |
+| GET / PUT | `/proxmox/health-settings` | viewer / admin | thresholds, alerts |
+| GET / PATCH | `/proxmox/{conn}/{node}/{kind}/{vmid}/config-history`, `…/meta` | viewer / editor | history; notes and tags |
+| GET / POST | `/proxmox/{conn}/{node}/create-options`, `/proxmox/{conn}/{node}/lxc`, `/proxmox/stacks`, `/proxmox/jobs/{id}` | admin | new container, compose stack, job progress |
+| GET / POST | `/network/discover`, `/network/scan`, `/network/proxy-hosts` | editor / viewer | discovery, port scan, NPM cross-check |
+| GET / POST / PUT / DELETE | `/assets[/{id}]` | viewer / editor | hardware |
+| GET / POST | `/updates/images`, `/updates/images/check` | editor | image updates |
+| GET / POST | `/vault/hygiene`, `/vault/import` | editor | password check, import |
+| POST | `/display/pair/start`, `/display/pair/poll`, `/display/forget` | — | wall display pairing |
+| POST / GET / DELETE | `/display/pair/approve`, `/display/devices[/{id}]` | admin | approve (password + TOTP), list, remove |
+| GET | `/display/board` | display cookie | names, logos and states |
+
 ### Grafana, Prometheus and integrations
 
 | Method | Path | Role | Purpose |
@@ -1751,7 +1900,7 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | Generated secrets in a volume | zero manual setup, no secrets in git or `.env` | the `secrets` volume must be backed up with the database |
 | Recovery key = vault key | one thing to save; restoring needs only DB + key | anyone with the key and a DB dump can decrypt the vault |
 | Mandatory TOTP for everyone | the hub controls your infrastructure | every user needs an authenticator app |
-| Stateless JWT + `session_version` | no session table; instant "sign out everywhere" | can't list or revoke one single session |
+| JWT + `session_version` + a `sessions` row per sign-in | instant "sign out everywhere", and a list of devices to sign out one by one | one indexed lookup per request (last-seen written at most every 5 min) |
 | Custom-header CSRF guard | simple and robust for a same-origin SPA | API clients must send the header too |
 | Declarative widgets | dozens of integrations with little code; auto-generated forms | complex APIs (multi-step, cookies) need a new auth type |
 | In-process scheduler | no extra worker container | run one `api` replica |
@@ -1766,7 +1915,11 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 ## 19. Known limitations
 
-- **Not yet built:** everything left in [ROADMAP.md](ROADMAP.md) (Phase 6 polish).
+- Background jobs (new container, compose stack) and wall-display pairing codes live in memory:
+  a restart loses a job's progress view (the work on Proxmox carries on) and pending codes.
+- App notifications need HTTPS; on iPhone and iPad only after adding the hub to the home screen.
+- The AMP widget needs AMP 2.4 or later; MeshCentral has no stats API, so use an HTTP monitor.
+- Image update checks only see containers behind a Docker or Portainer widget.
 - Wake-on-LAN broadcasts from the api container usually stop at Docker's bridge; the packet
   to the device's IP, a relay, or host networking gets around it.
 - Passkeys need HTTPS (or `localhost`); their challenges are in memory, so a restart during

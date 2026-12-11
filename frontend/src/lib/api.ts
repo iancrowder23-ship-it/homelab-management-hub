@@ -164,6 +164,9 @@ export interface Monitor extends MonitorBrief {
   expected_status: number | null;
   config: Record<string, unknown>;
   enabled: boolean;
+  /** Heartbeat monitors, editors and admins only: the check-in path (/api/hooks/push/…). */
+  push_path?: string;
+  last_push?: { at: string; status: string; msg?: string | null } | null;
 }
 
 export interface WidgetT {
@@ -538,6 +541,8 @@ export interface ChannelType {
   name: string;
   description: string;
   fields: FieldDef[];
+  /** Only as a personal channel (Settings → Account), e.g. app notifications. */
+  personal_only: boolean;
 }
 
 export interface NotificationChannel {
@@ -548,8 +553,29 @@ export interface NotificationChannel {
   secrets_set: string[];
   events: string[];
   enabled: boolean;
+  /** Only alerts about these services (empty: every service). */
+  service_ids: number[];
+  quiet: QuietHours;
+  digest: DigestSettings;
+  in_quiet_hours: boolean;
+  personal: boolean;
   last_sent_at: string | null;
   last_error: string | null;
+}
+
+export interface QuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+  timezone: string;
+  /** "Down" alerts still go out during quiet hours. */
+  urgent: boolean;
+}
+
+export interface DigestSettings {
+  enabled: boolean;
+  hour: number;
+  timezone: string;
 }
 
 export interface PveStorage {
@@ -679,6 +705,45 @@ export interface HubMaintenance {
   until: string | null;
   reason: string | null;
   by: string | null;
+}
+
+export interface Incident {
+  id: number;
+  title: string;
+  status: "open" | "resolved";
+  severity: "down" | "warn" | "info";
+  service_id: number | null;
+  service: { id: number; name: string; slug: string; icon: string | null } | null;
+  monitor_id: number | null;
+  started_at: string;
+  resolved_at: string | null;
+  minutes: number;
+  cause: string | null;
+  notes: string | null;
+  automatic: boolean;
+  updated_at: string;
+}
+
+export interface MaintenanceWindow {
+  id?: string;
+  name: string;
+  /** 0 = Monday … 6 = Sunday, in ``timezone``. */
+  days: number[];
+  start: string;
+  minutes: number;
+  timezone: string;
+  service_ids: number[];
+  enabled: boolean;
+  open?: boolean;
+  next_open?: string | null;
+}
+
+/** A recurring window that is open right now (GET /maintenance). */
+export interface OpenWindow {
+  id: string;
+  name: string;
+  closes_at: string;
+  service_ids: number[];
 }
 
 export interface BackupSchedule {
@@ -821,7 +886,7 @@ export interface Schedule {
 export interface Automation {
   id: number;
   name: string;
-  kind: "guest_backup" | "recipe" | "monitor_webhook";
+  kind: "guest_backup" | "recipe" | "recipe_on_new" | "monitor_webhook";
   enabled: boolean;
   config: Record<string, unknown>;
   schedule: Schedule | Record<string, never>;

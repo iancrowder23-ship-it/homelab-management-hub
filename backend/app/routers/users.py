@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import sessions
 from ..audit import audit
 from ..db import get_db
 from ..deps import get_current_user, require_role
@@ -94,6 +95,8 @@ def update_user(
         user.totp_secret_enc = None
         user.totp_last_counter = None
         user.session_version += 1
+    if body.is_active is not None or body.password or body.reset_totp:
+        sessions.end_all(db, user.id)
     db.commit()
     changed = body.model_dump(exclude_none=True, exclude={"password"}) | {"password_reset": bool(body.password)}
     audit(db, admin, "user.update", user.username, changed, request)

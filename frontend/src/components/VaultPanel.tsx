@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Copy, Eye, EyeOff, KeyRound, Pencil, Pin, Plus, ShieldCheck, StickyNote } from "lucide-react";
+import { Copy, Dices, Eye, EyeOff, KeyRound, Pencil, Pin, Plus, ShieldCheck, StickyNote } from "lucide-react";
 import { api, type VaultItem } from "../lib/api";
 import { errMsg } from "./common";
+import { generatePassword } from "../lib/password";
 import { Dialog, EmptyState, useConfirm, useToast } from "../ui";
 
 /** navigator.clipboard needs HTTPS; plain-HTTP tailnet access falls back to execCommand. */
@@ -85,6 +86,9 @@ export function VaultEditor({
     secret: "",
   });
   const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const [genLength, setGenLength] = useState(24);
+  const [genSymbols, setGenSymbols] = useState(true);
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
 
   const save = async () => {
@@ -168,12 +172,45 @@ export function VaultEditor({
               />
             ) : (
               <input
-                type={f.type === "password" ? "password" : "text"}
+                type={f.type === "password" && !shown ? "password" : "text"}
                 value={f.secret}
                 autoComplete="new-password"
                 onChange={(e) => set("secret", e.target.value)}
                 placeholder={item ? "Leave blank to keep the current value" : ""}
               />
+            )}
+            {f.type === "password" && (
+              <span className="row wrap gap-6 mt-4">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    set("secret", generatePassword(genLength, genSymbols));
+                    setShown(true);
+                  }}
+                >
+                  <Dices /> Generate
+                </button>
+                <label className="row gap-6 fs-md">
+                  Length
+                  <input
+                    type="number"
+                    className="w-80"
+                    min={8}
+                    max={128}
+                    value={genLength}
+                    onChange={(e) => setGenLength(Math.min(128, Math.max(8, Number(e.target.value) || 24)))}
+                  />
+                </label>
+                <label className="check fs-md">
+                  <input type="checkbox" checked={genSymbols} onChange={(e) => setGenSymbols(e.target.checked)} /> Symbols
+                </label>
+                {f.secret && (
+                  <button type="button" className="ghost" onClick={() => setShown(!shown)}>
+                    {shown ? "Hide" : "Show"}
+                  </button>
+                )}
+              </span>
             )}
           </label>
           {f.type !== "note" && (

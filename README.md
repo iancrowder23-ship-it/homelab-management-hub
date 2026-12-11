@@ -146,6 +146,12 @@ Settings → Proxmox → Add. Two auth modes:
   `VM.Snapshot` / `VM.Snapshot.Rollback` for snapshots; leave them out if you don't want the
   hub to do those.
 
+  Optional, for Phase 7 features: `VM.Config.Options` to edit a guest's notes and tags;
+  `Sys.Modify` to list host package updates (or set up command access instead); and for the
+  **new container wizard** `VM.Allocate VM.Config.Disk VM.Config.CPU VM.Config.Memory
+  VM.Config.Network VM.Config.Options Datastore.AllocateTemplate SDN.Use`. Add them with
+  `pveum role modify HomelabHub -privs "<privileges>" -append`.
+
   Token ID `hub@pve!hub`. With privilege separation on, assign the role to the token itself.
   Read-only: use `PVEAuditor` instead.
 - **User + password**: a dedicated user such as `hub@pve`. Some PVE versions only accept

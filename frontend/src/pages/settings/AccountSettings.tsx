@@ -5,6 +5,7 @@ import { createPasskey, passkeysAvailable } from "../../lib/webauthn";
 import { useAuth } from "../../auth";
 import { errMsg } from "../../components/common";
 import { downloadRecoveryKey } from "../AuthScreen";
+import { MyNotifications } from "./NotificationSettings";
 import { ConfirmDialog, useConfirm, TimeAgo, DateTime } from "../../ui";
 
 export default function AccountSettings() {
@@ -35,127 +36,165 @@ export default function AccountSettings() {
   };
 
   return (
-    <div className="glass panel">
-      <h3 className="mb-12">Signed in as {user?.username}</h3>
-      <div className="form-grid">
-        <div className="stack">
-          <h3>Change password</h3>
-          <label className="field">
-            Current password
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={pw.current_password}
-              onChange={(e) => setPw({ ...pw, current_password: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            New password (10+)
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={pw.new_password}
-              onChange={(e) => setPw({ ...pw, new_password: e.target.value })}
-            />
-          </label>
-          <div>
-            <button className="primary" onClick={changePassword} disabled={!pw.current_password || pw.new_password.length < 10}>
-              Change password
-            </button>
+    <div className="stack">
+      <div className="glass panel">
+        <h3 className="mb-12">Signed in as {user?.username}</h3>
+        <div className="form-grid">
+          <div className="stack">
+            <h3>Change password</h3>
+            <label className="field">
+              Current password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={pw.current_password}
+                onChange={(e) => setPw({ ...pw, current_password: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              New password (10+)
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={pw.new_password}
+                onChange={(e) => setPw({ ...pw, new_password: e.target.value })}
+              />
+            </label>
+            <div>
+              <button className="primary" onClick={changePassword} disabled={!pw.current_password || pw.new_password.length < 10}>
+                Change password
+              </button>
+            </div>
+          </div>
+          <div className="stack">
+            <h3>Move 2FA to a new phone</h3>
+            <div className="subtle fs-ui">Confirm with your password and a current code; you'll scan a new QR code next.</div>
+            <label className="field">
+              Password
+              <input type="password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} />
+            </label>
+            <label className="field">
+              Current code
+              <input
+                inputMode="numeric"
+                maxLength={6}
+                value={reset.code}
+                onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })}
+              />
+            </label>
+            <div>
+              <button onClick={resetTotp} disabled={!reset.password || reset.code.length !== 6}>
+                Re-enrol 2FA
+              </button>
+            </div>
           </div>
         </div>
-        <div className="stack">
-          <h3>Move 2FA to a new phone</h3>
-          <div className="subtle fs-ui">Confirm with your password and a current code; you'll scan a new QR code next.</div>
-          <label className="field">
-            Password
-            <input type="password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} />
-          </label>
-          <label className="field">
-            Current code
-            <input
-              inputMode="numeric"
-              maxLength={6}
-              value={reset.code}
-              onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })}
-            />
-          </label>
-          <div>
-            <button onClick={resetTotp} disabled={!reset.password || reset.code.length !== 6}>
-              Re-enrol 2FA
-            </button>
-          </div>
-        </div>
+        {msg && <div className="subtle mt-12">{msg}</div>}
+        {error && <div className="error-text mt-12">{error}</div>}
+        <PasskeysSection />
+        <SessionsSection />
+        {isAdmin(user) && <RecoveryKeySection />}
       </div>
-      {msg && <div className="subtle mt-12">{msg}</div>}
-      {error && <div className="error-text mt-12">{error}</div>}
-      <PasskeysSection />
-      <SessionsSection />
-      {isAdmin(user) && <RecoveryKeySection />}
+      <MyNotifications />
     </div>
   );
 }
 
-/** Recent sign-ins (time and IP) and "sign out everywhere else". */
+interface DeviceSession {
+  id: string;
+  device: string;
+  user_agent: string | null;
+  ip: string | null;
+  created_at: string;
+  last_seen_at: string;
+  current: boolean;
+}
+
+/** Signed-in browsers and devices; sign one out, or every one but this. */
 function SessionsSection() {
-  const [rows, setRows] = useState<{ at: string; ip: string | null }[] | null>(null);
+  const confirm = useConfirm();
+  const [rows, setRows] = useState<DeviceSession[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () =>
     api
-      .get<{ at: string; ip: string | null }[]>("/auth/sign-ins?limit=5")
+      .get<DeviceSession[]>("/auth/sessions")
       .then(setRows)
       .catch((e) => setError(errMsg(e)));
   useEffect(() => {
     load();
   }, []);
-  const revoke = async () => {
+  const revokeOthers = async () => {
     setError(null);
     try {
       await api.post("/auth/sessions/revoke");
       setMsg("Every other browser and device is signed out. This one stays signed in.");
+      load();
     } catch (e) {
       setError(errMsg(e));
     }
   };
-  // The newest entry is usually this session; the one before it is the "last sign-in" people look for.
-  const previous = rows && rows.length > 1 ? rows[1] : null;
+  const signOut = async (s: DeviceSession) => {
+    if (
+      !(await confirm({
+        title: `Sign out ${s.device}?`,
+        message: "It has to sign in again with your password and code.",
+        confirmLabel: "Sign out",
+      }))
+    )
+      return;
+    setError(null);
+    try {
+      await api.del(`/auth/sessions/${s.id}`);
+      load();
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
   return (
     <div className="stack section-divider">
-      <h3>Sessions</h3>
+      <h3>Signed-in devices</h3>
       {rows && rows.length > 0 && (
-        <div className="subtle fs-ui">
-          Signed in <TimeAgo iso={rows[0].at} />
-          {rows[0].ip ? ` from ${rows[0].ip}` : ""}.
-          {previous && (
-            <>
-              {" "}
-              Previous sign-in <DateTime iso={previous.at} />
-              {previous.ip ? ` from ${previous.ip}` : ""}.
-            </>
-          )}
+        <div className="scroll-x">
+          <table className="list">
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>IP</th>
+                <th>Signed in</th>
+                <th>Last active</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id}>
+                  <td title={s.user_agent ?? undefined}>
+                    <span className="strong">{s.device}</span>
+                    {s.current && <span className="pill ml-6">this device</span>}
+                  </td>
+                  <td className="subtle">{s.ip ?? "—"}</td>
+                  <td className="subtle">
+                    <DateTime iso={s.created_at} />
+                  </td>
+                  <td className="subtle">
+                    <TimeAgo iso={s.last_seen_at} />
+                  </td>
+                  <td className="text-right">
+                    {!s.current && (
+                      <button className="ghost" onClick={() => signOut(s)}>
+                        Sign out
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-      {rows && rows.length > 2 && (
-        <table className="list max-w-480">
-          <thead>
-            <tr>
-              <th>Sign-in</th>
-              <th>IP</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <td title={new Date(r.at).toLocaleString()}>{new Date(r.at).toLocaleString()}</td>
-                <td className="subtle">{r.ip ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
       <div className="row">
-        <button onClick={revoke}>Sign out everywhere else</button>
+        <button onClick={revokeOthers}>Sign out everywhere else</button>
         <span className="faint fs-sm">Ends every session except this one, for example after using a shared computer.</span>
       </div>
       {msg && <div className="subtle">{msg}</div>}

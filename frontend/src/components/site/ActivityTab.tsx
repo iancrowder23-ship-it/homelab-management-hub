@@ -4,6 +4,7 @@ import { api, type ActivityEntry, type Service } from "../../lib/api";
 import { formatDateTime } from "../../lib/format";
 import { Dot, errMsg, usePoll } from "../common";
 import { EmptyState, TimeAgo } from "../../ui";
+import { IncidentList } from "../Incidents";
 
 const FILTERS: { key: ActivityEntry["category"] | "all"; label: string; editorOnly?: boolean }[] = [
   { key: "all", label: "All" },
@@ -63,41 +64,44 @@ export default function ActivityTab({ service, editor }: { service: Service; edi
 
   const shown = (entries ?? []).filter((e) => filter === "all" || e.category === filter);
   return (
-    <div className="glass panel">
-      <div className="panel-head">
-        <h3>Activity</h3>
-        <div className="grow" />
-        <div className="segmented">
-          {FILTERS.filter((f) => editor || !f.editorOnly).map((f) => (
-            <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => setFilter(f.key)}>
-              {f.label}
-            </button>
-          ))}
+    <div className="stack">
+      <IncidentList serviceId={service.id} limit={20} />
+      <div className="glass panel">
+        <div className="panel-head">
+          <h3>Activity</h3>
+          <div className="grow" />
+          <div className="segmented">
+            {FILTERS.filter((f) => editor || !f.editorOnly).map((f) => (
+              <button key={f.key} className={filter === f.key ? "on" : ""} onClick={() => setFilter(f.key)}>
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      {error && <div className="error-text">{error}</div>}
-      {pveError && <div className="banner warn">Couldn't load Proxmox tasks: {pveError}</div>}
-      {entries && shown.length === 0 && <EmptyState icon={<History />}>Nothing here yet.</EmptyState>}
-      <ul className="timeline">
-        {shown.map((e, i) => {
-          const more = describe(e);
-          return (
-            <li key={`${e.at}-${i}`}>
-              <Dot status={DOT[e.severity]} />
-              <div>
-                <div className="what">
-                  {e.title}
-                  {e.user && <span className="faint"> · {e.user}</span>}
+        {error && <div className="error-text">{error}</div>}
+        {pveError && <div className="banner warn">Couldn't load Proxmox tasks: {pveError}</div>}
+        {entries && shown.length === 0 && <EmptyState icon={<History />}>Nothing here yet.</EmptyState>}
+        <ul className="timeline">
+          {shown.map((e, i) => {
+            const more = describe(e);
+            return (
+              <li key={`${e.at}-${i}`}>
+                <Dot status={DOT[e.severity]} />
+                <div>
+                  <div className="what">
+                    {e.title}
+                    {e.user && <span className="faint"> · {e.user}</span>}
+                  </div>
+                  {more && <div className="meta">{more}</div>}
                 </div>
-                {more && <div className="meta">{more}</div>}
-              </div>
-              <div className="when">
-                <TimeAgo iso={e.at} />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                <div className="when">
+                  <TimeAgo iso={e.at} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </div>
   );
 }

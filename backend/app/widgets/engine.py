@@ -165,7 +165,23 @@ async def _auth(client: httpx.AsyncClient, defn_auth: dict, base: str, cfg: dict
             raise WidgetError(f"UniFi login failed ({r.status_code}): use a local account without 2FA")
         headers = {"X-CSRF-Token": r.headers["X-CSRF-Token"]} if "X-CSRF-Token" in r.headers else {}
         return headers, {}, {"_prefix": prefix}
+    if kind == "amp":
+        r = await client.post(f"{base}/API/Core/Login", headers={"Accept": "application/json"},
+                              json={"username": cfg.get("username", ""), "password": cfg.get("password", ""), "token": "", "rememberMe": False})
+        data = r.json() if r.status_code < 400 else {}
+        if not data.get("success") or not data.get("sessionID"):
+            raise WidgetError("AMP login failed: check the username / password (2FA accounts can't be used)")
+        return {}, {}, {"_session": data["sessionID"]}
     raise WidgetError(f"unknown auth type {kind!r}")
+
+
+def _fill_body(body: Any, values: dict) -> Any:
+    """JSON request bodies may hold "{_name}" placeholders for values the auth step made (AMP's session)."""
+    if isinstance(body, dict):
+        return {k: _fill_body(v, values) for k, v in body.items()}
+    if isinstance(body, str) and body.startswith("{_") and body.endswith("}"):
+        return values.get(body[1:-1], body)
+    return body
 
 
 def _request_spec(spec: str | dict) -> tuple[str, str, Any]:
@@ -205,7 +221,7 @@ async def run_api_widget(defn: WidgetDef, cfg: dict) -> list[dict]:
             method, path, body = _request_spec(spec)
             # custom_api's URL is used as given; definitions' paths may contain {placeholders}.
             url = base if defn.key == "custom_api" else base + render_path(path, {**cfg, **path_vars})
-            r = await client.request(method, url, headers={**headers, **auth_headers}, params=params, json=body)
+            r = await client.request(method, url, headers={**headers, **auth_headers}, params=params, json=_fill_body(body, path_vars))
             if r.status_code in (401, 403):
                 raise WidgetError(f"{r.status_code}: check the API key / credentials")
             r.raise_for_status()

@@ -11,7 +11,7 @@ import ServicePage from "./pages/ServicePage";
 import ProxmoxPage from "./pages/ProxmoxPage";
 import ConsolePage from "./pages/ConsolePage";
 import GuestPage from "./pages/GuestPage";
-import StatusPage from "./pages/StatusPage";
+import StatusPage, { IncidentsPage } from "./pages/StatusPage";
 import SettingsPage from "./pages/SettingsPage";
 import VaultPage from "./pages/VaultPage";
 import MetricsPage from "./pages/MetricsPage";
@@ -22,6 +22,9 @@ import { GrafanaProvider } from "./lib/grafana";
 import { CloudflareProvider } from "./lib/cloudflare";
 import CloudflarePage from "./pages/CloudflarePage";
 import NotFound from "./pages/NotFound";
+import DisplayPage from "./pages/DisplayPage";
+import UpdatesPage from "./pages/UpdatesPage";
+import HardwarePage from "./pages/HardwarePage";
 
 /** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
 function LegacyServiceRedirect() {
@@ -41,6 +44,16 @@ function KeepQueryRedirect({ to }: { to: string }) {
 
 export default function App() {
   const { status, user } = useAuth();
+  const { pathname } = useLocation();
+
+  // A paired wall display has no account: it never goes through sign-in.
+  if (pathname === "/display")
+    return (
+      <ThemeProvider enabled={false}>
+        <Wallpaper />
+        <DisplayPage />
+      </ThemeProvider>
+    );
 
   if (!status)
     return (
@@ -77,10 +90,13 @@ export default function App() {
                       <Route path="/services/:slug" element={<ServicePage />} />
                       <Route path="/services/:slug/:tab" element={<ServicePage />} />
                       <Route path="/status" element={<StatusPage />} />
+                      <Route path="/status/incidents" element={<IncidentsPage />} />
                       <Route path="/vault" element={<VaultPage />} />
                       <Route path="/proxmox" element={<ProxmoxPage />} />
                       <Route path="/proxmox/:conn/:node/:kind/:vmid" element={<GuestPage />} />
                       <Route path="/metrics" element={<MetricsPage />} />
+                      <Route path="/updates" element={<UpdatesPage />} />
+                      <Route path="/hardware" element={<HardwarePage />} />
                       <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
                       <Route path="/settings/*" element={<SettingsPage />} />
                       <Route path="/network/*" element={<NetworkPage />} />

@@ -32,7 +32,8 @@ from .db import Base
 from .keys import ENCRYPTED_COLUMNS, purpose_of
 
 FORMAT, VERSION = "homelab-hub-backup", 1
-HISTORY_TABLES = {"monitor_results", "notification_deliveries", "recipe_runs"}  # rebuilt quickly; optional
+HISTORY_TABLES = {"monitor_results", "notification_deliveries", "recipe_runs", "notification_queue", "guest_configs"}  # optional
+NEVER_TABLES = {"sessions", "login_attempts"}  # sign-ins belong to this hub, not to a backup
 
 
 class BackupError(Exception):
@@ -58,7 +59,7 @@ def _json_default(v: Any) -> Any:
 def export_backup(db: Session, include_history: bool = False) -> bytes:
     tables: dict[str, list[dict]] = {}
     for table in Base.metadata.sorted_tables:
-        if table.name in HISTORY_TABLES and not include_history:
+        if table.name in NEVER_TABLES or (table.name in HISTORY_TABLES and not include_history):
             continue
         order = [c for c in table.primary_key.columns]
         tables[table.name] = [dict(row._mapping) for row in db.execute(select(table).order_by(*order))]

@@ -63,9 +63,18 @@ class RecipeConfig(BaseModel):
     variables: dict[str, str | dict[str, int]] = {}
 
 
+class NewGuestConfig(BaseModel):
+    recipe_id: int
+    tags: list[str] = Field(min_length=1, max_length=20)
+    snapshot: bool = False
+    rollback_on_failure: bool = False
+    start_stopped: bool = True
+    variables: dict[str, str | dict[str, int]] = {}
+
+
 class AutomationIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    kind: Literal["guest_backup", "recipe", "monitor_webhook"]
+    kind: Literal["guest_backup", "recipe", "monitor_webhook", "recipe_on_new"]
     enabled: bool = True
     config: dict = {}
     schedule: dict = {}
@@ -82,7 +91,7 @@ def automation_out(a: Automation) -> dict:
         "schedule": auto.schedule_of(a) if a.kind in auto.SCHEDULED else {},
         "headers_set": sorted((decrypt_json(a.secret_config_enc, auto.PURPOSE, {}) or {}).keys()) if a.kind == "monitor_webhook" else [],
         "secrets_set": sorted(((decrypt_json(a.secret_config_enc, auto.PURPOSE, {}) or {}).get("variables") or {}).keys())
-        if a.kind == "recipe" else [],
+        if a.kind in ("recipe", "recipe_on_new") else [],
         "last_run_at": a.last_run_at, "last_ok": a.last_ok, "last_message": a.last_message,
         "next_run_at": nxt, "created_at": a.created_at,
     }
@@ -97,14 +106,18 @@ def _validate(db: Session, body: AutomationIn) -> tuple[dict, dict]:
             if not db.get(ProxmoxConnection, cfg["connection_id"]):
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Proxmox connection not found")
             return cfg, sched
-        if body.kind == "recipe":
-            cfg = RecipeConfig(**body.config).model_dump()
-            sched = Schedule(**body.schedule).model_dump()
-            zone(sched["timezone"])
+        if body.kind in ("recipe", "recipe_on_new"):
+            if body.kind == "recipe":
+                cfg = RecipeConfig(**body.config).model_dump()
+                sched = Schedule(**body.schedule).model_dump()
+                zone(sched["timezone"])
+            else:
+                cfg, sched = NewGuestConfig(**body.config).model_dump(), {}
+                cfg["tags"] = [t.strip().lower() for t in cfg["tags"] if t.strip()]
             recipe = db.get(Recipe, cfg["recipe_id"])
             if not recipe:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "recipe not found")
-            if not cfg["targets"] and not [t for t in cfg["tags"] if t.strip()]:
+            if not cfg.get("targets") and not [t for t in cfg["tags"] if t.strip()]:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "pick at least one guest or tag")
             secret_names = {v["name"] for v in recipe.variables or [] if v.get("secret")}
             cfg["variables"] = {k: v for k, v in cfg["variables"].items()
@@ -131,7 +144,7 @@ def _secret(body: AutomationIn, current: str | None) -> str | None:
         if body.headers is None:
             return current
         return encrypt_json(body.headers, auto.PURPOSE) if body.headers else None
-    if body.kind == "recipe":
+    if body.kind in ("recipe", "recipe_on_new"):
         if body.secrets is None:
             return current
         kept = {k: v for k, v in body.secrets.items() if v}
@@ -167,6 +180,8 @@ def update_automation(automation_id: int, body: AutomationIn, request: Request, 
     cfg, sched = _validate(db, body)
     if sched != (a.schedule or {}) or (body.enabled and not a.enabled):
         a.since = datetime.now(UTC)  # don't run straight away for a slot that already passed
+    if a.kind == "recipe_on_new":  # keep which guests were handled already
+        cfg = {**cfg, **{k: a.config[k] for k in ("seen", "seeded") if k in (a.config or {})}}
     a.name, a.enabled, a.config, a.schedule = body.name.strip(), body.enabled, cfg, sched
     a.secret_config_enc = _secret(body, a.secret_config_enc)
     db.commit()
@@ -203,6 +218,8 @@ async def run_automation(automation_id: int, user: User = Depends(require_role("
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     if k == "guest_backup":
         ok, message = await auto.run_guest_backup(automation_id, "manual", user)
+    elif k == "recipe_on_new":
+        return {"ok": False, "message": "This one runs by itself when a new guest gets its tag."}
     elif k == "recipe":
         if automation_id in auto._running:
             return {"ok": False, "message": "already running"}

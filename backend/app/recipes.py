@@ -515,7 +515,9 @@ async def resolve_targets(targets: list[dict], tags: list[str], applies_to: str 
 # --- schedules (automations of kind "recipe") ------------------------------------------------
 
 
-async def run_scheduled(automation_id: int, trigger: str = "schedule", user_id: int | None = None) -> tuple[bool, str]:
+async def run_scheduled(automation_id: int, trigger: str = "schedule", user_id: int | None = None,
+                        guests: list[Guest] | None = None) -> tuple[bool, str]:
+    """Run an automation's recipe on its targets, or on ``guests`` when given (new-guest rules)."""
     def load():
         with SessionLocal() as db:
             a = db.get(Automation, automation_id)
@@ -544,7 +546,10 @@ async def run_scheduled(automation_id: int, trigger: str = "schedule", user_id: 
         return await _record(automation_id, False, "its recipe was deleted", user_id)
     if isinstance(plan, str):
         return await _record(automation_id, False, plan, user_id)
-    guests = await resolve_targets(cfg.get("targets") or [], cfg.get("tags") or [], recipe.applies_to)
+    if guests is None:
+        guests = await resolve_targets(cfg.get("targets") or [], cfg.get("tags") or [], recipe.applies_to)
+    elif recipe.applies_to in ("lxc", "qemu"):
+        guests = [g for g in guests if g.kind == recipe.applies_to]
     if not guests:
         return await _record(automation_id, False, "no guests matched", user_id)
     batch = new_batch()

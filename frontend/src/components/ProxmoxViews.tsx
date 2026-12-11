@@ -1,4 +1,5 @@
 // Proxmox storage, backups and tasks: read-only views plus "back up now".
+import { BackupCoverage } from "./ProxmoxHealth";
 import { useEffect, useMemo, useState } from "react";
 import { Archive, HardDrive, ListChecks, Lock } from "lucide-react";
 import { api, canEdit, type ProxmoxLink, type PveBackup, type PveConnectionResources, type PveStorage, type PveTask } from "../lib/api";
@@ -231,6 +232,8 @@ export function BackupsView({ data }: { data: PveConnectionResources[] }) {
                 </span>
               )}
             </div>
+            <BackupCoverage conn={c} />
+            <h4 className="mt-12 mb-8">Backup files</h4>
             {r === undefined && <Skeleton lines={3} />}
             {typeof r === "string" && <div className="error-text">{r}</div>}
             {Array.isArray(r) &&

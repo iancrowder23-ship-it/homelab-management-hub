@@ -1,6 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { Activity, Cloud, Keyboard, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
+import {
+  Activity,
+  Cloud,
+  Keyboard,
+  KeyRound,
+  LayoutGrid,
+  LineChart,
+  LogOut,
+  Network,
+  Search,
+  Server,
+  Settings,
+  Cpu,
+  PackageCheck,
+} from "lucide-react";
 import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
@@ -117,6 +131,8 @@ function ShellInner({
           {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
           {link("/proxmox", <Server />, "Proxmox")}
           {link("/network", <Network />, "Network")}
+          {canEdit(user) && link("/updates", <PackageCheck />, "Updates")}
+          {link("/hardware", <Cpu />, "Hardware")}
           {cloudflare.connected && link("/cloudflare", <Cloud />, "Cloudflare")}
           {embed.connected && link("/metrics", <LineChart />, "Metrics")}
         </nav>

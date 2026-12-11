@@ -15,7 +15,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
 from ..look import LOOK_DEFAULTS, LookIn
-from ..maintenance import clear_window, hub_window, set_window
+from ..maintenance import clear_window, hub_window, next_open, open_windows, save_windows, set_window, windows
 from ..models import AppSetting, AuditLog, Bookmark, Doc, Service, User, VaultItem
 from .backgrounds import BackgroundStyle, check_source
 
@@ -197,8 +197,11 @@ class HubMaintenanceIn(BaseModel):
 
 @router.get("/maintenance")
 def get_hub_maintenance(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    """Everyone sees the banner, so any signed-in user may read it."""
-    return {"maintenance": hub_window(db)}
+    """Everyone sees the banner, so any signed-in user may read it. ``windows`` are the
+    recurring windows open right now."""
+    return {"maintenance": hub_window(db),
+            "windows": [{"id": w["id"], "name": w.get("name"), "closes_at": w["closes_at"], "service_ids": w.get("service_ids") or []}
+                        for w in open_windows(db)]}
 
 
 @router.post("/maintenance")
@@ -223,3 +226,53 @@ def set_hub_maintenance(body: HubMaintenanceIn, request: Request, db: Session = 
         db.commit()
         audit(db, user, "hub.maintenance_end", "hub", {"reason": current.get("reason"), "automatic": False}, request)
     return {"maintenance": hub_window(db)}
+
+
+# --- recurring maintenance windows ------------------------------------------------------------
+
+
+class WindowIn(BaseModel):
+    id: str | None = Field(default=None, max_length=16)
+    name: str = Field(min_length=1, max_length=80)
+    days: list[int] = Field(min_length=1, max_length=7)
+    start: str = Field(pattern=r"^([01]?\d|2[0-3]):[0-5]\d$")
+    minutes: int = Field(ge=5, le=24 * 60)
+    timezone: str = Field(default="UTC", max_length=64)
+    service_ids: list[int] = []
+    enabled: bool = True
+
+
+class WindowsIn(BaseModel):
+    windows: list[WindowIn] = Field(max_length=50)
+
+
+def _windows_out(db: Session) -> dict:
+    open_ids = {w["id"] for w in open_windows(db)}
+    return {"windows": [{**w, "open": w.get("id") in open_ids, "next_open": next_open(w)} for w in windows(db)]}
+
+
+@router.get("/maintenance/windows")
+def get_windows(db: Session = Depends(get_db), _: User = Depends(require_role("editor"))):
+    return _windows_out(db)
+
+
+@router.put("/maintenance/windows")
+def put_windows(body: WindowsIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
+    """Replace the list of recurring windows (admin)."""
+    import secrets as _secrets
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    items = []
+    for w in body.windows:
+        try:
+            ZoneInfo(w.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown time zone {w.timezone!r}") from exc
+        if any(d < 0 or d > 6 for d in w.days):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "days are 0 (Monday) to 6 (Sunday)")
+        items.append({**w.model_dump(), "id": w.id or _secrets.token_hex(4), "days": sorted(set(w.days)),
+                      "service_ids": sorted(set(w.service_ids))})
+    save_windows(db, items)
+    db.commit()
+    audit(db, user, "hub.maintenance_windows", "hub", {"count": len(items)}, request)
+    return _windows_out(db)

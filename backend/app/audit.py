@@ -34,6 +34,10 @@ SECURITY_EVENTS = {
     "recipe.update": "Recipe changed",
     "recipe.delete": "Recipe deleted",
     "proxmox.command_access": "Proxmox command access changed",
+    "auth.session_revoked": "A device was signed out",
+    "display.paired": "Wall display paired",
+    "display.unpaired": "Wall display removed",
+    "vault.import": "Vault items imported",
 }
 # ... and to channels subscribed to "proxmox".
 PROXMOX_EVENTS = {
@@ -43,6 +47,7 @@ PROXMOX_EVENTS = {
     "proxmox.snapshot_create": "snapshot taken", "proxmox.snapshot_rollback": "rolled back to a snapshot",
     "proxmox.snapshot_delete": "snapshot deleted",
     "recipe.run": "recipe finished", "recipe.failed": "recipe failed",
+    "proxmox.create": "created", "proxmox.guest_meta": "notes or tags changed",
 }
 
 
