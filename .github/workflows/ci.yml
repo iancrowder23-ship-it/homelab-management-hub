@@ -10,6 +10,12 @@ permissions:
   contents: read
   packages: write
 
+# One run per branch at a time. On main the runs queue instead of cancelling, so every merge
+# still publishes, and `latest` always moves forward in merge order.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   typecheck:
     name: Frontend typecheck, lint and format
@@ -42,6 +48,8 @@ jobs:
 
   stack:
     name: Build, smoke test, publish images
+    # Don't publish images from a commit that fails lint or the typecheck.
+    needs: [typecheck, ruff]
     runs-on: ubuntu-latest
     env:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.build.yml
@@ -120,9 +128,13 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # Push both SHA tags first, then move both `latest` tags together, so a server that
+          # pulls mid-publish doesn't get a new web image with an old api (or the reverse).
           for img in api web; do
             name=ghcr.io/iancrowder23-ship-it/homelab-management-hub-$img
             docker tag $name:latest $name:${GITHUB_SHA::7}
-            docker push $name:latest
             docker push $name:${GITHUB_SHA::7}
+          done
+          for img in api web; do
+            docker push ghcr.io/iancrowder23-ship-it/homelab-management-hub-$img:latest
           done
