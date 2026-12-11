@@ -1183,13 +1183,6 @@ def cloudflare(viewer, secret: str) -> None:
     step("Cloudflare: disconnect")
 
 
-if __name__ == "__main__":
-    try:
-        main()
-    except AssertionError as exc:
-        print(f"FAILED: {exc}", file=sys.stderr)
-        sys.exit(1)
-
 
 def wait_run(run_id: int, timeout: int = 120) -> dict:
     deadline = time.time() + timeout
@@ -1358,3 +1351,11 @@ SSH_ORIGINAL_COMMAND='exec 999' /usr/local/sbin/homelab-hub-helper 2>&1 || true"
     actions = [e["action"] for e in call("GET", "/api/audit")["entries"]]
     assert {"recipe.create", "recipe.start", "recipe.run", "recipe.failed", "recipe.cancel", "proxmox.command_access"} <= set(actions)
     step("recipes: SSH key survives key rotation, host key can be re-pinned, everything is audited")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as exc:
+        print(f"FAILED: {exc}", file=sys.stderr)
+        sys.exit(1)
