@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, Server, SquareTerminal, X } from "lucide-react";
-import { api, isAdmin, type PveConnectionResources, type PveResource } from "../lib/api";
+import { api, guestPath, isAdmin, type PveConnectionResources, type PveResource } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Empty, Meter, errMsg, usePoll } from "../components/common";
@@ -146,7 +146,7 @@ export default function ProxmoxPage() {
                       <td><Dot status={g.status} /></td>
                       <td className="num">{g.vmid}</td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{g.name}</div>
+                        <Link style={{ fontWeight: 600 }} to={guestPath(link)}>{g.name}</Link>
                         <div className="faint" style={{ fontSize: 11.5 }}>
                           {g.type === "lxc" ? "Container" : "VM"}{g.template ? " · template" : ""}{g.tags ? ` · ${g.tags.split(";").join(", ")}` : ""}
                         </div>

@@ -1,11 +1,12 @@
-"""Encrypted vault: passwords, TOTP seeds and secure notes, per service.
+"""Encrypted vault: passwords, TOTP seeds and secure notes, per service or shared (no service:
+Wi-Fi, router, ISP, domain registrar).
 
 Viewers cannot see the vault at all. Listing returns metadata (and usernames);
 the secret itself is only returned by /reveal, which is audited. TOTP items return
 the current code, never the seed, unless revealed.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -75,6 +76,11 @@ def _build_payload(body: VaultIn, existing: dict | None) -> dict:
     return payload
 
 
+def _label(item: VaultItem) -> str:
+    """Audit target: "<service id>/<name>", or "shared/<name>"."""
+    return f"{item.service_id if item.service_id is not None else 'shared'}/{item.name}"
+
+
 def _get(db: Session, item_id: int) -> VaultItem:
     item = db.get(VaultItem, item_id)
     if not item:
@@ -89,6 +95,69 @@ def list_items(service_id: int, pinned: bool = False, db: Session = Depends(get_
         q = q.where(VaultItem.pinned)
     items = db.scalars(q)
     return [item_out(i) for i in items]
+
+
+@router.get("/vault")
+def list_all(
+    q: str | None = None,
+    type: str | None = Query(default=None, pattern=r"^(password|totp|note)$"),
+    service: str | None = Query(default=None, description='a service id, or "shared" for items without one'),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role("editor")),
+):
+    """Every item across services, for the Vault page. Metadata only, like the per-service list."""
+    stmt = select(VaultItem, Service).outerjoin(Service).order_by(Service.name.nulls_first(), VaultItem.name)
+    if type:
+        stmt = stmt.where(VaultItem.type == type)
+    if service == "shared":
+        stmt = stmt.where(VaultItem.service_id.is_(None))
+    elif service and service.isdigit():
+        stmt = stmt.where(VaultItem.service_id == int(service))
+    out = []
+    needle = (q or "").strip().lower()
+    for item, svc in db.execute(stmt):
+        row = item_out(item) | {"service": {"id": svc.id, "name": svc.name, "slug": svc.slug, "icon": svc.icon} if svc else None}
+        # Usernames and URLs are encrypted, so the text filter runs after decryption.
+        hay = " ".join(str(x or "") for x in (row["name"], row["username"], row["url"], svc.name if svc else "shared")).lower()
+        if not needle or needle in hay:
+            out.append(row)
+    return out
+
+
+class SharedVaultIn(VaultIn):
+    service_id: int | None = None
+
+
+@router.post("/vault", status_code=201)
+def create_any(body: SharedVaultIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+    """Add an item from the Vault page: shared (no service_id) or for a service."""
+    if body.service_id is not None and not db.get(Service, body.service_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "service not found")
+    item = VaultItem(service_id=body.service_id, type=body.type, name=body.name,
+                     encrypted_value=encrypt_json(_build_payload(body, None), PURPOSE), created_by=user.id)
+    db.add(item)
+    db.commit()
+    audit(db, user, "vault.create", _label(item), request=request, service_id=item.service_id)
+    return item_out(item)
+
+
+class MoveIn(BaseModel):
+    service_id: int | None = None
+
+
+@router.patch("/vault/{item_id}/service")
+def move_item(item_id: int, body: MoveIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
+    """Move an item to another service, or make it shared (null)."""
+    item = _get(db, item_id)
+    if body.service_id is not None and not db.get(Service, body.service_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "service not found")
+    before = _label(item)
+    item.service_id = body.service_id
+    if body.service_id is None:
+        item.pinned = False  # pinning puts it on a service's Overview
+    db.commit()
+    audit(db, user, "vault.move", _label(item), {"from": before}, request, service_id=item.service_id)
+    return item_out(item)
 
 
 @router.post("/services/{service_id}/vault", status_code=201)
@@ -117,14 +186,14 @@ def update_item(item_id: int, body: VaultIn, request: Request, db: Session = Dep
     item.type, item.name = body.type, body.name
     db.commit()
     db.refresh(item)
-    audit(db, user, "vault.update", f"{item.service_id}/{item.name}", request=request, service_id=item.service_id)
+    audit(db, user, "vault.update", _label(item), request=request, service_id=item.service_id)
     return item_out(item)
 
 
 @router.delete("/vault/{item_id}", status_code=204)
 def delete_item(item_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("editor"))):
     item = _get(db, item_id)
-    label, sid = f"{item.service_id}/{item.name}", item.service_id
+    label, sid = _label(item), item.service_id
     db.delete(item)
     db.commit()
     audit(db, user, "vault.delete", label, request=request, service_id=sid)
@@ -139,9 +208,11 @@ def pin_item(item_id: int, body: PinIn, request: Request, db: Session = Depends(
     """Show (or stop showing) this item on its service's Overview. Only the name and username are
     shown there; copying the secret is a reveal like any other."""
     item = _get(db, item_id)
+    if body.pinned and item.service_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "shared items have no Overview to pin to")
     item.pinned = body.pinned
     db.commit()
-    audit(db, user, "vault.pin" if body.pinned else "vault.unpin", f"{item.service_id}/{item.name}", request=request,
+    audit(db, user, "vault.pin" if body.pinned else "vault.unpin", _label(item), request=request,
           service_id=item.service_id)
     return item_out(item)
 
@@ -154,7 +225,7 @@ def reveal(
     as ``vault.copy`` so the log says what happened."""
     item = _get(db, item_id)
     p = _payload(item)
-    audit(db, user, "vault.copy" if copy else "vault.reveal", f"{item.service_id}/{item.name}", request=request,
+    audit(db, user, "vault.copy" if copy else "vault.reveal", _label(item), request=request,
           service_id=item.service_id)
     return {"secret": p.get("secret"), "username": p.get("username")}
 

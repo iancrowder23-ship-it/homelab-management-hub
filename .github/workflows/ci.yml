@@ -29,20 +29,22 @@ jobs:
     runs-on: ubuntu-latest
     env:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.build.yml
-      # Grafana and Prometheus next to the hub, for the Phase 3 checks.
-      GRAFANA_TEST: -f scripts/grafana-test/docker-compose.yml
+      # Grafana and Prometheus next to the hub, for the Phase 3 checks, and a mounted backup
+      # folder for the Phase 4 scheduled backups.
+      GRAFANA_TEST: -f scripts/grafana-test/docker-compose.yml -f scripts/backup-test/docker-compose.yml
     steps:
       - uses: actions/checkout@v4
 
       - name: Build images
         run: $COMPOSE build
 
-      - name: Start the stack (no configuration, like a fresh server), plus Grafana and Prometheus
+      - name: Start the stack (no configuration, like a fresh server), plus Grafana, Prometheus and a backup folder
         run: $COMPOSE $GRAFANA_TEST up -d
 
       - name: Smoke test
         env:
           SMOKE_GRAFANA: http://127.0.0.1:3000
+          SMOKE_BACKUPS: "1"
           SMOKE_METRICS_OUT: /tmp/hub-metrics.prom
         run: |
           pip install pyotp

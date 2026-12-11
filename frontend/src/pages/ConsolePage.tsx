@@ -4,7 +4,7 @@ import { Keyboard, Maximize2, RotateCcw } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { api, servicePath } from "../lib/api";
+import { api, guestPath, servicePath } from "../lib/api";
 import { useServices } from "../lib/services";
 import { Breadcrumbs, type Crumb } from "../components/common";
 
@@ -38,7 +38,9 @@ export default function ConsolePage() {
   const svc = data?.services.find((s) => s.proxmox?.connection_id === Number(conn) && s.proxmox.vmid === Number(vmid) && kind !== "node");
   const crumbs: Crumb[] = svc
     ? [{ label: "Services", to: "/services" }, { label: svc.name, to: servicePath(svc.slug) }, { label: "Console" }]
-    : [{ label: "Proxmox", to: "/proxmox" }, { label: kind === "node" ? `${node} shell` : `${label} · Console` }];
+    : kind === "node"
+      ? [{ label: "Proxmox", to: "/proxmox" }, { label: `${node} shell` }]
+      : [{ label: "Proxmox", to: "/proxmox" }, { label: label, to: guestPath({ connection_id: Number(conn), node: node!, kind: kind!, vmid: Number(vmid) }) }, { label: "Console" }];
   const setMode = (m: Mode) => setParams(m === "serial" ? { mode: "serial" } : {}, { replace: true });
 
   return (

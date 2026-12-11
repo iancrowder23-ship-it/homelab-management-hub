@@ -12,14 +12,20 @@ Each channel subscribes to event kinds:
 
 Delivery runs on a small thread pool so a slow SMTP server or webhook never blocks a
 request or the monitor scheduler. Every send records ``last_sent_at`` / ``last_error`` on
-the channel so the settings page can show whether it works.
+the channel, and a row in ``notification_deliveries`` (the last 50 per channel), so the
+settings page can show whether it works. A failed send is retried three times with back-off.
+
+While a hub-wide maintenance window is on, monitor and Grafana alerts are not sent at all
+(see app/maintenance.py); security and Proxmox events still are.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import logging
 import smtplib
+import threading
 import ssl
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -27,11 +33,11 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from .crypto import decrypt_json
 from .db import SessionLocal
-from .models import AppSetting, NotificationChannel
+from .models import AppSetting, NotificationChannel, NotificationDelivery
 from .widgets.registry import FieldDef
 
 log = logging.getLogger("hub.notify")
@@ -146,7 +152,9 @@ def _link(event: Event, base: str) -> str | None:
 
 def _check(r: httpx.Response) -> None:
     if r.status_code >= 400:
-        raise NotifyError(f"HTTP {r.status_code}: {r.text[:200]}")
+        # Error pages are often HTML; keep the words, drop the markup.
+        body = " ".join(re.sub(r"<[^>]+>", " ", r.text).split())
+        raise NotifyError(f"HTTP {r.status_code}: {body[:200]}")
 
 
 def send(type_key: str, cfg: dict, event: Event, base_url: str = "") -> None:
@@ -225,24 +233,29 @@ def channel_config(ch: NotificationChannel) -> dict:
 
 
 # Failed sends per channel name since the process started, for /api/metrics
-# (hub_notifications_failed_total). Prometheus copes with counters that reset on restart.
+# (hub_notifications_failed_total). Counted once per event, after the last retry. Prometheus
+# copes with counters that reset on restart.
 FAILED: dict[str, int] = {}
 
+# Seconds to wait before the 2nd, 3rd and 4th attempt. Retries live in memory, so a restart
+# drops any that are pending; the delivery log then shows the event as failed.
+RETRY_DELAYS = (10, 60, 300)
+LOG_KEEP = 50  # deliveries kept per channel
 
-def deliver(channel_id: int, event: Event) -> str | None:
-    """Send to one channel and record the outcome. Returns the error, if any."""
+
+def _attempt(channel_id: int, event: Event) -> str | None:
+    """Send once and record the outcome on the channel. Returns the error, if any."""
     with SessionLocal() as db:
         ch = db.get(NotificationChannel, channel_id)
         if not ch:
             return "channel not found"
-        type_key, cfg, name = ch.type, channel_config(ch), ch.name
+        type_key, cfg = ch.type, channel_config(ch)
     error = None
     try:
         send(type_key, cfg, event, hub_base_url())
     except Exception as exc:  # noqa: BLE001 - any failure is reported on the channel
         error = f"{exc.__class__.__name__}: {exc}"[:500]
         log.warning("notification to channel %s failed: %s", channel_id, error)
-        FAILED[name] = FAILED.get(name, 0) + 1
     with SessionLocal() as db:
         ch = db.get(NotificationChannel, channel_id)
         if ch:
@@ -251,6 +264,74 @@ def deliver(channel_id: int, event: Event) -> str | None:
                 ch.last_sent_at = datetime.now(UTC)
             db.commit()
     return error
+
+
+def _record(channel_id: int, event: Event, delivery_id: int | None, attempts: int, error: str | None, final: bool) -> int | None:
+    """Create or update the delivery log row; prune the channel's log to LOG_KEEP rows."""
+    with SessionLocal() as db:
+        if not db.get(NotificationChannel, channel_id):
+            return None
+        row = db.get(NotificationDelivery, delivery_id) if delivery_id else None
+        if not row:
+            row = NotificationDelivery(channel_id=channel_id, event=event.kind[:32], title=event.title[:255])
+            db.add(row)
+        row.attempts, row.error, row.ok = attempts, error, error is None
+        if final:
+            row.finished_at = datetime.now(UTC)
+        db.flush()
+        keep = select(NotificationDelivery.id).where(NotificationDelivery.channel_id == channel_id) \
+            .order_by(NotificationDelivery.id.desc()).limit(LOG_KEEP)
+        db.execute(delete(NotificationDelivery).where(NotificationDelivery.channel_id == channel_id,
+                                                      NotificationDelivery.id.not_in(keep.scalar_subquery())))
+        db.commit()
+        return row.id
+
+
+def _failed_for_good(channel_id: int) -> None:
+    with SessionLocal() as db:
+        ch = db.get(NotificationChannel, channel_id)
+        if ch:
+            FAILED[ch.name] = FAILED.get(ch.name, 0) + 1
+
+
+def deliver(channel_id: int, event: Event, retry: bool = True) -> str | None:
+    """Send to one channel now and log it. A failure is retried in the background (see
+    RETRY_DELAYS) unless ``retry`` is false. Returns the first attempt's error, if any."""
+    error = _attempt(channel_id, event)
+    if error == "channel not found":
+        return error
+    final = error is None or not retry
+    delivery_id = _record(channel_id, event, None, 1, error, final)
+    if error and final:
+        _failed_for_good(channel_id)
+    elif error and delivery_id:
+        _schedule_retry(channel_id, event, delivery_id, 2)
+    return error
+
+
+def _retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> None:
+    error = _attempt(channel_id, event)
+    if error == "channel not found":
+        return
+    final = error is None or attempt > len(RETRY_DELAYS)
+    if _record(channel_id, event, delivery_id, attempt, error, final) is None:
+        return
+    if error and final:
+        _failed_for_good(channel_id)
+    elif error:
+        _schedule_retry(channel_id, event, delivery_id, attempt + 1)
+
+
+def _schedule_retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> None:
+    def fire() -> None:
+        try:
+            _pool.submit(_retry, channel_id, event, delivery_id, attempt)
+        except RuntimeError:  # pool shut down during exit
+            pass
+
+    timer = threading.Timer(RETRY_DELAYS[attempt - 2], fire)
+    timer.daemon = True
+    timer.start()
 
 
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="notify")

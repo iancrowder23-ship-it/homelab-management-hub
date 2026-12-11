@@ -1,0 +1,103 @@
+import { useEffect, useState } from "react";
+import { Pencil, Plus } from "lucide-react";
+import { api, type PveConnection } from "../../lib/api";
+import { Modal, errMsg } from "../../components/common";
+
+function ConnectionEditor({ conn, onClose, onSaved }: { conn?: PveConnection; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    name: conn?.name ?? "pve",
+    base_url: conn?.base_url ?? "https://",
+    auth_mode: conn?.auth_mode ?? "token",
+    token_id: conn?.token_id ?? "",
+    username: conn?.username ?? "",
+    secret: "",
+    verify_tls: conn?.verify_tls ?? false,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [test, setTest] = useState<string | null>(null);
+  const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+
+  const save = async () => {
+    try {
+      const body = { ...f, secret: f.secret || null, token_id: f.token_id || null, username: f.username || null };
+      const saved = conn ? await api.put<PveConnection>(`/proxmox/connections/${conn.id}`, body) : await api.post<PveConnection>("/proxmox/connections", body);
+      const r = await api.post<{ ok: boolean; error?: string; version?: { version: string } }>(`/proxmox/connections/${saved.id}/test`);
+      if (r.ok) onSaved();
+      else { setTest(`Saved, but the connection test failed: ${r.error}`); }
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const remove = async () => {
+    if (!conn || !confirm(`Remove connection ${conn.name}? Services linked to its guests lose the link.`)) return;
+    await api.del(`/proxmox/connections/${conn.id}`);
+    onSaved();
+  };
+
+  return (
+    <Modal title={conn ? `Edit ${conn.name}` : "Add Proxmox connection"} onClose={onClose}>
+      <div className="stack">
+        <div className="form-grid">
+          <label className="field">Name<input value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+          <label className="field">API URL<input value={f.base_url} onChange={(e) => set("base_url", e.target.value)} placeholder="https://10.0.0.2:8006" /></label>
+          <label className="field full">
+            Authentication
+            <div className="segmented">
+              <button type="button" className={f.auth_mode === "token" ? "on" : ""} onClick={() => set("auth_mode", "token")}>API token</button>
+              <button type="button" className={f.auth_mode === "password" ? "on" : ""} onClick={() => set("auth_mode", "password")}>User + password</button>
+            </div>
+            <span className="field-help">
+              {f.auth_mode === "token"
+                ? "Recommended. Datacenter → Permissions → API Tokens. Give the token PVEVMAdmin (or PVEAuditor for read-only) on /. Console access may need password auth on some PVE versions."
+                : "Uses a login ticket. Needed for the web console on PVE versions that reject API tokens for it. Use a dedicated user, e.g. hub@pve."}
+            </span>
+          </label>
+          {f.auth_mode === "token" ? (
+            <label className="field full">Token ID<input value={f.token_id} onChange={(e) => set("token_id", e.target.value)} placeholder="root@pam!hub" /></label>
+          ) : (
+            <label className="field full">Username<input value={f.username} onChange={(e) => set("username", e.target.value)} placeholder="hub@pve" /></label>
+          )}
+          <label className="field full">
+            {f.auth_mode === "token" ? "Token secret" : "Password"}
+            <input type="password" autoComplete="new-password" value={f.secret} onChange={(e) => set("secret", e.target.value)} placeholder={conn ? "Leave blank to keep the stored secret" : ""} />
+          </label>
+          <label className="check full"><input type="checkbox" checked={f.verify_tls} onChange={(e) => set("verify_tls", e.target.checked)} /> Verify TLS certificate (leave off for Proxmox's default self-signed cert)</label>
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        {test && <div className="error-text">{test}</div>}
+        <div className="row">
+          {conn && <button className="danger" onClick={remove}>Remove</button>}
+          <div style={{ flex: 1 }} />
+          <button onClick={test ? onSaved : onClose}>{test ? "Close" : "Cancel"}</button>
+          <button className="primary" onClick={save}>Save & test</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export default function ProxmoxSettings() {
+  const [conns, setConns] = useState<PveConnection[]>([]);
+  const [modal, setModal] = useState<{ conn?: PveConnection } | null>(null);
+  const load = () => api.get<PveConnection[]>("/proxmox/connections").then(setConns);
+  useEffect(() => { load(); }, []);
+  return (
+    <div className="glass panel">
+      <div className="panel-head"><h3>Proxmox connections</h3><div className="grow" /><button onClick={() => setModal({})}><Plus /> Add</button></div>
+      {conns.length === 0 && <div className="subtle">Add your Proxmox host to see containers and VMs, power them and open consoles.</div>}
+      <table className="list"><tbody>
+        {conns.map((c) => (
+          <tr key={c.id}>
+            <td style={{ fontWeight: 600 }}>{c.name}</td>
+            <td className="subtle">{c.base_url}</td>
+            <td className="subtle">{c.auth_mode === "token" ? c.token_id : c.username}</td>
+            <td style={{ textAlign: "right" }}><button className="ghost icon" onClick={() => setModal({ conn: c })}><Pencil /></button></td>
+          </tr>
+        ))}
+      </tbody></table>
+      {modal && <ConnectionEditor conn={modal.conn} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
+    </div>
+  );
+}
+

@@ -1,8 +1,18 @@
-"""Global (admin-editable) appearance/layout settings, global search and the audit log."""
+"""Global (admin-editable) appearance/layout settings, global search, the audit log and the
+hub-wide maintenance window."""
 
-from fastapi import APIRouter, Depends
+import csv
+import io
+import json
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
+
+from ..audit import audit
+from ..maintenance import clear_window, hub_window, set_window
 
 from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
@@ -59,17 +69,122 @@ def search(q: str, db: Session = Depends(get_db), user: User = Depends(get_curre
     ):
         out.append({"kind": "doc", "title": d.title, "subtitle": s.name, "slug": s.slug, "doc_id": d.id})
     if ROLE_RANK[user.role] >= ROLE_RANK["editor"]:
-        for v, s in db.execute(select(VaultItem, Service).join(Service).where(VaultItem.name.ilike(like)).limit(10)):
-            out.append({"kind": "vault", "title": v.name, "subtitle": f"{s.name} · {v.type}", "slug": s.slug, "vault_id": v.id})
+        for v, s in db.execute(select(VaultItem, Service).outerjoin(Service).where(VaultItem.name.ilike(like)).limit(10)):
+            out.append({"kind": "vault", "title": v.name, "subtitle": f"{s.name if s else 'Shared'} · {v.type}",
+                        "slug": s.slug if s else None, "vault_id": v.id, "vault_type": v.type})
     return out
 
 
+# --- audit log ------------------------------------------------------------------------
+
+
+def _audit_query(user: str | None, action: str | None, since: datetime | None, until: datetime | None):
+    q = select(AuditLog, User.username).outerjoin(User, User.id == AuditLog.user_id)
+    if user == "(system)":
+        q = q.where(AuditLog.user_id.is_(None))
+    elif user:
+        q = q.where(User.username == user)
+    if action:
+        # "vault." matches every vault action; anything else is a prefix too ("auth.login" also
+        # finds "auth.login_failed").
+        q = q.where(AuditLog.action.startswith(action, autoescape=True))
+    if since:
+        q = q.where(AuditLog.created_at >= since)
+    if until:
+        q = q.where(AuditLog.created_at < until)
+    return q
+
+
+def _audit_row(a: AuditLog, name: str | None) -> dict:
+    return {"id": a.id, "user": name, "action": a.action, "target": a.target, "detail": a.detail, "ip": a.ip,
+            "created_at": a.created_at}
+
+
 @router.get("/audit")
-def audit_log(limit: int = 200, db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
-    rows = db.execute(
-        select(AuditLog, User.username).outerjoin(User, User.id == AuditLog.user_id).order_by(AuditLog.id.desc()).limit(min(limit, 1000))
-    )
-    return [
-        {"id": a.id, "user": name, "action": a.action, "target": a.target, "detail": a.detail, "ip": a.ip, "created_at": a.created_at}
-        for a, name in rows
-    ]
+def audit_log(
+    user: str | None = None,
+    action: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before: int | None = Query(default=None, description="only entries older than this id (the previous page's next_before)"),
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role("admin")),
+):
+    """Newest first, a page at a time. Pass ``next_before`` back as ``before`` for the next page."""
+    limit = max(1, min(limit, 500))
+    q = _audit_query(user, action, since, until)
+    if before is not None:
+        q = q.where(AuditLog.id < before)
+    rows = db.execute(q.order_by(AuditLog.id.desc()).limit(limit + 1)).all()
+    entries = [_audit_row(a, name) for a, name in rows[:limit]]
+    return {"entries": entries, "next_before": entries[-1]["id"] if len(rows) > limit else None}
+
+
+@router.get("/audit/facets")
+def audit_facets(db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
+    """Choices for the filters: every user and action that appears in the log."""
+    users = db.scalars(select(User.username).join(AuditLog, AuditLog.user_id == User.id).distinct().order_by(User.username)).all()
+    actions = db.scalars(select(AuditLog.action).distinct().order_by(AuditLog.action)).all()
+    return {"users": list(users), "actions": list(actions)}
+
+
+@router.get("/audit.csv")
+def audit_csv(
+    user: str | None = None,
+    action: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role("admin")),
+):
+    """The filtered log as CSV (up to 100,000 rows, newest first)."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "time", "user", "action", "target", "ip", "detail"])
+    q = _audit_query(user, action, since, until).order_by(AuditLog.id.desc()).limit(100_000)
+    for a, name in db.execute(q):
+        w.writerow([a.id, a.created_at.isoformat(), name or "", a.action, a.target or "", a.ip or "",
+                    json.dumps(a.detail or {}, default=str, separators=(",", ":"))])
+    name = f"homelab-hub-audit-{datetime.now(UTC):%Y%m%d-%H%M}.csv"
+    return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# --- hub-wide maintenance -------------------------------------------------------------
+
+
+class HubMaintenanceIn(BaseModel):
+    enabled: bool
+    until: datetime | None = None
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/maintenance")
+def get_hub_maintenance(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    """Everyone sees the banner, so any signed-in user may read it."""
+    return {"maintenance": hub_window(db)}
+
+
+@router.post("/maintenance")
+def set_hub_maintenance(body: HubMaintenanceIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
+    """Silence every monitor and Grafana alert, optionally until a time (admin)."""
+    current = hub_window(db)
+    if body.enabled:
+        until = body.until
+        if until is not None:
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+            if until <= datetime.now(UTC):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "the end time is in the past")
+        since = datetime.fromisoformat(current["since"]) if current else datetime.now(UTC)
+        reason = (body.reason or "").strip() or None
+        set_window(db, since, until, reason, user.username)
+        db.commit()
+        audit(db, user, "hub.maintenance_update" if current else "hub.maintenance_start", "hub",
+              {"until": until.isoformat() if until else None, "reason": reason}, request)
+    elif current:
+        clear_window(db)
+        db.commit()
+        audit(db, user, "hub.maintenance_end", "hub", {"reason": current.get("reason"), "automatic": False}, request)
+    return {"maintenance": hub_window(db)}

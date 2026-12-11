@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Pause, Play, Power, RotateCcw, Square, SquareTerminal } from "lucide-react";
-import { api, canEdit, isAdmin, type ProxmoxLink } from "../lib/api";
+import { api, canEdit, guestPath, isAdmin, type ProxmoxLink } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Meter, errMsg, usePoll } from "./common";
@@ -78,6 +78,7 @@ export default function GuestPanel({ link }: { link: ProxmoxLink }) {
       <div className="panel-head">
         <h3>Proxmox · {link.kind === "lxc" ? "Container" : "VM"} {link.vmid}</h3>
         <div className="grow" />
+        <Link to={guestPath(link)}>Guest page</Link>
         {st && <span className="row subtle"><Dot status={st.status} /> {st.status}</span>}
       </div>
       {error && <div className="error-text">{error}</div>}

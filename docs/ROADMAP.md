@@ -58,12 +58,12 @@ shown.
 | "Dashboard" holds nothing but services, so the name doesn't fit. | everywhere | 1 ✓ |
 | Search sends a Proxmox guest to the general `/proxmox` page, not to that guest. | `QuickSearch.tsx` | 1 ✓ |
 | A service page is one long column: widgets, notes, monitors, guest and backups are stacked on Overview. | `ServicePage.tsx` | 2 ✓ |
-| Vault items can exist without a service in the database, but no page shows them. | `models.py`, vault UI | 4 |
-| Settings is a row of buttons with Proxmox connections tucked inside. | `SettingsPage.tsx` | 4 |
+| Vault items can exist without a service in the database, but no page shows them. | `models.py`, vault UI | 4 ✓ |
+| Settings is a row of buttons with Proxmox connections tucked inside. | `SettingsPage.tsx` | 4 ✓ |
 | Shortcut hints always say `⌘K` and `⌘S`, even on Windows and Linux. | `Shell.tsx`, `DocsPanel.tsx` | 6 |
 | The Proxmox page updates the URL with `history.replaceState`, bypassing the router. | `ProxmoxPage.tsx` | 1 ✓ |
 | The empty Monitors page doesn't mention ping checks. | `MonitorsPage.tsx` | 1 ✓ |
-| Lots of inline `style={{…}}`; `SettingsPage.tsx` is a 430-line file with six screens in it. | frontend | 6 |
+| Lots of inline `style={{…}}`; `SettingsPage.tsx` was a 430-line file with six screens in it (split into one file per section in Phase 4). | frontend | 6 |
 
 ---
 
@@ -82,7 +82,7 @@ connection in Phase 3. Service tabs already use paths (`/services/:slug/docs`,
 Search            ⌘K / Ctrl K
 Services          ← the old dashboard; the landing page
 Status            ← "Monitors", renamed
-Vault             ← placeholder link until Phase 4 builds the page
+Vault             ← the full page arrived in Phase 4
 Proxmox
 Metrics           ← only shown once a Grafana connection exists (Phase 3)
 ── Pinned ──      ← services you've starred, one click away (per user)
@@ -358,6 +358,13 @@ per-connection option, off by default.
 
 **Goal:** close the gaps in features that already exist.
 
+**Shipped:** everything in this phase, with these notes. Scheduled backups go to a mounted
+folder only (decision 5); there is no `backups` volume. "Sign out everywhere" keeps the
+current browser signed in and is labelled "Sign out everywhere else"; the account page shows
+your recent sign-ins from the audit log, so no new column was needed. Snapshots also appear
+on a service's Infrastructure tab (deferred from Phase 2). Notification retries are kept in
+memory, so a restart drops pending ones. The only migration is `0005_finishing`.
+
 - **Vault page** (`/vault`, editor+):
   - every credential across services, with filter, type and service columns
   - "shared" items that belong to no service (Wi-Fi, router, ISP, domain registrar)
@@ -376,8 +383,7 @@ per-connection option, off by default.
   - copy a credential
   - all role-checked, the same as the buttons
 - **Scheduled hub backups:**
-  - daily or weekly, keeping the last *N*, stored in a new `backups` volume or written to a
-    path
+  - daily or weekly, keeping the last *N*, written to a mounted folder (decision 5)
   - download from the Backup settings page
   - failures send a `security` notification
 - **Notification retries:** a failed send is retried three times with back-off; a per-channel
@@ -394,6 +400,17 @@ per-connection option, off by default.
 
 **Schema:** `vault_items.service_id` is already nullable; scheduled backup settings go in
 `app_settings`; `notification_deliveries` table.
+
+**Done when:**
+- [x] shared vault items can be added, listed, moved and revealed, with no secrets in lists
+- [x] snapshots and the guest page work against the Proxmox API (checked against a stand-in;
+      CI covers validation and roles)
+- [x] ⌘K actions call the same role-checked endpoints as the buttons
+- [x] scheduled backups are written, pruned, downloaded and deleted (covered by the smoke test
+      with a mounted folder)
+- [x] failed notifications are retried and logged; hub-wide maintenance holds alerts back
+- [x] audit filters, paging and CSV; sign out everywhere else
+- [x] CHANGELOG, README and ARCHITECTURE are updated
 
 ---
 
@@ -527,7 +544,7 @@ Where a row only has a suggestion, check with the owner before building it.
 | 2 | Where do header widgets (clock, search…) live? | strip on Services / a separate Home page | **Decided:** strip on Services, hideable per user | 1 |
 | 3 | How are Grafana panels signed in? | through the hub (auth proxy) / direct anonymous | **Decided:** through the hub is the default; direct anonymous is a fallback and is built first | 3 |
 | 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | **Decided:** prometheus-pve-exporter, so everything stays in Prometheus | 3 |
-| 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | both, volume by default | 4 |
+| 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | **Decided:** a mounted path only; the schedule can't be switched on until the folder is mounted and writable | 4 |
 
 ## Out of scope
 

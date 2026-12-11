@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { BellRing, Pencil, Plus, Send } from "lucide-react";
-import { api, type ChannelType, type NotificationChannel } from "../lib/api";
-import { timeAgo } from "../lib/format";
-import { Dot, Empty, Modal, errMsg } from "./common";
-import ConfigFields from "./ConfigFields";
+import { BellRing, Pencil, Plus, ScrollText, Send } from "lucide-react";
+import { HubMaintenancePanel } from "../../components/HubMaintenance";
+import { api, type ChannelType, type Delivery, type NotificationChannel } from "../../lib/api";
+import { timeAgo } from "../../lib/format";
+import { Dot, Empty, Modal, errMsg, usePoll } from "../../components/common";
+import ConfigFields from "../../components/ConfigFields";
 
 interface TypesResponse { types: ChannelType[]; events: Record<string, string>; default_events: string[] }
 
@@ -69,10 +70,44 @@ function ChannelEditor({ meta, channel, onClose, onSaved }: { meta: TypesRespons
   );
 }
 
+/** The channel's last 50 deliveries, with retries. Refreshes while any is still being retried. */
+function DeliveryLog({ channel, onClose }: { channel: NotificationChannel; onClose: () => void }) {
+  const [rows, setRows] = useState<Delivery[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  usePoll(() => {
+    api.get<Delivery[]>(`/notifications/channels/${channel.id}/deliveries`).then(setRows).catch((e) => setError(errMsg(e)));
+  }, 5000, [channel.id]);
+  return (
+    <Modal title={`Delivery log · ${channel.name}`} onClose={onClose} wide>
+      {error && <div className="error-text">{error}</div>}
+      {rows && rows.length === 0 && <div className="subtle">Nothing sent to this channel yet.</div>}
+      {rows && rows.length > 0 && (
+        <table className="list">
+          <thead><tr><th style={{ width: 20 }} /><th>When</th><th>Event</th><th>Attempts</th><th>Result</th></tr></thead>
+          <tbody>
+            {rows.map((d) => (
+              <tr key={d.id}>
+                <td><Dot status={d.ok ? "up" : d.pending ? "warn" : "down"} /></td>
+                <td className="subtle" title={new Date(d.created_at).toLocaleString()}>{timeAgo(d.created_at)}</td>
+                <td><div>{d.title}</div><div className="faint" style={{ fontSize: 12 }}>{d.event}</div></td>
+                <td className="num">{d.attempts}</td>
+                <td className={d.ok ? "subtle" : "error-text"} style={{ fontSize: 12.5, maxWidth: 320 }}>
+                  {d.ok ? "Sent" : d.pending ? `Retrying · ${d.error}` : d.error}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Modal>
+  );
+}
+
 export default function NotificationSettings() {
   const [meta, setMeta] = useState<TypesResponse | null>(null);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [modal, setModal] = useState<{ channel?: NotificationChannel } | null>(null);
+  const [log, setLog] = useState<NotificationChannel | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [testing, setTesting] = useState<Record<number, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -123,6 +158,7 @@ export default function NotificationSettings() {
               </td>
               <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                 <button className="ghost" onClick={() => test(c)}><Send /> Test</button>
+                <button className="ghost icon" title="Delivery log" aria-label={`Delivery log for ${c.name}`} onClick={() => setLog(c)}><ScrollText /></button>
                 <button className="ghost icon" onClick={() => setModal({ channel: c })}><Pencil /></button>
               </td>
             </tr>
@@ -140,7 +176,10 @@ export default function NotificationSettings() {
       </div>
       <div className="faint" style={{ fontSize: 12 }}>
         Monitors alert after two results in a row with the new status (change it per monitor). Recoveries are sent once a monitor that alerted is up again.
+        A failed send is retried three times (after 10 seconds, 1 minute and 5 minutes).
       </div>
+      <HubMaintenancePanel />
+      {log && <DeliveryLog channel={log} onClose={() => setLog(null)} />}
       {modal && <ChannelEditor meta={meta} channel={modal.channel} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
     </div>
   );

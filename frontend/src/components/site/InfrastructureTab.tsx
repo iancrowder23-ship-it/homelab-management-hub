@@ -4,6 +4,7 @@ import { Copy, Server } from "lucide-react";
 import { servicePath, type Service } from "../../lib/api";
 import { Empty } from "../common";
 import GuestPanel from "../GuestPanel";
+import Snapshots from "../Snapshots";
 import { GuestBackups } from "../ProxmoxViews";
 import { copyText } from "../VaultPanel";
 
@@ -32,6 +33,7 @@ export default function InfrastructureTab({ service, editor }: { service: Servic
         {service.proxmox ? (
           <>
             <GuestPanel link={service.proxmox} />
+            <Snapshots link={service.proxmox} />
             <GuestBackups link={service.proxmox} />
           </>
         ) : (

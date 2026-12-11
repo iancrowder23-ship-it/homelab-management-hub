@@ -22,17 +22,25 @@ SECURITY_EVENTS = {
     "integration.token_rotated": "Metrics or webhook token rotated",
     "backup.download": "Hub backup downloaded",
     "backup.restore": "Hub restored from a backup",
+    "backup.scheduled_failed": "Scheduled hub backup failed",
+    "backup.file_download": "Stored hub backup downloaded",
+    "auth.sessions_revoked": "Signed out everywhere else",
 }
 # ... and to channels subscribed to "proxmox".
 PROXMOX_EVENTS = {
     "proxmox.start": "started", "proxmox.stop": "force-stopped", "proxmox.shutdown": "shut down",
     "proxmox.reboot": "rebooted", "proxmox.suspend": "suspended", "proxmox.resume": "resumed",
     "proxmox.backup": "backup started", "proxmox.console": "console opened",
+    "proxmox.snapshot_create": "snapshot taken", "proxmox.snapshot_rollback": "rolled back to a snapshot",
+    "proxmox.snapshot_delete": "snapshot deleted",
 }
 
 
 def _event_for(user: User | None, action: str, target: str | None, detail: dict, ip: str | None) -> Event | None:
     who = user.username if user else "someone"
+    if action == "backup.scheduled_failed":
+        return Event("security", SECURITY_EVENTS[action], f"{detail.get('error') or 'unknown error'} · folder {target}", "bad",
+                     "/settings/backup", {"action": action, "target": target, "detail": detail})
     if action in SECURITY_EVENTS:
         parts = [f"by {who}"] + ([target] if target else []) + ([f"from {ip}"] if ip else [])
         return Event("security", SECURITY_EVENTS[action], " · ".join(parts), "warn", "/settings/audit",

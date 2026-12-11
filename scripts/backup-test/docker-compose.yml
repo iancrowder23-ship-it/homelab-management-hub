@@ -1,0 +1,12 @@
+# A mounted backup folder for the api container, for CI and local testing of scheduled hub
+# backups (Phase 4). On a real server you mount a NAS share or a host folder instead; see the
+# comment in docker-compose.yml.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml \
+#     -f scripts/backup-test/docker-compose.yml up -d --build
+#   SMOKE_BACKUPS=1 python scripts/smoke_test.py
+
+services:
+  api:
+    tmpfs:
+      - /backups:uid=10001,mode=0700

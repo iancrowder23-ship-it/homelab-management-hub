@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Copy, RefreshCw } from "lucide-react";
-import { api, type GrafanaSettings } from "../lib/api";
-import { useGrafana } from "../lib/grafana";
-import { ConfirmDialog, errMsg } from "./common";
+import { api, type GrafanaSettings } from "../../lib/api";
+import { useGrafana } from "../../lib/grafana";
+import { ConfirmDialog, errMsg } from "../../components/common";
 
 type Check = { ok: boolean; message: string };
 

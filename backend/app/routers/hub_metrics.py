@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..grafana import hub_tokens
 from ..models import AuditLog, GrafanaAlert, Monitor, Service
+from ..maintenance import hub_quiet
 from ..notify import FAILED, Event, dispatch
 
 router = APIRouter(tags=["metrics"])
@@ -201,8 +202,14 @@ async def grafana_webhook(token: str, request: Request):
             db.commit()
             return result
 
-    result = await run_in_threadpool(_store)
-    for event in result["events"]:
+    def _store_and_check():
+        result = _store()
+        with SessionLocal() as db:
+            result["quiet"] = hub_quiet(db)  # a hub-wide maintenance window holds alerts back
+        return result
+
+    result = await run_in_threadpool(_store_and_check)
+    for event in [] if result["quiet"] else result["events"]:
         dispatch(event)
     return result["counts"]
 
