@@ -203,7 +203,7 @@ function NodeDisks({ conn, node }: { conn: number; node: string }) {
   );
 }
 
-function NodeUpdates({ conn, node }: { conn: number; node: string }) {
+export function NodeUpdates({ conn, node }: { conn: number; node: string }) {
   const [u, setU] = useState<UpdatesResponse | string | null>(null);
   const [busy, setBusy] = useState(false);
   const check = () => {

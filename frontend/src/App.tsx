@@ -22,6 +22,8 @@ import { GrafanaProvider } from "./lib/grafana";
 import { CloudflareProvider } from "./lib/cloudflare";
 import CloudflarePage from "./pages/CloudflarePage";
 import NotFound from "./pages/NotFound";
+import UpdatesPage from "./pages/UpdatesPage";
+import HardwarePage from "./pages/HardwarePage";
 
 /** Old `/s/:slug?tab=docs&doc=3` links (bookmarks, older notifications) → `/services/:slug/docs?doc=3`. */
 function LegacyServiceRedirect() {
@@ -82,6 +84,8 @@ export default function App() {
                       <Route path="/proxmox" element={<ProxmoxPage />} />
                       <Route path="/proxmox/:conn/:node/:kind/:vmid" element={<GuestPage />} />
                       <Route path="/metrics" element={<MetricsPage />} />
+                      <Route path="/updates" element={<UpdatesPage />} />
+                      <Route path="/hardware" element={<HardwarePage />} />
                       <Route path="/console/:conn/:node/:kind/:vmid" element={<ConsolePage />} />
                       <Route path="/settings/*" element={<SettingsPage />} />
                       <Route path="/network/*" element={<NetworkPage />} />

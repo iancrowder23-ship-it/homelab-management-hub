@@ -886,7 +886,7 @@ export interface Schedule {
 export interface Automation {
   id: number;
   name: string;
-  kind: "guest_backup" | "recipe" | "monitor_webhook";
+  kind: "guest_backup" | "recipe" | "recipe_on_new" | "monitor_webhook";
   enabled: boolean;
   config: Record<string, unknown>;
   schedule: Schedule | Record<string, never>;

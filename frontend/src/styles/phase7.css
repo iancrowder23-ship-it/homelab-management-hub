@@ -120,3 +120,20 @@
   text-align: center;
   padding: 24px;
 }
+
+.w-80 {
+  width: 80px;
+}
+.tree-1 {
+  padding-left: 34px !important;
+}
+.tree-2 {
+  padding-left: 56px !important;
+}
+.tree-3 {
+  padding-left: 78px !important;
+}
+
+.max-h-320 {
+  max-height: 320px;
+}
