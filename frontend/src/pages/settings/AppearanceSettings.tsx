@@ -1,7 +1,11 @@
 import { api, isAdmin, type Appearance } from "../../lib/api";
 import { useAuth } from "../../auth";
-import { WALLPAPERS, useTheme } from "../../theme";
+import { useEffect, useState } from "react";
+import { useTheme } from "../../theme";
 import { useToast } from "../../ui";
+import BackgroundEditor, { type BgValue } from "../../components/BackgroundEditor";
+import { withDefaults } from "../../lib/background";
+import type { BackgroundPref } from "../../lib/api";
 
 /** Per-user display options, on top of the hub-wide appearance. */
 function PersonalDisplay() {
@@ -40,6 +44,74 @@ function PersonalDisplay() {
           setting is on.
         </span>
       </div>
+      <label className="check mt-8">
+        <input
+          type="checkbox"
+          checked={prefs.context_menu !== false}
+          onChange={(e) => savePrefs({ context_menu: e.target.checked }).catch(toast.error)}
+        />{" "}
+        Hub right-click menu
+      </label>
+      <span className="field-help">
+        Right-click a service, bookmark, guest, link or the background for quick actions. Hold Shift while right-clicking for the browser's
+        own menu.
+      </span>
+    </div>
+  );
+}
+
+const toValue = (p: BackgroundPref | null | undefined): BgValue => ({
+  src: p?.source ?? "",
+  srcDark: p?.source_dark ?? "",
+  style: withDefaults(p),
+});
+const toPref = (v: BgValue): BackgroundPref => ({ ...v.style, source: v.src || null, source_dark: v.src ? v.srcDark || null : null });
+
+/** The user's own background, on top of the hub's. Previews live; saved to their account. */
+function PersonalBackground() {
+  const { prefs, savePrefs } = useAuth();
+  const { setPersonalPreview } = useTheme();
+  const toast = useToast();
+  const [draft, setDraft] = useState<BgValue>(() => toValue(prefs.background));
+  const saved = JSON.stringify(toPref(toValue(prefs.background)));
+  const dirty = JSON.stringify(toPref(draft)) !== saved;
+  useEffect(() => () => setPersonalPreview(null), [setPersonalPreview]);
+  const change = (v: BgValue) => {
+    setDraft(v);
+    setPersonalPreview(toPref(v));
+  };
+  return (
+    <div className="glass panel">
+      <div className="panel-head">
+        <h3>Your background</h3>
+        <span className="faint fs-xs">Only you see it, on every device</span>
+      </div>
+      <BackgroundEditor scope="personal" value={draft} onChange={change} />
+      <div className="row end mt-16">
+        <button
+          disabled={!dirty}
+          onClick={() => {
+            setDraft(toValue(prefs.background));
+            setPersonalPreview(null);
+          }}
+        >
+          Revert
+        </button>
+        <button
+          className="primary"
+          disabled={!dirty}
+          onClick={() =>
+            savePrefs({ background: toPref(draft) })
+              .then(() => {
+                setPersonalPreview(null);
+                toast.success(draft.src ? "Your background is saved" : "You're using the hub's background again");
+              })
+              .catch(toast.error)
+          }
+        >
+          Save
+        </button>
+      </div>
     </div>
   );
 }
@@ -48,6 +120,7 @@ export default function AppearanceSettings() {
   return (
     <div className="stack">
       <HubAppearance />
+      <PersonalBackground />
       <PersonalDisplay />
     </div>
   );
@@ -65,8 +138,6 @@ function HubAppearance() {
     await reload();
     toast.success("Appearance saved");
   };
-
-  const presetWallpaper = WALLPAPERS.includes(appearance.wallpaper);
 
   return (
     <div className="glass panel">
@@ -108,27 +179,6 @@ function HubAppearance() {
             </div>
           </label>
           <label className="field">
-            Wallpaper
-            <select
-              value={presetWallpaper ? appearance.wallpaper : "custom"}
-              onChange={(e) => set("wallpaper", e.target.value === "custom" ? "" : e.target.value)}
-            >
-              {WALLPAPERS.map((w) => (
-                <option key={w} value={w}>
-                  {w[0].toUpperCase() + w.slice(1)}
-                </option>
-              ))}
-              <option value="custom">Image URL…</option>
-            </select>
-            {!presetWallpaper && (
-              <input
-                value={appearance.wallpaper}
-                placeholder="https://…/wallpaper.jpg"
-                onChange={(e) => set("wallpaper", e.target.value)}
-              />
-            )}
-          </label>
-          <label className="field">
             Glass blur · {appearance.glass_blur}px
             <input
               type="range"
@@ -164,6 +214,13 @@ function HubAppearance() {
             Show descriptions on cards
           </label>
         </div>
+        <h4 className="mt-16">Background</h4>
+        <BackgroundEditor
+          scope="hub"
+          value={{ src: appearance.wallpaper, srcDark: appearance.wallpaper_dark ?? "", style: appearance.background }}
+          onChange={(v) => preview({ wallpaper: v.src || "aurora", wallpaper_dark: v.srcDark, background: v.style })}
+          onAccent={(c) => set("accent", c)}
+        />
         {admin && (
           <div className="row end mt-16">
             <button onClick={reload}>Revert</button>

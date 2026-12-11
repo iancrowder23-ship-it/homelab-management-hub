@@ -16,16 +16,45 @@ import QuickSearch from "./QuickSearch";
 import { HubMaintenanceBanner } from "./HubMaintenance";
 import ConnectionBanner from "./ConnectionBanner";
 import ShortcutHelp from "./ShortcutHelp";
-import { IconButton, Kbd } from "../ui";
+import { ContextMenuProvider, IconButton, Kbd, useContextMenu } from "../ui";
+import { useHubMenuBuilder, useServiceMenu } from "./HubContextMenu";
 
 export default function Shell({ children }: { children: ReactNode }) {
+  const { prefs } = useAuth();
+  const [search, setSearch] = useState<{ q: string } | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const build = useHubMenuBuilder({ openSearch: (q = "") => setSearch({ q }), openHelp: () => setHelpOpen(true) });
+  return (
+    <ContextMenuProvider enabled={prefs.context_menu !== false} build={build}>
+      <ShellInner search={search} setSearch={setSearch} helpOpen={helpOpen} setHelpOpen={setHelpOpen}>
+        {children}
+      </ShellInner>
+    </ContextMenuProvider>
+  );
+}
+
+function ShellInner({
+  children,
+  search,
+  setSearch,
+  helpOpen,
+  setHelpOpen,
+}: {
+  children: ReactNode;
+  search: { q: string } | null;
+  setSearch: (s: { q: string } | null | ((cur: { q: string } | null) => { q: string } | null)) => void;
+  helpOpen: boolean;
+  setHelpOpen: (v: boolean | ((cur: boolean) => boolean)) => void;
+}) {
   const { user, logout, prefs } = useAuth();
+  const menu = useContextMenu();
+  const serviceMenu = useServiceMenu();
   const { appearance } = useTheme();
   const { data } = useServices();
   const { embed } = useGrafana();
   const nav = useNavigate();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const setSearchOpen = (open: boolean | ((o: boolean) => boolean)) =>
+    setSearch((cur) => ((typeof open === "function" ? open(!!cur) : open) ? (cur ?? { q: "" }) : null));
   // Tablets get an icon-only sidebar; the names move into tooltips.
   const compact = useMedia("(min-width: 761px) and (max-width: 1100px)");
 
@@ -102,6 +131,7 @@ export default function Shell({ children }: { children: ReactNode }) {
                     className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
                     aria-label={compact ? s.name : undefined}
                     data-tip={compact ? s.name : undefined}
+                    onContextMenu={menu(serviceMenu(s))}
                   >
                     <ServiceIcon icon={s.icon} name={s.name} />
                     <span className="name label">{s.name}</span>
@@ -146,7 +176,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         </button>
       </nav>
 
-      {searchOpen && <QuickSearch onClose={() => setSearchOpen(false)} />}
+      {search && <QuickSearch initialQuery={search.q} onClose={() => setSearch(null)} />}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );

@@ -321,6 +321,15 @@ notification channels that subscribe to *Grafana alerts*.
   date, pages through older entries and exports CSV. Under Account you see your recent
   sign-ins, can **sign out everywhere else**, and can add **passkeys** to use instead of the
   TOTP code (TOTP stays required; passkeys need HTTPS).
+- **Backgrounds** (Settings → Appearance): upload, drop or paste your own images (or use a
+  URL), for the whole hub (admins) or just for yourself, with an optional dark-mode image.
+  *Smart* scaling fills the screen around an automatically found focal point, or fits the
+  picture over a soft blurred copy when filling would crop too much or blur it; dimming adapts
+  to the image so text stays readable. Fill, Fit, Stretch, Center, Tile, zoom, blur and
+  parallax are there too.
+- **Right-click menu**: quick actions on services, Proxmox guests, bookmarks, links and
+  selected text, and a general menu (go to, search, next background, panels) on empty space.
+  Shift + right-click gives the browser's menu; turn the hub's off in Appearance.
 - **Roles**: viewer (services, docs, status) · editor (+ edit, vault, power actions) ·
   admin (+ users, Proxmox connections, consoles, appearance, audit log).
 - **Phones**: Services, Status and search work on mobile; Proxmox and settings are

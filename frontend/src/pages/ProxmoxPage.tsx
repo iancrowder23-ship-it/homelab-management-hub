@@ -7,7 +7,8 @@ import { useAuth } from "../auth";
 import { Dot, Meter, errMsg, usePoll } from "../components/common";
 import { GuestActions } from "../components/GuestPanel";
 import { BackupsView, StorageView, TasksView } from "../components/ProxmoxViews";
-import { EmptyState, ErrorState, PageSkeleton } from "../ui";
+import { EmptyState, ErrorState, PageSkeleton, useContextMenu } from "../ui";
+import { useGuestMenu } from "../components/HubContextMenu";
 import { usePageTitle } from "../lib/title";
 
 type Filter = "all" | "running" | "stopped" | "lxc" | "qemu";
@@ -41,6 +42,8 @@ function NodeCard({ conn, node }: { conn: PveConnectionResources; node: PveResou
 
 export default function ProxmoxPage() {
   const { user } = useAuth();
+  const menu = useContextMenu();
+  const guestMenu = useGuestMenu();
   const [data, setData] = useState<PveConnectionResources[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -187,7 +190,26 @@ export default function ProxmoxPage() {
                       const link = { connection_id: conn.id, node: g.node, kind: g.type as "lxc" | "qemu", vmid: g.vmid! };
                       const on = g.status === "running";
                       return (
-                        <tr key={g.id}>
+                        <tr
+                          key={g.id}
+                          onContextMenu={
+                            g.template
+                              ? undefined
+                              : menu(
+                                  guestMenu(
+                                    {
+                                      connId: conn.id,
+                                      node: g.node,
+                                      kind: link.kind,
+                                      vmid: g.vmid!,
+                                      name: g.name ?? String(g.vmid),
+                                      status: g.status ?? "unknown",
+                                    },
+                                    load,
+                                  ),
+                                )
+                          }
+                        >
                           <td>
                             <Dot status={g.status} />
                           </td>

@@ -121,6 +121,10 @@ export interface Preferences {
   group_order?: number[] | null;
   /** Glass or solid panels; "auto" follows the system's reduce-transparency setting. */
   surfaces?: "auto" | "glass" | "solid" | null;
+  /** Their own background, on top of the hub's. */
+  background?: BackgroundPref | null;
+  /** false: the browser's own right-click menu instead of the hub's. */
+  context_menu?: boolean | null;
 }
 
 export interface AuthStatus {
@@ -435,11 +439,60 @@ export interface Appearance {
   title: string;
   theme: "auto" | "light" | "dark";
   accent: string;
+  /** Preset name, "bg:<id>" for an uploaded image, or an image URL. */
   wallpaper: string;
+  /** Optional different background while the dark theme is on ("" = same as `wallpaper`). */
+  wallpaper_dark: string;
+  background: BackgroundStyle;
   glass_blur: number;
   glass_opacity: number;
   card_style: "compact" | "comfortable";
   show_descriptions: boolean;
+}
+
+/** How a background image is fitted and toned. */
+export interface BackgroundStyle {
+  fit: "smart" | "fill" | "fit" | "stretch" | "center" | "tile";
+  /** Focal point, percent from the left / top. */
+  x: number;
+  y: number;
+  zoom: number;
+  blur: number;
+  auto_dim: boolean;
+  dim: number;
+  saturation: number;
+  backdrop: "blur" | "color" | "none";
+  parallax: boolean;
+}
+
+/** A user's own background; `source` null means "use the hub's". */
+export interface BackgroundPref extends BackgroundStyle {
+  source: string | null;
+  source_dark: string | null;
+}
+
+/** What the browser measured when the image was uploaded. */
+export interface BackgroundMeta {
+  luma?: number;
+  busy?: number;
+  color?: string;
+  focus?: [number, number];
+  original?: [number, number];
+}
+
+export interface BackgroundImage {
+  id: number;
+  scope: "hub" | "personal";
+  mine: boolean;
+  name: string;
+  content_type: string;
+  width: number;
+  height: number;
+  size: number;
+  meta: BackgroundMeta;
+  url: string;
+  thumb_url: string;
+  created_at: string;
 }
 
 export interface SearchHit {

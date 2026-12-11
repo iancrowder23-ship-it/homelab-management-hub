@@ -264,6 +264,7 @@ def main() -> None:
     add_ons(viewer)
     more_add_ons(viewer, secret)
     logos(viewer)
+    backgrounds(viewer)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -1009,6 +1010,61 @@ def logos(viewer) -> None:
     for s in (auto, by_host, manual):
         call("DELETE", f"/api/services/{s['id']}", expect=204)
     step("logos: detected from widget, name, host and port; generic names left alone; hand-picked kept; served from the hub's cache")
+
+
+# A 2×1 PNG (one red, one blue pixel): small enough to inline, real enough to sniff.
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg=="
+)
+
+
+def backgrounds(viewer) -> None:
+    """Custom backgrounds: a shared library (admins), personal uploads, fit settings, cleanup."""
+    png = base64.b64encode(TINY_PNG).decode()
+    meta = {"luma": 0.4, "busy": 0.2, "color": "#3366CC", "focus": [30, 60], "junk": "dropped"}
+    hub = call("POST", "/api/backgrounds", {"name": "Lake", "scope": "hub", "width": 2, "height": 1, "data": png, "thumb": png,
+                                            "meta": meta}, expect=201)
+    assert hub["content_type"] == "image/png" and hub["meta"] == {"luma": 0.4, "busy": 0.2, "color": "#3366cc", "focus": [30.0, 60.0]}, hub
+    call("POST", "/api/backgrounds", {"name": "x", "scope": "hub", "width": 2, "height": 1, "data": png}, via=viewer, expect=403)
+    svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').decode()
+    call("POST", "/api/backgrounds", {"name": "evil", "width": 2, "height": 1, "data": svg}, via=viewer, expect=415)
+    mine = call("POST", "/api/backgrounds", {"name": "Mine", "width": 2, "height": 1, "data": png}, via=viewer, expect=201)
+    assert mine["scope"] == "personal" and mine["mine"], mine
+    v_list = {b["id"]: b for b in call("GET", "/api/backgrounds", via=viewer)}
+    assert hub["id"] in v_list and mine["id"] in v_list and v_list[hub["id"]]["mine"] is False
+    assert mine["id"] not in {b["id"] for b in call("GET", "/api/backgrounds")}  # other people's stay private
+    call("GET", f"/api/backgrounds/{mine['id']}/image", expect=404)
+    info: dict = {}
+    raw = call("GET", f"/api/backgrounds/{hub['id']}/image", via=viewer, info=info)
+    hdrs = {k.lower(): v for k, v in info.items()}
+    assert raw == TINY_PNG and hdrs["content-type"] == "image/png" and "sandbox" in hdrs["content-security-policy"], hdrs
+    call("GET", f"/api/backgrounds/{hub['id']}/thumb", via=viewer)
+    call("DELETE", f"/api/backgrounds/{hub['id']}", via=viewer, expect=403)
+
+    # Hub appearance and a personal preference both point at uploads, with their fit.
+    style = {"fit": "smart", "x": 30, "y": 60, "zoom": 1.2, "blur": 4, "auto_dim": True, "dim": 20, "saturation": 110,
+             "backdrop": "blur", "parallax": False}
+    a = call("PUT", "/api/settings/appearance", {"wallpaper": f"bg:{hub['id']}", "wallpaper_dark": "graphite", "background": style})
+    assert a["wallpaper"] == f"bg:{hub['id']}" and a["background"]["zoom"] == 1.2, a
+    call("PUT", "/api/settings/appearance", {"wallpaper": "javascript:alert(1)"}, expect=422)
+    call("PUT", "/api/settings/appearance", {"background": {"zoom": 9}}, expect=422)
+    p = call("PUT", "/api/me/preferences", {"background": {**style, "source": f"bg:{mine['id']}", "source_dark": None},
+                                            "context_menu": False}, via=viewer)
+    assert p["background"]["source"] == f"bg:{mine['id']}" and p["context_menu"] is False, p
+    call("PUT", "/api/me/preferences", {"background": {"source": "data:text/html,hi"}}, via=viewer, expect=422)
+    renamed = call("PATCH", f"/api/backgrounds/{mine['id']}", {"name": "Sunset", "focus": [10, 90]}, via=viewer)
+    assert renamed["name"] == "Sunset" and renamed["meta"]["focus"] == [10.0, 90.0], renamed
+
+    # Deleting an image in use falls back to the default for everyone pointing at it.
+    call("DELETE", f"/api/backgrounds/{mine['id']}", via=viewer, expect=204)
+    me = call("GET", "/api/auth/status", via=viewer)["user"]
+    assert me["preferences"]["background"]["source"] is None, me["preferences"]
+    call("DELETE", f"/api/backgrounds/{hub['id']}", expect=204)
+    a = call("GET", "/api/settings")["appearance"]
+    assert a["wallpaper"] == "aurora" and a["wallpaper_dark"] == "graphite", a
+    assert any(e["action"] == "background.delete" for e in call("GET", "/api/audit")["entries"])
+    call("PUT", "/api/settings/appearance", {"wallpaper_dark": ""})
+    step("backgrounds: shared and personal uploads, SVG refused, private to their owner, fit settings validated, deletes fall back")
 
 
 if __name__ == "__main__":

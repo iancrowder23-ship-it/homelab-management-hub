@@ -388,6 +388,7 @@ automations        (monitor webhooks and scheduled guest backups)
 | `integrations` | type (unique), url, config (JSONB), secret_config_enc | `grafana`: the connection and the Metrics page's dashboards; `hub_metrics`: generated tokens (§21) |
 | `bookmarks` | category, name, url, icon, abbr, description, position | one `position` across all bookmarks; a category is ordered by its first bookmark |
 | `icon_cache` | key, content_type, data, source_url, fetched_at | logo files fetched by the API: `di:<file>` (dashboard-icons) and `site:<sha256>` (a service's own favicon); in backups so favicon logos survive a restore |
+| `backgrounds` | scope (`hub`/`personal`), owner_id, name, content_type, width, height, size, data (bytea), thumb, thumb_type, meta (JSONB) | background images (§14); `meta` = brightness, busyness, main colour and focal point measured in the browser; in backups |
 | `grafana_alerts` | fingerprint (unique), service_id?, name, summary, severity, labels (JSONB), url, starts_at | firing alerts only; resolved ones are deleted (their history is in the audit log) |
 
 **Why JSONB for `config`, `tags`, `preferences`:** widget and monitor options differ per
@@ -435,8 +436,9 @@ Code: [`routers/services.py`](../backend/app/routers/services.py).
 - **Per-user state lives in `users.preferences`** (JSONB, no migration), validated by
   `PreferencesIn` in [`routers/users.py`](../backend/app/routers/users.py): `pinned`
   (service ids shown in the sidebar, in pin order), `collapsed_groups` (`{"<group id>": bool}`),
-  `services_view` (`grid`/`list`), `services_sort` (`manual`/`name`/`status`) and
-  `hide_header_widgets`. `PUT /me/preferences` merges the keys sent; unknown keys and bad
+  `services_view` (`grid`/`list`), `services_sort` (`manual`/`name`/`status`),
+  `hide_header_widgets`, `hidden_services`, `group_order`, `surfaces`, `background` (the
+  user's own background, §14) and `context_menu` (false = the browser's own right-click menu). `PUT /me/preferences` merges the keys sent; unknown keys and bad
   values get a 422. Ids of deleted services or groups are simply ignored by the UI.
 - **Header widgets** (no service) are an optional strip at the top of the Services page; each
   user can hide it.
@@ -1048,9 +1050,39 @@ guest's Proxmox tasks appear in the service's Activity.
 Code: [`routers/settings.py`](../backend/app/routers/settings.py).
 
 - **Appearance** (`app_settings["appearance"]`): title, theme (auto/light/dark), accent
-  colour, wallpaper (preset or image URL), glass blur and opacity, card density, show
-  descriptions. Readable by everyone, editable by admins. Unknown keys are dropped. The
-  frontend applies changes live as a preview before saving.
+  colour, wallpaper, glass blur and opacity, card density, show descriptions. Readable by
+  everyone, editable by admins. Unknown keys are dropped. The frontend applies changes live as
+  a preview before saving.
+- **Backgrounds** ([`routers/backgrounds.py`](../backend/app/routers/backgrounds.py),
+  [`lib/background.ts`](../frontend/src/lib/background.ts), [`components/Wallpaper.tsx`](../frontend/src/components/Wallpaper.tsx)).
+  A background source is a preset name, `bg:<id>` (an uploaded image) or an http(s) image URL;
+  `wallpaper_dark` / `source_dark` optionally swap it while the dark theme is on. How it's
+  shown is a `BackgroundStyle` (fit, focal point `x`/`y`, zoom, blur, auto or manual dim,
+  saturation, backdrop, parallax), validated by the API. The hub's lives in the appearance
+  (`wallpaper`, `wallpaper_dark`, `background`); a user's own in `preferences.background`
+  (`source` null = use the hub's). Uploads: the browser decodes the file, downscales anything
+  over 5K (or over 4 MB) and re-encodes it as WebP, makes a 480 px thumbnail and measures a
+  64×64 copy for average brightness, busyness (edge density), main colour (strongest hue) and a
+  focal point (detail- and colour-weighted centre, pulled 35% towards the middle). The API
+  sniffs the bytes (JPEG/PNG/WebP/GIF/AVIF only, never SVG), caps size (15 MB, 30 personal per
+  user, 100 shared) and serves images with the same sandboxing headers as logos. Shared images
+  are added by admins; personal ones are visible only to their owner. Deleting one resets the
+  hub appearance and every preference that pointed at it. **Smart fit**
+  (`computeLayout`): fill the screen around the focal point, unless that crops more than 42%
+  of the image or blows it up past 2.6 device pixels per image pixel, then fit it as a box
+  over a blurred copy (or its main colour); images of 512 px or less are tiled. The scrim dims
+  (dark theme) or lightens (light theme) by an amount derived from brightness and busyness.
+- **Right-click menu** ([`ui/ContextMenu.tsx`](../frontend/src/ui/ContextMenu.tsx),
+  [`components/HubContextMenu.tsx`](../frontend/src/components/HubContextMenu.tsx)). Components
+  add sections with `onContextMenu={menu(sections)}` (`useContextMenu()`); pages add their own
+  with `usePageMenu()`. A document-level listener runs after React's handlers and opens one menu
+  with the clicked thing's actions (service card/row/pinned link, bookmark, Proxmox guest), then
+  link or selected-text actions, or, on empty space, the page's actions plus the general menu
+  (back/forward/reload, search, go to, background, panels, hub theme for admins, copy link,
+  shortcuts). Shift + right-click, text fields, consoles (`.xterm`, `.novnc`,
+  `[data-native-menu]`), touch long-presses and `preferences.context_menu: false` keep the
+  browser's menu. Actions reuse the search palette's (`lib/searchActions.ts`), with a confirm
+  for risky ones. Keyboard: menu key / Shift+F10, arrows, type-ahead, Right/Left for submenus.
 - **Per-user preferences** (`PUT /me/preferences`): validated keys merged into
   `users.preferences`; see §8 for the list.
 - **Search** (`GET /search?q=`): case-insensitive `ILIKE` over service name/description/
@@ -1239,6 +1271,7 @@ same few components instead of browser popups or one-off markup:
 | `useToast()` | `toast.success("Saved")`, `toast.error(e)` at the bottom of the screen, instead of `alert()` or silent failures. |
 | `Tabs` | Segmented tabs; route tabs (`to`) are links with `aria-current`, others a `tablist`. Arrow keys, Home, End. |
 | `Menu` | A button that opens a list of actions (the service page's ⋯ menu). |
+| `ContextMenuProvider`, `useContextMenu()`, `usePageMenu()` | The right-click menu (§14): sections with titles, checkmarks, hints and one level of submenus. |
 | `Tooltip`, `IconButton`, `TooltipLayer` | One delegated tooltip layer: anything with `data-tip` gets a glass tooltip on hover and keyboard focus; `.truncate` (and card and row titles) show their full text only when cut off. `IconButton` always has an `aria-label`. |
 | `Kbd` | `<Kbd combo="mod+k" />` shows the Mac symbols on Apple devices and `Ctrl K` elsewhere. |
 | `Skeleton`, `PageSkeleton`, `EmptyState`, `ErrorState` | Loading placeholders, "nothing here yet, here's what to do", and "couldn't load: reason + Try again". Every page has all three. |
