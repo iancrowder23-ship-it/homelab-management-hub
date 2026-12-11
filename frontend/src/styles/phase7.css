@@ -108,8 +108,9 @@
 
 .pair-code {
   font-family: var(--mono);
-  font-size: clamp(2.5rem, 10vw, 6rem);
-  letter-spacing: 0.15em;
+  font-size: clamp(2rem, 8vw, 4.5rem);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
   font-weight: 700;
 }
 .display-screen {
