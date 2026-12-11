@@ -1,0 +1,14 @@
+#!/bin/bash
+# A fake `pct` for testing the hub's helper without Proxmox. "Containers" are just their
+# config files in /etc/pve/lxc; exec runs the command right here on the test node.
+cmd=$1; vmid=$2; shift 2
+conf=/etc/pve/lxc/$vmid.conf
+[ -f "$conf" ] || { echo "Configuration file '$conf' does not exist" >&2; exit 2; }
+case "$cmd" in
+  status) echo "status: running" ;;
+  push) cp "$1" "$2"; [ "${3:-}" = --perms ] && chmod "$4" "$2" ;;
+  exec) [ "$1" = -- ] && shift; exec "$@" ;;
+  set) [ "$1" = --features ] && { sed -i '/^features:/d' "$conf"; sed -i "1i features: $2" "$conf"; } ;;
+  config) cat "$conf" ;;
+  *) echo "fake pct: $cmd not supported" >&2; exit 2 ;;
+esac

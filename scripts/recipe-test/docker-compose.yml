@@ -1,0 +1,21 @@
+# A mock Proxmox API and a fake Proxmox node with sshd, for CI and local testing of recipes.
+# Not needed to run the hub.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml \
+#     -f scripts/recipe-test/docker-compose.yml up -d --build
+#   SMOKE_RECIPES=1 python scripts/smoke_test.py
+#
+# Add a Proxmox connection to http://pve-mock:8006, with command access to host pve-node.
+
+services:
+  pve-mock:
+    image: python:3.13-alpine
+    command: ["python3", "/mock/mock_pve.py", "8006"]
+    volumes:
+      - ./scripts/recipe-test:/mock:ro
+
+  pve-node:
+    build:
+      context: ./scripts/recipe-test
+      dockerfile: Dockerfile.node
+    container_name: hub-pve-node  # the smoke test pastes the setup commands with docker exec

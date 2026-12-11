@@ -46,15 +46,16 @@ jobs:
     env:
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.build.yml
       # Grafana and Prometheus next to the hub, for the Phase 3 checks, and a mounted backup
-      # folder for the Phase 4 scheduled backups, and a mock Cloudflare API.
-      GRAFANA_TEST: -f scripts/grafana-test/docker-compose.yml -f scripts/backup-test/docker-compose.yml -f scripts/cloudflare-test/docker-compose.yml
+      # folder for the Phase 4 scheduled backups, a mock Cloudflare API, and a mock Proxmox API
+      # with a fake node (sshd) for recipes.
+      GRAFANA_TEST: -f scripts/grafana-test/docker-compose.yml -f scripts/backup-test/docker-compose.yml -f scripts/cloudflare-test/docker-compose.yml -f scripts/recipe-test/docker-compose.yml
     steps:
       - uses: actions/checkout@v4
 
       - name: Build images
         run: $COMPOSE build
 
-      - name: Start the stack (no configuration, like a fresh server), plus Grafana, Prometheus, a backup folder and a mock Cloudflare API
+      - name: Start the stack (no configuration, like a fresh server), plus Grafana, Prometheus, a backup folder and mock Cloudflare and Proxmox APIs
         run: $COMPOSE $GRAFANA_TEST up -d
 
       - name: Smoke test
@@ -62,6 +63,7 @@ jobs:
           SMOKE_GRAFANA: http://127.0.0.1:3000
           SMOKE_BACKUPS: "1"
           SMOKE_CLOUDFLARE: "1"
+          SMOKE_RECIPES: "1"
           SMOKE_METRICS_OUT: /tmp/hub-metrics.prom
         run: |
           pip install pyotp cryptography cbor2

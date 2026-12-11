@@ -3,6 +3,9 @@
 guest_backup     runs on a schedule (the same daily/weekly slots as scheduled hub backups,
                  see backup_schedule.last_slot) and starts a vzdump of one Proxmox guest.
                  The monitor runner calls ``run_due`` every tick.
+recipe           runs a recipe (app/recipes.py) on chosen guests and/or every guest with a
+                 Proxmox tag, on the same daily/weekly slots. Secret variable values are in
+                 secret_config_enc {"variables": {...}}.
 monitor_webhook  when a monitor alerts (the same down / warn / recovered events that go to
                  notification channels, so maintenance and alert thresholds apply), POSTs JSON
                  to a URL. ``on_monitor_alert`` is called from monitoring.save_result.
@@ -31,7 +34,8 @@ from .notify import Event
 log = logging.getLogger("hub.automations")
 
 PURPOSE = "automation"
-KINDS = ("guest_backup", "monitor_webhook")
+KINDS = ("guest_backup", "recipe", "monitor_webhook")
+SCHEDULED = ("guest_backup", "recipe")
 MONITOR_EVENTS = ("monitor.down", "monitor.warn", "monitor.up")
 SCHEDULE_DEFAULTS = {"frequency": "daily", "hour": 3, "weekday": 0, "timezone": "UTC"}
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="automation")
@@ -43,7 +47,7 @@ def schedule_of(a: Automation) -> dict:
 
 
 def next_run(a: Automation) -> datetime | None:
-    if a.kind != "guest_backup" or not a.enabled:
+    if a.kind not in SCHEDULED or not a.enabled:
         return None
     try:
         return next_slot(schedule_of(a), datetime.now(UTC))
@@ -106,24 +110,38 @@ async def run_guest_backup(automation_id: int, trigger: str = "schedule", user=N
         _running.discard(automation_id)
 
 
-def _due_ids() -> list[int]:
+def _due_ids() -> list[tuple[int, str]]:
     now = datetime.now(UTC)
     out = []
     with SessionLocal() as db:
-        for a in db.scalars(select(Automation).where(Automation.enabled, Automation.kind == "guest_backup")):
+        for a in db.scalars(select(Automation).where(Automation.enabled, Automation.kind.in_(SCHEDULED))):
             try:
                 slot = last_slot(schedule_of(a), now)
             except ScheduleError:
                 continue
             if (a.since and slot < a.since) or (a.last_run_at and a.last_run_at >= slot):
                 continue
-            out.append(a.id)
+            out.append((a.id, a.kind))
     return out
 
 
 async def run_due() -> None:
-    for automation_id in await asyncio.to_thread(_due_ids):
-        await run_guest_backup(automation_id)
+    due = await asyncio.to_thread(_due_ids)
+    await asyncio.gather(*(run_guest_backup(i) if kind == "guest_backup" else run_recipe(i) for i, kind in due))
+
+
+async def run_recipe(automation_id: int, trigger: str = "schedule", user_id: int | None = None) -> tuple[bool, str]:
+    """Runs the recipe on every target and waits for all of them (each guest's run is in the
+    recipe run history; the automation records the summary)."""
+    from .recipes import run_scheduled
+
+    if automation_id in _running:
+        return False, "already running"
+    _running.add(automation_id)
+    try:
+        return await run_scheduled(automation_id, trigger, user_id)
+    finally:
+        _running.discard(automation_id)
 
 
 # --- monitor webhooks ---------------------------------------------------------------------

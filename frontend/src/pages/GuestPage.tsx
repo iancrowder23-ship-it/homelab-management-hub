@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { LayoutGrid, Plus } from "lucide-react";
-import { api, canEdit, servicePath, type ProxmoxLink, type Service, type ServiceGrafana } from "../lib/api";
+import { api, canEdit, isAdmin, servicePath, type ProxmoxLink, type Service, type ServiceGrafana } from "../lib/api";
 import { formatBytes, formatDuration, pct, formatNumber } from "../lib/format";
 import { useAuth } from "../auth";
 import { useServices } from "../lib/services";
@@ -10,6 +10,7 @@ import { Breadcrumbs, Dot, Meter, errMsg, usePoll, type Crumb } from "../compone
 import Snapshots from "../components/Snapshots";
 import { GuestActions } from "../components/GuestPanel";
 import { GuestBackups } from "../components/ProxmoxViews";
+import { GuestRecipes } from "../components/Recipes";
 import { GrafanaFrame } from "../components/Grafana";
 import { Dialog, ErrorState, PageSkeleton } from "../ui";
 import { usePageTitle } from "../lib/title";
@@ -71,6 +72,8 @@ export default function GuestPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // ⌘K "Run a recipe on …" opens the guest with ?recipe=1.
+  const [params] = useSearchParams();
 
   const load = () =>
     api
@@ -180,6 +183,7 @@ export default function GuestPage() {
             )}
           </div>
           <div>
+            {isAdmin(user) && <GuestRecipes target={{ ...link, name }} autoOpen={params.has("recipe")} />}
             <Snapshots link={link} running={on} />
             <GuestBackups link={link} />
           </div>

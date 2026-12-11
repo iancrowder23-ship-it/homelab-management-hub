@@ -70,6 +70,14 @@ class ProxmoxConnection(Base):
     username: Mapped[str | None] = mapped_column(String(255))  # user@realm (password mode)
     secret_enc: Mapped[str] = mapped_column(Text)  # token secret or password, encrypted
     verify_tls: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Command access for recipes (app/recipes.py): SSH to the node, which runs `pct exec`.
+    # ssh_host None = the host from base_url. ssh_host_key is pinned on the first successful
+    # connection (trust on first use) as "<type> <base64>"; clearing it re-pins.
+    ssh_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    ssh_host: Mapped[str | None] = mapped_column(String(255))
+    ssh_port: Mapped[int] = mapped_column(Integer, default=22, server_default="22")
+    ssh_user: Mapped[str] = mapped_column(String(64), default="root", server_default="root")
+    ssh_host_key: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -173,6 +181,9 @@ class Automation(Base):
 
     guest_backup     on a schedule, vzdump a Proxmox guest. config {connection_id, node, kind,
                      vmid, storage, mode}; schedule {frequency, hour, weekday, timezone}
+    recipe           on a schedule, run a recipe on guests. config {recipe_id, targets: [{connection_id,
+                     node, kind, vmid}], tags: [...], snapshot, rollback_on_failure, start_stopped,
+                     variables: {...}}; secret {variables} (the recipe's secret variables)
     monitor_webhook  when a monitor alerts (down/warn/recovered), POST JSON to a URL.
                      config {url, service_id?, monitor_id?, events: [...]};
                      secret {headers} (purpose "automation")
@@ -193,6 +204,59 @@ class Automation(Base):
     last_message: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Recipe(Base):
+    """A named list of steps run on a Proxmox guest (app/recipes.py). ``steps`` is a list of
+    {name, where: guest|host|restart, run}; ``variables`` a list of {name, label, default, secret,
+    help}. ``library_key`` marks a copy of a starter recipe (app/recipe_library.py)."""
+
+    __tablename__ = "recipes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    applies_to: Mapped[str] = mapped_column(String(8), default="any", server_default="any")  # any | lxc | qemu
+    steps: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    variables: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    library_key: Mapped[str | None] = mapped_column(String(64))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class RecipeRun(Base):
+    """One recipe on one guest. Runs started together share ``batch``. ``status`` is queued |
+    running | ok | failed | cancelled. ``log`` holds the output (secret values masked), capped."""
+
+    __tablename__ = "recipe_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch: Mapped[str] = mapped_column(String(32), index=True)
+    recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id", ondelete="SET NULL"), index=True)
+    recipe_name: Mapped[str] = mapped_column(String(128))
+    automation_id: Mapped[int | None] = mapped_column(ForeignKey("automations.id", ondelete="SET NULL"))
+    connection_id: Mapped[int] = mapped_column(Integer)
+    node: Mapped[str] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(8))
+    vmid: Mapped[int] = mapped_column(Integer)
+    guest_name: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    trigger: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
+    step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # steps finished
+    step_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    message: Mapped[str] = mapped_column(Text, default="", server_default="")
+    snapshot: Mapped[str | None] = mapped_column(String(64))
+    rolled_back: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_recipe_runs_guest", "connection_id", "vmid", "id"),)
 
 
 class Bookmark(Base):
@@ -378,6 +442,8 @@ class Integration(Base):
     hub_metrics   no url; secret {scrape_token, webhook_token}, generated on first use
     cloudflare    no url; config {account_id, zone_ids}, secret {token} (purpose "cloudflare",
                   not "integration"; see app/cloudflare.py)
+    ssh           the hub's own SSH key for recipes. config {public_key}, secret {private_key};
+                  made on first use (app/ssh.py)
     """
 
     __tablename__ = "integrations"

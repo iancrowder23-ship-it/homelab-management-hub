@@ -25,7 +25,7 @@ export interface PaletteAction {
   to?: string;
 }
 
-export type Verb = "start" | "shutdown" | "reboot" | "stop" | "console" | "run" | "check" | "maintenance" | "copy" | "wake";
+export type Verb = "start" | "shutdown" | "reboot" | "stop" | "console" | "run" | "check" | "maintenance" | "copy" | "wake" | "recipe";
 
 /** Words people type, and the verb they mean. "restart plex" → reboot. */
 const ALIASES: Record<string, Verb> = {
@@ -52,6 +52,10 @@ const ALIASES: Record<string, Verb> = {
   password: "copy",
   wake: "wake",
   wol: "wake",
+  recipe: "recipe",
+  setup: "recipe",
+  install: "recipe",
+  update: "recipe",
 };
 
 /** Splits "restart plex" into ("reboot", "plex"). No verb: (null, the whole query). */
@@ -105,6 +109,7 @@ export function guestActions(g: GuestRef, user: User | null): PaletteAction[] {
         subtitle: sub,
         to: `/console/${g.connId}/${encodeURIComponent(g.node)}/${g.kind}/${g.vmid}`,
       });
+    if (isAdmin(user)) out.push({ verb: "recipe", title: `Run a recipe on ${g.name}`, subtitle: sub, to: `${guestUrl(g)}?recipe=1` });
   } else if (g.status === "paused" || g.status === "suspended") {
     out.push({ verb: "start", title: `Resume ${g.name}`, subtitle: sub, run: () => power(g, "resume", "is resuming") });
   } else {

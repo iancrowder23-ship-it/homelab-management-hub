@@ -1,5 +1,6 @@
 """Automations CRUD (admins). The logic is in app/automations.py."""
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -14,9 +15,10 @@ from ..backup_schedule import ScheduleError, zone
 from ..crypto import decrypt_json, encrypt_json
 from ..db import get_db
 from ..deps import require_role
-from ..models import Automation, Monitor, ProxmoxConnection, Service, User
+from ..models import Automation, Monitor, ProxmoxConnection, Recipe, Service, User
 
 router = APIRouter(tags=["automations"])
+_background: set[asyncio.Task] = set()
 
 
 class GuestBackupConfig(BaseModel):
@@ -42,22 +44,45 @@ class WebhookConfig(BaseModel):
     monitor_id: int | None = None
 
 
+class RecipeTarget(BaseModel):
+    connection_id: int
+    node: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    kind: Literal["lxc", "qemu"]
+    vmid: int = Field(ge=100, le=999_999_999)
+    name: str = Field(default="", max_length=255)
+
+
+class RecipeConfig(BaseModel):
+    recipe_id: int
+    targets: list[RecipeTarget] = Field(default=[], max_length=200)
+    tags: list[str] = Field(default=[], max_length=20)
+    snapshot: bool = False
+    rollback_on_failure: bool = False
+    start_stopped: bool = False
+    # Non-secret variable values, or {"vault": item id}. Secret values go in AutomationIn.secrets.
+    variables: dict[str, str | dict[str, int]] = {}
+
+
 class AutomationIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    kind: Literal["guest_backup", "monitor_webhook"]
+    kind: Literal["guest_backup", "recipe", "monitor_webhook"]
     enabled: bool = True
     config: dict = {}
     schedule: dict = {}
     # Webhook headers (secret). None keeps the stored ones; {} clears them.
     headers: dict[str, str] | None = None
+    # Recipe: values for the recipe's secret variables. None keeps the stored ones.
+    secrets: dict[str, str] | None = None
 
 
 def automation_out(a: Automation) -> dict:
     nxt = auto.next_run(a)
     return {
         "id": a.id, "name": a.name, "kind": a.kind, "enabled": a.enabled, "config": a.config or {},
-        "schedule": auto.schedule_of(a) if a.kind == "guest_backup" else {},
-        "headers_set": sorted((decrypt_json(a.secret_config_enc, auto.PURPOSE, {}) or {}).keys()),
+        "schedule": auto.schedule_of(a) if a.kind in auto.SCHEDULED else {},
+        "headers_set": sorted((decrypt_json(a.secret_config_enc, auto.PURPOSE, {}) or {}).keys()) if a.kind == "monitor_webhook" else [],
+        "secrets_set": sorted(((decrypt_json(a.secret_config_enc, auto.PURPOSE, {}) or {}).get("variables") or {}).keys())
+        if a.kind == "recipe" else [],
         "last_run_at": a.last_run_at, "last_ok": a.last_ok, "last_message": a.last_message,
         "next_run_at": nxt, "created_at": a.created_at,
     }
@@ -72,6 +97,20 @@ def _validate(db: Session, body: AutomationIn) -> tuple[dict, dict]:
             if not db.get(ProxmoxConnection, cfg["connection_id"]):
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Proxmox connection not found")
             return cfg, sched
+        if body.kind == "recipe":
+            cfg = RecipeConfig(**body.config).model_dump()
+            sched = Schedule(**body.schedule).model_dump()
+            zone(sched["timezone"])
+            recipe = db.get(Recipe, cfg["recipe_id"])
+            if not recipe:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "recipe not found")
+            if not cfg["targets"] and not [t for t in cfg["tags"] if t.strip()]:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "pick at least one guest or tag")
+            secret_names = {v["name"] for v in recipe.variables or [] if v.get("secret")}
+            cfg["variables"] = {k: v for k, v in cfg["variables"].items()
+                                if k in {v["name"] for v in recipe.variables or []} and (k not in secret_names or isinstance(v, dict))}
+            cfg["rollback_on_failure"] = cfg["rollback_on_failure"] and cfg["snapshot"]
+            return cfg, sched
         cfg = WebhookConfig(**body.config).model_dump()
         if cfg["service_id"] and not db.get(Service, cfg["service_id"]):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "service not found")
@@ -85,6 +124,21 @@ def _validate(db: Session, body: AutomationIn) -> tuple[dict, dict]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
 
 
+def _secret(body: AutomationIn, current: str | None) -> str | None:
+    """The encrypted secret for the kind: webhook headers, or a recipe's secret variable values.
+    ``None`` in the body keeps the current one."""
+    if body.kind == "monitor_webhook":
+        if body.headers is None:
+            return current
+        return encrypt_json(body.headers, auto.PURPOSE) if body.headers else None
+    if body.kind == "recipe":
+        if body.secrets is None:
+            return current
+        kept = {k: v for k, v in body.secrets.items() if v}
+        return encrypt_json({"variables": kept}, auto.PURPOSE) if kept else None
+    return None
+
+
 @router.get("/automations")
 def list_automations(db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
     return [automation_out(a) for a in db.scalars(select(Automation).order_by(Automation.id))]
@@ -95,7 +149,7 @@ def create_automation(body: AutomationIn, request: Request, db: Session = Depend
     cfg, sched = _validate(db, body)
     a = Automation(name=body.name.strip(), kind=body.kind, enabled=body.enabled, config=cfg, schedule=sched,
                    since=datetime.now(UTC), created_by=user.id,
-                   secret_config_enc=encrypt_json(body.headers, auto.PURPOSE) if body.headers and body.kind == "monitor_webhook" else None)
+                   secret_config_enc=_secret(body, None))
     db.add(a)
     db.commit()
     audit(db, user, "automation.create", a.name, {"kind": a.kind}, request)
@@ -114,8 +168,7 @@ def update_automation(automation_id: int, body: AutomationIn, request: Request, 
     if sched != (a.schedule or {}) or (body.enabled and not a.enabled):
         a.since = datetime.now(UTC)  # don't run straight away for a slot that already passed
     a.name, a.enabled, a.config, a.schedule = body.name.strip(), body.enabled, cfg, sched
-    if body.headers is not None and a.kind == "monitor_webhook":
-        a.secret_config_enc = encrypt_json(body.headers, auto.PURPOSE) if body.headers else None
+    a.secret_config_enc = _secret(body, a.secret_config_enc)
     db.commit()
     audit(db, user, "automation.update", a.name, {"kind": a.kind, "enabled": a.enabled}, request)
     return automation_out(a)
@@ -134,7 +187,8 @@ def delete_automation(automation_id: int, request: Request, db: Session = Depend
 
 @router.post("/automations/{automation_id}/run")
 async def run_automation(automation_id: int, user: User = Depends(require_role("admin"))):
-    """Run now: a guest backup starts its vzdump; a webhook gets a test event."""
+    """Run now: a guest backup starts its vzdump; a recipe starts on its guests; a webhook gets
+    a test event."""
     from fastapi.concurrency import run_in_threadpool
 
     from ..db import SessionLocal
@@ -149,6 +203,13 @@ async def run_automation(automation_id: int, user: User = Depends(require_role("
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     if k == "guest_backup":
         ok, message = await auto.run_guest_backup(automation_id, "manual", user)
+    elif k == "recipe":
+        if automation_id in auto._running:
+            return {"ok": False, "message": "already running"}
+        task = asyncio.create_task(auto.run_recipe(automation_id, "manual", user.id))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+        ok, message = True, "Started. Follow it in Run history."
     else:
         ok, message = await run_in_threadpool(auto.test_webhook, automation_id, user)
     return {"ok": ok, "message": message}

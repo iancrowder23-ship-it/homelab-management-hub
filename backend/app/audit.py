@@ -30,6 +30,10 @@ SECURITY_EVENTS = {
     "automation.create": "Automation created",
     "automation.update": "Automation changed",
     "automation.delete": "Automation deleted",
+    "recipe.create": "Recipe added",
+    "recipe.update": "Recipe changed",
+    "recipe.delete": "Recipe deleted",
+    "proxmox.command_access": "Proxmox command access changed",
 }
 # ... and to channels subscribed to "proxmox".
 PROXMOX_EVENTS = {
@@ -38,6 +42,7 @@ PROXMOX_EVENTS = {
     "proxmox.backup": "backup started", "proxmox.console": "console opened",
     "proxmox.snapshot_create": "snapshot taken", "proxmox.snapshot_rollback": "rolled back to a snapshot",
     "proxmox.snapshot_delete": "snapshot deleted",
+    "recipe.run": "recipe finished", "recipe.failed": "recipe failed",
 }
 
 

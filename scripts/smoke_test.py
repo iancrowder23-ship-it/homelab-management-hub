@@ -19,6 +19,8 @@ everywhere else".
 Phase 5 (add-ons): bookmarks, Homepage import and export, network inventory, certificates,
 Wake-on-LAN, Docker containers, doc history/links/attachments, per-user layouts, automations
 and passkeys (with a small software authenticator; needs cryptography and cbor2).
+Recipes (SMOKE_RECIPES, with scripts/recipe-test): command access over the locked-down SSH key,
+runs on containers and a VM, secrets masked, snapshots and rollback, tags, cancel, schedules.
 """
 
 import base64
@@ -42,6 +44,10 @@ GRAFANA = os.environ.get("SMOKE_GRAFANA", "").rstrip("/")
 METRICS_OUT = os.environ.get("SMOKE_METRICS_OUT")
 BACKUPS = bool(os.environ.get("SMOKE_BACKUPS"))
 CLOUDFLARE = bool(os.environ.get("SMOKE_CLOUDFLARE"))  # needs scripts/cloudflare-test/docker-compose.yml
+RECIPES = bool(os.environ.get("SMOKE_RECIPES"))  # needs scripts/recipe-test/docker-compose.yml
+PVE_URL = os.environ.get("SMOKE_PVE_URL", "http://pve-mock:8006")  # as the hub's API sees it
+PVE_NODE = os.environ.get("SMOKE_PVE_NODE", "pve-node:22")  # the fake node's sshd, as the API sees it
+PVE_NODE_CONTAINER = os.environ.get("SMOKE_PVE_NODE_CONTAINER", "hub-pve-node")
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -281,6 +287,8 @@ def main() -> None:
     backgrounds(viewer)
     if CLOUDFLARE:
         cloudflare(viewer, secret)
+    if RECIPES:
+        recipes(viewer, secret)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -1173,6 +1181,176 @@ def cloudflare(viewer, secret: str) -> None:
     call("DELETE", "/api/integrations/cloudflare", expect=204)
     assert call("GET", "/api/cloudflare/status", via=viewer) == {"connected": False}
     step("Cloudflare: disconnect")
+
+
+
+def wait_run(run_id: int, timeout: int = 120) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        r = call("GET", f"/api/recipe-runs/{run_id}")
+        if r["status"] not in ("queued", "running"):
+            return r
+        time.sleep(1)
+    raise AssertionError(f"recipe run {run_id} never finished: {r}")
+
+
+def node_sh(script: str) -> str:
+    """Run a shell script on the fake Proxmox node, like an admin pasting into its shell."""
+    import subprocess
+
+    docker = ["docker"] if os.access("/var/run/docker.sock", os.W_OK) else ["sudo", "docker"]
+    p = subprocess.run([*docker, "exec", "-i", PVE_NODE_CONTAINER, "bash", "-s"], input=script, capture_output=True, text=True,
+                       timeout=60)
+    assert p.returncode == 0, p.stderr
+    return p.stdout
+
+
+def recipes(viewer, secret: str) -> None:
+    """Recipes against scripts/recipe-test: a mock Proxmox API and a fake node with sshd."""
+    conn = call("POST", "/api/proxmox/connections", {"name": "recipe-pve", "base_url": PVE_URL, "token_id": "root@pam!hub",
+                                                      "secret": "x"}, expect=201)
+    cid = conn["id"]
+    access = call("GET", f"/api/command-access/{cid}")
+    call("GET", f"/api/command-access/{cid}", via=viewer, expect=403)
+    assert access["public_key"].startswith("ssh-ed25519 ") and not access["enabled"], access
+    assert 'restrict,command="/usr/local/sbin/homelab-hub-helper"' in access["install_script"]
+    assert "PRIVATE" not in json.dumps(access)
+    host, _, port = PVE_NODE.partition(":")
+    access = call("PUT", f"/api/command-access/{cid}", {"enabled": True, "host": host, "port": int(port or 22), "user": "root"})
+    t = call("POST", f"/api/command-access/{cid}/test")
+    assert not t["ok"] and "refused" in t["error"], t
+    step("recipes: the hub's key and setup commands; the node refuses the key before setup")
+
+    node_sh(access["install_script"])
+    node_sh(access["install_script"])  # pasting twice keeps one key line
+    assert node_sh("grep -c homelab-hub /root/.ssh/authorized_keys").strip() == "1"
+    t = call("POST", f"/api/command-access/{cid}/test")
+    assert t["ok"] and t["helper_version"] >= 1 and t["helper_current"] and t["host_key_fingerprint"].startswith("SHA256:"), t
+    assert call("GET", f"/api/command-access/{cid}")["host_key_fingerprint"] == t["host_key_fingerprint"]
+    step("recipes: setup pasted on the node, test passes and pins the node's host key")
+
+    # The key is locked to the helper: no shell, no other verbs.
+    from_node = node_sh("""set -e
+echo "$(tail -n1 /root/.ssh/authorized_keys)" | grep -q '^restrict,command='
+SSH_ORIGINAL_COMMAND='bash 101' /usr/local/sbin/homelab-hub-helper 2>&1 || true
+SSH_ORIGINAL_COMMAND='exec 101; id' /usr/local/sbin/homelab-hub-helper 2>&1 || true
+SSH_ORIGINAL_COMMAND='exec 999' /usr/local/sbin/homelab-hub-helper 2>&1 || true""")
+    assert "not allowed: bash" in from_node and "numeric guest id" in from_node and "isn't on this node" in from_node, from_node
+    step("recipes: the helper refuses anything but its own verbs")
+
+    lib = call("GET", "/api/recipes/library")
+    assert len(lib) >= 8 and any(x["key"] == "new-ct" for x in lib), [x["key"] for x in lib]
+    added = call("POST", "/api/recipes/library/update", expect=201)
+    assert added["library_key"] == "update" and next(x for x in call("GET", "/api/recipes/library") if x["key"] == "update")["added"]
+    call("GET", "/api/recipes", via=viewer, expect=403)
+    bad = {"name": "Bad", "steps": [{"name": "x", "type": "run", "run": "true"}]}
+    call("POST", "/api/recipes", {**bad, "variables": [{"name": "HUB_X"}]}, expect=422)
+    call("POST", "/api/recipes", {**bad, "variables": [{"name": "T", "secret": True, "default": "oops"}]}, expect=422)
+    call("POST", "/api/recipes", {**bad, "applies_to": "qemu", "steps": [{"name": "h", "type": "host", "action": "docker-ready"}]},
+         expect=422)
+    call("POST", "/api/recipes", {**bad, "steps": [{"name": "empty", "type": "run", "run": " "}]}, expect=422)
+    step("recipes: starter library, add a starter, validation of steps and variables")
+
+    recipe = call("POST", "/api/recipes", {
+        "name": "Smoke recipe", "applies_to": "any",
+        "variables": [{"name": "GREETING", "label": "Greeting", "default": "hello"},
+                      {"name": "TOKEN", "label": "Token", "secret": True}],
+        "steps": [
+            {"name": "Say hello", "type": "run", "run": 'echo "$GREETING from $HUB_GUEST_NAME ($HUB_VMID)"; echo "token=$TOKEN"; '
+                                                         'type hub_install >/dev/null && echo prelude-ok'},
+            {"name": "Docker features", "type": "host", "action": "docker-ready", "options": {"apparmor": True}},
+            {"name": "Restart", "type": "restart"},
+            {"name": "Finish", "type": "run", "run": "printf '\\033[32mgreen\\033[0m\\n'; echo done"},
+        ],
+    }, expect=201)
+    web = {"connection_id": cid, "node": "pve", "kind": "lxc", "vmid": 101}
+    call("POST", f"/api/recipes/{recipe['id']}/run", {"targets": [web]}, expect=422)  # TOKEN is required
+    vault_item = call("POST", "/api/vault", {"type": "password", "name": "smoke token", "secret": "s3cret-token-value"}, expect=201)
+    started = call("POST", f"/api/recipes/{recipe['id']}/run",
+                   {"targets": [web], "variables": {"TOKEN": {"vault": vault_item["id"]}}, "snapshot": True})
+    assert len(started["runs"]) == 1 and started["runs"][0]["status"] == "queued", started
+    run = wait_run(started["runs"][0]["id"])
+    assert run["status"] == "ok", run
+    log = call("GET", f"/api/recipe-runs/{run['id']}")["log"]
+    assert "hello from web (101)" in log and "prelude-ok" in log and "token=••••" in log, log
+    assert "s3cret-token-value" not in log and "\x1b" not in log and "green" in log, log
+    assert run["snapshot"] and run["snapshot"].startswith("hub-") and run["step"] == 4, run
+    conf = node_sh("cat /etc/pve/lxc/101.conf")
+    assert "features: fuse=1,nesting=1,keyctl=1" in conf, conf
+    assert conf.index("lxc.apparmor.profile: unconfined") < conf.index("[before-x]"), conf
+    tail = call("GET", f"/api/recipe-runs/{run['id']}?offset={len(log) - 5}")
+    assert tail["log"] == log[-5:] and tail["log_size"] == len(log)
+    step("recipes: a run on a container streams output, masks a vault secret, snapshots first, turns on Docker features, restarts")
+
+    # Tags pick guests; a VM runs through the guest agent and skips container-only steps.
+    by_tag = call("POST", f"/api/recipes/{recipe['id']}/run",
+                  {"tags": ["debian"], "variables": {"TOKEN": "typed-token", "GREETING": "hey"}})
+    assert sorted(r["vmid"] for r in by_tag["runs"]) == [101, 102], by_tag
+    assert all(wait_run(r["id"])["status"] == "ok" for r in by_tag["runs"])
+    assert len(call("GET", f"/api/recipe-runs?batch={by_tag['batch']}")) == 2
+    vm = call("POST", f"/api/recipes/{recipe['id']}/run",
+              {"targets": [{"connection_id": cid, "node": "pve", "kind": "qemu", "vmid": 201}], "variables": {"TOKEN": "vm-token"}})
+    vm_run = wait_run(vm["runs"][0]["id"])
+    vm_log = call("GET", f"/api/recipe-runs/{vm_run['id']}")["log"]
+    assert vm_run["status"] == "ok" and "hello from vm (201)" in vm_log and "Skipped" in vm_log, vm_log
+    assert "typed-token" not in call("GET", f"/api/recipe-runs/{by_tag['runs'][0]['id']}")["log"]
+    step("recipes: run by Proxmox tag on two containers at once, and on a VM through the guest agent")
+
+    failing = call("POST", "/api/recipes", {"name": "Smoke fail", "applies_to": "lxc", "steps": [
+        {"name": "Works", "type": "run", "run": "echo first"},
+        {"name": "Breaks", "type": "run", "run": "echo about to fail; exit 3"},
+        {"name": "Never", "type": "run", "run": "echo never"}]}, expect=201)
+    f = call("POST", f"/api/recipes/{failing['id']}/run",
+             {"targets": [{**web, "vmid": 102}], "snapshot": True, "rollback_on_failure": True})
+    fr = wait_run(f["runs"][0]["id"])
+    assert fr["status"] == "failed" and "exit code 3" in fr["message"] and fr["rolled_back"] and fr["step"] == 1, fr
+    assert "never" not in call("GET", f"/api/recipe-runs/{fr['id']}")["log"].replace("Never", "")
+    call("DELETE", f"/api/recipe-runs/{fr['id']}/snapshot")
+    assert call("GET", f"/api/recipe-runs/{fr['id']}")["snapshot"] is None
+    tagged_lxc = call("POST", f"/api/recipes/{failing['id']}/run", {"tags": ["missing-tag"]}, expect=422)
+    assert "no guests" in json.dumps(tagged_lxc)
+    step("recipes: a failing step stops the run and rolls back to the snapshot; the snapshot can be deleted")
+
+    slow = call("POST", "/api/recipes", {"name": "Smoke slow", "steps": [{"name": "Sleep", "type": "run", "run": "echo sleeping; sleep 60"}]},
+                expect=201)
+    s_run = call("POST", f"/api/recipes/{slow['id']}/run", {"targets": [web]})["runs"][0]
+    for _ in range(30):
+        if "sleeping" in call("GET", f"/api/recipe-runs/{s_run['id']}")["log"]:
+            break
+        time.sleep(0.5)
+    call("POST", f"/api/recipe-runs/{s_run['id']}/cancel")
+    assert wait_run(s_run["id"], 30)["status"] == "cancelled"
+    call("POST", f"/api/recipe-runs/{s_run['id']}/cancel", expect=409)
+    step("recipes: a running recipe can be cancelled")
+
+    auto = call("POST", "/api/automations", {"name": "Nightly smoke", "kind": "recipe", "schedule": {"frequency": "daily", "hour": 4},
+                                              "config": {"recipe_id": recipe["id"], "targets": [web]},
+                                              "secrets": {"TOKEN": "scheduled-token"}}, expect=201)
+    assert auto["secrets_set"] == ["TOKEN"] and auto["next_run_at"] and "scheduled-token" not in json.dumps(auto), auto
+    call("POST", "/api/automations", {"name": "No targets", "kind": "recipe", "config": {"recipe_id": recipe["id"]}}, expect=422)
+    assert call("POST", f"/api/automations/{auto['id']}/run")["ok"]
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        a = next(x for x in call("GET", "/api/automations") if x["id"] == auto["id"])
+        if a["last_run_at"]:
+            break
+        time.sleep(1)
+    assert a["last_ok"] and a["last_message"] == "1 of 1 guest OK", a
+    scheduled = call("GET", f"/api/recipe-runs?connection_id={cid}&vmid=101&limit=1")[0]
+    assert scheduled["automation_id"] == auto["id"] and scheduled["trigger"] == "manual", scheduled
+    assert "scheduled-token" not in call("GET", f"/api/recipe-runs/{scheduled['id']}")["log"]
+    step("recipes: a scheduled recipe automation keeps its secret encrypted and runs on its guests")
+
+    # The hub's SSH key has its own purpose string: rotating the recovery key keeps it working.
+    rotate = {"password": PASSWORD}
+    call("POST", "/api/auth/recovery-key/rotate", {**rotate, "code": fresh_code(secret)})
+    assert call("POST", f"/api/command-access/{cid}/test")["ok"]
+    call("POST", f"/api/command-access/{cid}/forget-host-key")
+    assert call("GET", f"/api/command-access/{cid}")["host_key_fingerprint"] is None
+    assert call("POST", f"/api/command-access/{cid}/test")["host_key_fingerprint"] == t["host_key_fingerprint"]
+    actions = [e["action"] for e in call("GET", "/api/audit")["entries"]]
+    assert {"recipe.create", "recipe.start", "recipe.run", "recipe.failed", "recipe.cancel", "proxmox.command_access"} <= set(actions)
+    step("recipes: SSH key survives key rotation, host key can be re-pinned, everything is audited")
 
 
 if __name__ == "__main__":

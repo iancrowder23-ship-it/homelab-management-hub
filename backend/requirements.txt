@@ -13,3 +13,4 @@ websockets==14.1
 tzdata==2026.6
 PyYAML==6.0.2
 webauthn==3.0.1
+asyncssh==2.21.1

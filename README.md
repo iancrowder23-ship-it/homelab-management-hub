@@ -309,8 +309,13 @@ from the Tunnels tab) to get an alert when a tunnel drops.
 - **Status board** (`/board`): full-screen up/down tiles for a wall tablet. The hub is also an
   installable app on phones (Add to Home Screen), and each user can hide services and reorder
   groups for themselves (**Customize my view**).
-- **Automations** (admin): call a URL when a monitor goes down or recovers, or back up a
-  Proxmox guest every night. Every run is audited.
+- **Recipes** (admin): run a list of commands on a container or VM from its page, with live
+  output: update it, install Docker, join Tailscale. Ten starter recipes, variables (secrets from
+  the vault), snapshot first with roll back, run on every guest with a Proxmox tag, or on a
+  schedule. Containers need a one-time paste on the Proxmox host (a helper plus the hub's own
+  SSH key, locked to that helper); VMs use the QEMU guest agent.
+- **Automations** (admin): call a URL when a monitor goes down or recovers, back up a Proxmox
+  guest every night, or run a recipe on a schedule. Every run is audited.
 - **Widgets**: built-in integrations for Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr,
   Overseerr/Jellyseerr, Jellyfin, Emby, Plex, Tautulli, Immich, SABnzbd, Pi-hole v6, AdGuard
   Home, Nginx Proxy Manager, Portainer, Home Assistant, Speedtest Tracker, qBittorrent,
