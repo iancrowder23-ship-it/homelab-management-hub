@@ -1,19 +1,21 @@
 import { useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { RefreshCw, Server, SquareTerminal, X } from "lucide-react";
+import { Plus, RefreshCw, Server, SquareTerminal, X } from "lucide-react";
 import { api, guestPath, isAdmin, type PveConnectionResources, type PveResource } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
 import { Dot, Meter, errMsg, usePoll } from "../components/common";
 import { GuestActions } from "../components/GuestPanel";
 import { BackupsView, StorageView, TasksView } from "../components/ProxmoxViews";
+import { NodesView } from "../components/ProxmoxHealth";
+import { NewContainerDialog } from "../components/Provision";
 import { EmptyState, ErrorState, PageSkeleton, useContextMenu } from "../ui";
 import { useGuestMenu } from "../components/HubContextMenu";
 import { usePageTitle } from "../lib/title";
 
 type Filter = "all" | "running" | "stopped" | "lxc" | "qemu";
-type View = "guests" | "storage" | "backups" | "tasks";
-const VIEWS: Record<View, string> = { guests: "Guests", storage: "Storage", backups: "Backups", tasks: "Tasks" };
+type View = "guests" | "nodes" | "storage" | "backups" | "tasks";
+const VIEWS: Record<View, string> = { guests: "Guests", nodes: "Nodes", storage: "Storage", backups: "Backups", tasks: "Tasks" };
 
 function NodeCard({ conn, node }: { conn: PveConnectionResources; node: PveResource }) {
   const { user } = useAuth();
@@ -47,6 +49,7 @@ export default function ProxmoxPage() {
   const [data, setData] = useState<PveConnectionResources[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [creating, setCreating] = useState(false);
   // View, filter text and a single-guest focus (from search) live in the URL, through the router.
   const [params, setParams] = useSearchParams();
   const view: View = (params.get("view") as View) in VIEWS ? (params.get("view") as View) : "guests";
@@ -148,8 +151,23 @@ export default function ProxmoxPage() {
             </button>
           </>
         )}
+        {isAdmin(user) && (
+          <button className="desktop-only" onClick={() => setCreating(true)}>
+            <Plus /> New container
+          </button>
+        )}
       </div>
 
+      {creating && (
+        <NewContainerDialog
+          data={data}
+          onClose={() => {
+            setCreating(false);
+            load();
+          }}
+        />
+      )}
+      {view === "nodes" && <NodesView data={data} />}
       {view === "storage" && <StorageView data={data} />}
       {view === "backups" && <BackupsView data={data} />}
       {view === "tasks" && <TasksView data={data} />}

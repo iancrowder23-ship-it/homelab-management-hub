@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { LayoutGrid, Plus } from "lucide-react";
+import { Container, LayoutGrid, Plus } from "lucide-react";
 import { api, canEdit, isAdmin, servicePath, type ProxmoxLink, type Service, type ServiceGrafana } from "../lib/api";
 import { formatBytes, formatDuration, pct, formatNumber } from "../lib/format";
 import { useAuth } from "../auth";
@@ -11,6 +11,8 @@ import Snapshots from "../components/Snapshots";
 import { GuestActions } from "../components/GuestPanel";
 import { GuestBackups } from "../components/ProxmoxViews";
 import { GuestRecipes } from "../components/Recipes";
+import { GuestNotes } from "../components/GuestMeta";
+import { DeployStackDialog } from "../components/Provision";
 import { GrafanaFrame } from "../components/Grafana";
 import { Dialog, ErrorState, PageSkeleton } from "../ui";
 import { usePageTitle } from "../lib/title";
@@ -72,6 +74,7 @@ export default function GuestPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   // ⌘K "Run a recipe on …" opens the guest with ?recipe=1.
   const [params] = useSearchParams();
 
@@ -113,6 +116,11 @@ export default function GuestPage() {
           </span>
         )}
         <div className="grow" />
+        {isAdmin(user) && detail && (
+          <button className="desktop-only" onClick={() => setDeploying(true)}>
+            <Container /> Deploy compose stack
+          </button>
+        )}
         {svc ? (
           <Link className="btn" to={servicePath(svc.slug)}>
             <LayoutGrid /> {svc.name}
@@ -123,6 +131,7 @@ export default function GuestPage() {
           </button>
         ) : null}
       </div>
+      {deploying && <DeployStackDialog link={link} guestName={name} onClose={() => setDeploying(false)} />}
       {error && <ErrorState error={error} onRetry={load} title={detail ? "Couldn't refresh this guest" : "Couldn't read this guest"} />}
       {!detail && !error && <PageSkeleton panels={2} />}
       {/* Nothing below works if the guest can't be read at all. */}
@@ -178,9 +187,9 @@ export default function GuestPage() {
                     </span>
                   ))}
                 </dl>
-                {detail.config.description && <div className="faint fs-md mt-10 pre-wrap">{String(detail.config.description)}</div>}
               </div>
             )}
+            <GuestNotes link={link} config={detail.config} editor={canEdit(user)} onSaved={load} />
           </div>
           <div>
             {isAdmin(user) && <GuestRecipes target={{ ...link, name }} autoOpen={params.has("recipe")} />}

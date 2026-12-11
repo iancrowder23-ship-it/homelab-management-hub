@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pencil, Plus, Server, Terminal } from "lucide-react";
 import { api, type PveConnection } from "../../lib/api";
 import { errMsg } from "../../components/common";
-import { Dialog, useConfirm, ErrorState, Skeleton, EmptyState } from "../../ui";
+import { Dialog, useConfirm, ErrorState, Skeleton, EmptyState, useToast } from "../../ui";
 import { useApi } from "../../lib/hooks";
 import { CommandAccessDialog } from "../../components/CommandAccess";
 
@@ -129,67 +129,134 @@ export default function ProxmoxSettings() {
   const [modal, setModal] = useState<{ conn?: PveConnection } | null>(null);
   const [access, setAccess] = useState<PveConnection | null>(null);
   return (
+    <div className="stack">
+      <div className="glass panel">
+        <div className="panel-head">
+          <h3>Proxmox connections</h3>
+          <div className="grow" />
+          <button onClick={() => setModal({})}>
+            <Plus /> Add
+          </button>
+        </div>
+        {error && <ErrorState inline error={error} onRetry={load} />}
+        {!conns && !error && <Skeleton lines={2} />}
+        {conns?.length === 0 && (
+          <EmptyState
+            icon={<Server />}
+            title="No connections yet"
+            action={
+              <button className="primary" onClick={() => setModal({})}>
+                <Plus /> Add a connection
+              </button>
+            }
+          >
+            Add your Proxmox host to see containers and VMs, power them and open consoles.
+          </EmptyState>
+        )}
+        <table className="list">
+          <tbody>
+            {(conns ?? []).map((c) => (
+              <tr key={c.id}>
+                <td className="strong">{c.name}</td>
+                <td className="subtle">{c.base_url}</td>
+                <td className="subtle">{c.auth_mode === "token" ? c.token_id : c.username}</td>
+                <td className="text-right nowrap">
+                  <button className={c.ssh_enabled ? "ghost" : ""} onClick={() => setAccess(c)}>
+                    <Terminal /> {c.ssh_enabled ? "Command access on" : "Set up command access"}
+                  </button>
+                  <button className="ghost icon" aria-label={`Edit ${c.name}`} data-tip="Edit" onClick={() => setModal({ conn: c })}>
+                    <Pencil />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {access && (
+          <CommandAccessDialog
+            conn={access}
+            onClose={() => {
+              setAccess(null);
+              load();
+            }}
+          />
+        )}
+        {modal && (
+          <ConnectionEditor
+            conn={modal.conn}
+            onClose={() => setModal(null)}
+            onSaved={() => {
+              setModal(null);
+              load();
+            }}
+          />
+        )}
+      </div>
+      <HealthSettingsPanel />
+    </div>
+  );
+}
+
+interface HealthSettings {
+  backup_stale_days: number;
+  pool_warn_percent: number;
+  notify: boolean;
+}
+
+/** When backups count as too old, when pools count as too full, and whether to send alerts. */
+function HealthSettingsPanel() {
+  const toast = useToast();
+  const { data } = useApi<HealthSettings>("/proxmox/health-settings");
+  const [f, setF] = useState<HealthSettings | null>(null);
+  const v = f ?? data;
+  if (!v) return null;
+  const save = async () => {
+    try {
+      setF(await api.put<HealthSettings>("/proxmox/health-settings", v));
+      toast.success("Saved");
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  return (
     <div className="glass panel">
-      <div className="panel-head">
-        <h3>Proxmox connections</h3>
-        <div className="grow" />
-        <button onClick={() => setModal({})}>
-          <Plus /> Add
+      <h3 className="mb-8">Health checks</h3>
+      <div className="subtle fs-ui mb-10">
+        Every 15 minutes the hub looks at backups, disks and ZFS pools on each connection, and every 12 hours at container image updates. It
+        only reads; nothing on the host is changed.
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          Backup is too old after (days)
+          <input
+            type="number"
+            min={1}
+            max={365}
+            value={v.backup_stale_days}
+            onChange={(e) => setF({ ...v, backup_stale_days: Number(e.target.value) })}
+          />
+        </label>
+        <label className="field">
+          Warn when a ZFS pool is fuller than (%)
+          <input
+            type="number"
+            min={50}
+            max={99}
+            value={v.pool_warn_percent}
+            onChange={(e) => setF({ ...v, pool_warn_percent: Number(e.target.value) })}
+          />
+        </label>
+        <label className="check full">
+          <input type="checkbox" checked={v.notify} onChange={(e) => setF({ ...v, notify: e.target.checked })} /> Send a
+          &ldquo;Health&rdquo; notification when something new needs a look (failed backup, disk problem, pool filling up, new image or
+          warranty ending)
+        </label>
+      </div>
+      <div className="row end mt-12">
+        <button className="primary" disabled={!f} onClick={save}>
+          Save
         </button>
       </div>
-      {error && <ErrorState inline error={error} onRetry={load} />}
-      {!conns && !error && <Skeleton lines={2} />}
-      {conns?.length === 0 && (
-        <EmptyState
-          icon={<Server />}
-          title="No connections yet"
-          action={
-            <button className="primary" onClick={() => setModal({})}>
-              <Plus /> Add a connection
-            </button>
-          }
-        >
-          Add your Proxmox host to see containers and VMs, power them and open consoles.
-        </EmptyState>
-      )}
-      <table className="list">
-        <tbody>
-          {(conns ?? []).map((c) => (
-            <tr key={c.id}>
-              <td className="strong">{c.name}</td>
-              <td className="subtle">{c.base_url}</td>
-              <td className="subtle">{c.auth_mode === "token" ? c.token_id : c.username}</td>
-              <td className="text-right nowrap">
-                <button className={c.ssh_enabled ? "ghost" : ""} onClick={() => setAccess(c)}>
-                  <Terminal /> {c.ssh_enabled ? "Command access on" : "Set up command access"}
-                </button>
-                <button className="ghost icon" aria-label={`Edit ${c.name}`} data-tip="Edit" onClick={() => setModal({ conn: c })}>
-                  <Pencil />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {access && (
-        <CommandAccessDialog
-          conn={access}
-          onClose={() => {
-            setAccess(null);
-            load();
-          }}
-        />
-      )}
-      {modal && (
-        <ConnectionEditor
-          conn={modal.conn}
-          onClose={() => setModal(null)}
-          onSaved={() => {
-            setModal(null);
-            load();
-          }}
-        />
-      )}
     </div>
   );
 }
