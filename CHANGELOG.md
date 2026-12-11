@@ -26,6 +26,17 @@ commit SHA. See the README's **Updating** section for how to upgrade a running h
 ### Upgrading
 - Migration 0008 runs on start. Services that already had an icon keep it as a hand-picked logo.
 
+## 2026-12-11 — Deeper dark mode
+
+### Changed
+- Dark mode has a deeper, more grown-up look: near-black wallpapers with only a faint glow
+  (Aurora, Sonoma, Ocean and Graphite all have new dark versions), darker and calmer glass panels,
+  quieter borders and fills, softer white text and slightly muted green/amber/red status colours.
+- In dark mode the current page in the sidebar and the selected search (Cmd/Ctrl K) result are tinted with your
+  accent colour instead of a solid block of it, and dialogs dim the page more.
+- The browser and installed-app (PWA) theme colour is now near-black to match.
+- Light mode, custom wallpaper images and your accent colour are unchanged. No upgrade steps.
+
 ## 2026-12-11 — Final polish and cleanup (roadmap Phase 6)
 
 ### Added

@@ -1216,6 +1216,10 @@ inside Settings and Network) show a 404 page instead of redirecting.
 + a light inner top edge + soft shadow, over a gradient wallpaper. Every value is a CSS
 variable that `ThemeProvider` sets from the appearance settings, which is what makes the
 look customisable from the UI without rebuilding. System font stack starts with SF Pro.
+Dark mode is a deep, near-black palette: the dark wallpaper presets are almost-black gradients
+with faint, desaturated glows, glass is a neutral `17, 18, 22` with quiet hairlines and lower
+saturation (130%), and the current page (sidebar, search palette) is tinted with the accent rather than
+filled with it. Status colours are slightly muted in dark mode. Light mode is unchanged.
 
 **Services page editing** uses `@dnd-kit` with one `DndContext` for both cards and groups:
 each group is a `SortableContext` with a droppable zone (so empty groups accept drops),
