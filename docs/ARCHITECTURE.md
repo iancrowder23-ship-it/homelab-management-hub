@@ -569,7 +569,7 @@ Code: [`routers/docs.py`](../backend/app/routers/docs.py),
 [`components/DocsPanel.tsx`](../frontend/src/components/DocsPanel.tsx).
 
 Markdown pages per service (runbooks). The editor is a side-by-side textarea + live
-preview, `⌘S`/`Ctrl+S` saves. The first page is pre-filled with a runbook template
+preview, `Cmd+S`/`Ctrl+S` saves (`E` starts editing). The first page is pre-filled with a runbook template
 (access, restart, update, backups, known issues). Rendering uses `react-markdown` +
 `remark-gfm` (tables, task lists); raw HTML is **not** rendered, so a doc can't inject
 scripts. Docs are searchable (title and content).
@@ -861,7 +861,11 @@ Creating, changing and deleting automations are security events. **Run now** exi
 ## 13. Proxmox integration
 
 Code: [`app/proxmox.py`](../backend/app/proxmox.py),
-[`routers/proxmox.py`](../backend/app/routers/proxmox.py),
+[`routers/proxmox/`](../backend/app/routers/proxmox/__init__.py) (one router per area:
+`connections.py`, `inventory.py` (resources, guest details, addresses, tasks), `actions.py`
+(power and snapshots), `backups.py` (storage and vzdump), `consoles.py` (text and noVNC), with
+shared helpers in `common.py`; `__init__.py` joins them under `/proxmox`, connections first so
+`/connections/{id}/test` is never read as a guest path),
 [`pages/ProxmoxPage.tsx`](../frontend/src/pages/ProxmoxPage.tsx),
 [`components/GuestPanel.tsx`](../frontend/src/components/GuestPanel.tsx),
 [`pages/ConsolePage.tsx`](../frontend/src/pages/ConsolePage.tsx).
@@ -1099,33 +1103,46 @@ React 18 + TypeScript, built by Vite into static files; plain CSS, no UI framewo
 
 ```
 src/
-  main.tsx          router + AuthProvider
-  App.tsx           unauthenticated → AuthScreen; otherwise ThemeProvider + Shell + routes
-  auth.tsx          AuthProvider: GET /auth/status, re-checks on any 401 ("hub:unauthorized" event);
-                    prefs + savePrefs (optimistic PUT /me/preferences)
-  theme.tsx         ThemeProvider: loads appearance, sets CSS variables, light/dark; Wallpaper
-  lib/api.ts        fetch wrapper (same-origin cookies, CSRF header, error messages) + all types
+  main.tsx          router, ToastProvider, ConfirmProvider, AuthProvider, TooltipLayer
+  App.tsx           unauthenticated → AuthScreen; otherwise ThemeProvider + Shell + routes (404 for anything unknown)
+  auth.tsx          AuthProvider: GET /auth/status, re-checks on any 401 ("hub:unauthorized" event) and
+                    then flags `expired` so the sign-in screen says so; prefs + savePrefs (optimistic PUT /me/preferences)
+  theme.tsx         ThemeProvider: loads appearance, sets CSS variables, light/dark, data-surfaces; Wallpaper
+  ui/               the component kit (below): Dialog, ConfirmDialog + useConfirm, Toast + useToast, Tabs,
+                    Menu, Tooltip + IconButton + TooltipLayer, Kbd, Skeleton/PageSkeleton, EmptyState,
+                    ErrorState, TimeAgo/DateTime
+  lib/api.ts        fetch wrapper (same-origin cookies, CSRF header, error messages, online/offline
+                    events, checkConnection) + all types
+  lib/hooks.ts      useApi (GET + data/error/loading/reload, optional polling), usePoll (interval while
+                    visible, returns error + retry), useNow (shared 15 s clock), errMsg
+  lib/shortcuts.ts  useShortcut (one window listener, mod+key, single keys, `g s` sequences) + SHORTCUTS list
+  lib/platform.ts   IS_APPLE, keyLabels(): the only place the Mac key symbols are spelled out
+  lib/title.ts      usePageTitle, setHubTitle, setDownCount (title count + favicon badge)
+  lib/media.ts      useMedia(query)
   lib/services.tsx  ServicesProvider: one shared, polled GET /dashboard for the Services page,
-                    pinned sidebar items, breadcrumbs and search; worst-status helpers
-  lib/format.ts     bytes, durations, percentages, "time ago"
+                    pinned sidebar items, breadcrumbs and search; worst-status helpers; last error
+  lib/format.ts     bytes, durations, percentages, locale numbers and dates, "time ago"
   lib/grafana.tsx   GrafanaProvider (is Grafana connected, where panels load from), embed URLs,
                     {{ip}}-style service values
-  components/       Shell (sidebar, pinned services, phone tab bar, ⌘K), QuickSearch, ServiceCard
+  components/       Shell (sidebar, pinned services, phone tab bar, shortcuts), ShortcutHelp (the `?` sheet),
+                    ConnectionBanner, QuickSearch, ServiceCard
                     (card, list row, pin and ↗ buttons, maintenance badge, degraded status),
                     ServiceForm (the service settings form), ServiceEditor (add/edit dialog,
                     blank or from a template), MonitorHistory, GroupEditor, Bookmarks (section and editor),
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
                     ProxmoxViews (storage, backups, tasks), Snapshots, HubMaintenance (banner,
                     settings panel), DocsPanel, VaultPanel, Grafana (GrafanaFrame, dashboard
-                    and panel pickers, variables editor), common (Modal, ConfirmDialog, Breadcrumbs, …)
+                    and panel pickers, variables editor), common (ServiceIcon, Dot, Markdown, Meter, Breadcrumbs)
   components/site/  service site tabs: OverviewTab, MonitorsTab, MetricsTab, InfrastructureTab,
                     ActivityTab, SettingsTab, MaintenanceDialog
   pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage,
-                    GuestPage, ConsolePage, MetricsPage, SettingsPage (the section list)
-  pages/settings/   one file per Settings section: Appearance, Account, Users, Proxmox,
-                    Integrations, Notifications, Import & export, Backup, Audit
-  lib/searchActions.ts  the ⌘K palette's actions
-  styles.css        theme variables, glass surfaces, layout
+                    GuestPage, ConsolePage, MetricsPage, NetworkPage, StatusBoard, DocLinkPage,
+                    NotFound, SettingsPage (the section list)
+  pages/settings/   one file per Settings section: Appearance, Account, Users, Proxmox, Integrations,
+                    Notifications, Automations, Import & export, Backup, Audit
+  lib/searchActions.ts  the search palette's actions
+  styles.css        design tokens, theme variables, glass surfaces, layout, utilities, kit and device rules
+e2e/visual.spec.ts  Playwright visual checks (see §16)
 ```
 
 | Route | Page |
@@ -1148,12 +1165,12 @@ strings are kept). Notifications link to `/services/<slug>` or `/status`.
 the user's **Pinned** services with their status dots, then Settings. Pages below the top
 level show breadcrumbs (`Services › Media › Sonarr › Docs`; guest pages and consoles go
 back through the linked service, or through Proxmox and the guest page). While a hub-wide
-maintenance window is on, a banner shows at the top of every page. In-app dialogs (`Modal`, `ConfirmDialog`) replace `prompt()` and
-`confirm()` on the Services page; Escape only closes the topmost dialog.
+maintenance window is on, a banner shows at the top of every page. Unknown addresses (also
+inside Settings and Network) show a 404 page instead of redirecting.
 
 | Settings route | |
 |---|---|
-| `/settings/{appearance,account,users,proxmox,integrations,notifications,backup,audit}` | Settings, with a list of sections on the left like macOS System Settings (all but appearance and account are admin-only) |
+| `/settings/{appearance,account,users,proxmox,integrations,notifications,automations,import-export,backup,audit}` | Settings, with a list of sections on the left like macOS System Settings (a strip across the top below 1100 px; all but appearance and account need an editor or admin) |
 
 **Look and feel.** The "liquid glass" style is one `.glass` class:
 `rgba(var(--glass-rgb), var(--glass-opacity))` background + `backdrop-filter: blur(var(--glass-blur)) saturate(180%)`
@@ -1168,6 +1185,69 @@ are sortable too (ids `group-<id>`, dragged by their handle); a custom collision
 lets groups collide only with groups and cards only with cards and zones. Every drop is
 saved with `PUT /layout`. Fresh data from polling doesn't rebuild the layout mid-drag.
 Pointer, touch (press and hold) and keyboard sensors are enabled.
+
+**Frontend kit** ([`src/ui/`](../frontend/src/ui/index.ts), Phase 6). Every screen uses the
+same few components instead of browser popups or one-off markup:
+
+| Component | Use |
+|---|---|
+| `Dialog` | Modal over a dimmed page; Escape or a click outside closes only the topmost one, Tab is trapped inside, focus returns to the opener. |
+| `ConfirmDialog`, `useConfirm()` | `if (!(await confirm({ title, message, confirmLabel })))` replaces `window.confirm()`. |
+| `useToast()` | `toast.success("Saved")`, `toast.error(e)` at the bottom of the screen, instead of `alert()` or silent failures. |
+| `Tabs` | Segmented tabs; route tabs (`to`) are links with `aria-current`, others a `tablist`. Arrow keys, Home, End. |
+| `Menu` | A button that opens a list of actions (the service page's ⋯ menu). |
+| `Tooltip`, `IconButton`, `TooltipLayer` | One delegated tooltip layer: anything with `data-tip` gets a glass tooltip on hover and keyboard focus; `.truncate` (and card and row titles) show their full text only when cut off. `IconButton` always has an `aria-label`. |
+| `Kbd` | `<Kbd combo="mod+k" />` shows the Mac symbols on Apple devices and `Ctrl K` elsewhere. |
+| `Skeleton`, `PageSkeleton`, `EmptyState`, `ErrorState` | Loading placeholders, "nothing here yet, here's what to do", and "couldn't load: reason + Try again". Every page has all three. |
+| `TimeAgo`, `DateTime` | Live "5m ago" labels (one shared 15 s clock) with the full local date in the tooltip; dates follow the browser locale. |
+
+ESLint enforces it: `no-alert` and `no-restricted-globals` ban `alert`/`confirm`/`prompt`, a
+`no-restricted-syntax` rule bans the Mac key symbols outside `lib/platform.ts`, and a few
+jsx-a11y rules require names on controls. Inline `style={{…}}` is only used for computed
+values (meter widths, chart heights, drag transforms, the accent swatches); everything else is
+a class built on the design tokens.
+
+**Design tokens** live at the top of `styles.css`: a spacing scale (`--space-4` … `--space-32`,
+used by utilities such as `.mt-12` and `.gap-6`), a type scale (`--fs-2xs` … `--fs-3xl`, `.fs-sm`
+etc.), icon sizes (`--icon-*`), radii (`--radius-xs` … `--radius-pill`) and the touch target
+(`--tap`, 44 px).
+
+**Keyboard shortcuts** go through `useShortcut()` ([`lib/shortcuts.ts`](../frontend/src/lib/shortcuts.ts)):
+`mod+k` (Cmd on Apple devices, Ctrl elsewhere) and `/` search, `?` the shortcut sheet,
+`g s`/`g t`/`g p`/`g n`/`g v` go to Services, Status, Proxmox, Network, Vault, `,` Settings, `e`
+edits (the Services layout, a service's settings, the open doc), `mod+s` saves a doc, Escape
+closes. Plain keys are ignored while typing; the newest registration wins, so a dialog beats
+the page. The platform comes from `navigator.userAgentData.platform`, then `navigator.platform`
+(iPadOS counts as Apple).
+
+**Tab title and favicon.** Pages call `usePageTitle("Docs", "Sonarr")` → `Docs · Sonarr · Homelab Hub`
+(the hub name from Appearance). The Shell polls `/monitors` every 30 s; while enabled monitors
+are down the title starts with `(2)` and the favicon gets a red badge (drawn on a canvas).
+
+**Connection banner and expired sessions.** `lib/api.ts` raises `hub:offline` when a fetch
+fails or nginx answers 502–504, and `hub:online` on the next good answer. `ConnectionBanner`
+then retries `/api/health` with a growing delay (3 s up to 30 s) and a Retry now button. A 401
+re-checks the session; if it had ended, the sign-in screen says so, and because the address
+never changes while signed out, signing in again lands on the same page.
+
+**Device and platform awareness** (all in `styles.css`):
+- Phone (< 760 px): tab bar, single-column forms, tables scroll inside themselves. Tablet
+  (760–1100 px): the sidebar collapses to icons (names move into tooltips) and Settings sections
+  become a strip. Laptop and wide: full sidebar. Safe-area insets pad the shell, tab bar,
+  dialogs and toasts. The Playwright checks fail if anything scrolls sideways.
+- Touch (`pointer: coarse`): 44 px tap targets, nothing hover-only (card actions, edit tools and
+  drag handles always visible), drag-and-drop uses dnd-kit's touch sensor (press and hold).
+- `prefers-reduced-motion` turns animations off; `prefers-reduced-transparency` (with
+  **Panels: Automatic**) or **Panels: Solid** in Settings › Appearance (`preferences.surfaces`,
+  per user) swaps glass for solid surfaces; `prefers-contrast: more` strengthens borders and
+  secondary text; `forced-colors` keeps status dots visible.
+- Status dots differ by shape as well as colour (down is a diamond, warning a triangle, unknown
+  a ring) and carry their status as an accessible name. Focus rings use `:focus-visible`; a
+  skip link jumps to the content.
+- Browsers: `-webkit-backdrop-filter` everywhere for Safari; Firefox gets a smaller blur and a
+  more opaque glass; without backdrop-filter at all glass becomes nearly opaque; thin themed
+  scrollbars on Windows; the font stack falls back to Segoe UI Variable / Segoe UI, Cantarell,
+  Ubuntu and Noto.
 
 **Polling, not push.** `usePoll` runs a function on an interval only while the tab is
 visible: services (shared provider) 30 s, widgets 30 s, Proxmox page 10 s, guest panel 10 s, monitors 15 s.
@@ -1192,8 +1272,9 @@ the hub is useless offline, and a cache could show stale status.
 view on the Services page) hide services and reorder groups for one user. Edit mode still
 shows and saves the shared layout.
 
-**Type checking** runs in CI (`npm run typecheck`) but not in the Docker build
-(`vite build` only), so a type error can't block deploying a fix; CI still catches it.
+**Type checking, lint and format** run in CI (`npm run typecheck`, `npm run lint`, `npm run
+format:check`) but not in the Docker build (`vite build` only), so a type error can't block
+deploying a fix; CI still catches it. Prettier uses a 140-column line.
 
 ---
 
@@ -1204,8 +1285,21 @@ Workflow: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Runs on eve
 
 | Job | Steps |
 |---|---|
-| **Frontend typecheck** | `npm install`, `npm run typecheck` |
-| **Build, smoke test, publish images** | build both images → start the stack with **no configuration** → run [`scripts/smoke_test.py`](../scripts/smoke_test.py) → `down`/`up` and confirm secrets persisted → on `main`, push images to GHCR |
+| **Frontend typecheck, lint and format** | `npm install`, `npm run typecheck`, ESLint with no warnings allowed, `prettier --check` |
+| **Backend lint (Ruff)** | `ruff check .` with [`ruff.toml`](../ruff.toml) (pyflakes, pycodestyle, import order, bugbear, pyupgrade, simplify) over `backend/` and `scripts/` |
+| **Build, smoke test, publish images** | build both images → start the stack with **no configuration** → run [`scripts/smoke_test.py`](../scripts/smoke_test.py) → `down`/`up` and confirm secrets persisted → fresh stack seeded by [`scripts/visual_seed.py`](../scripts/visual_seed.py) → Playwright visual checks → on `main`, push images to GHCR |
+
+**Visual checks** ([`frontend/e2e/visual.spec.ts`](../frontend/e2e/visual.spec.ts),
+[`playwright.config.ts`](../frontend/playwright.config.ts)): the seed script sets up an admin and
+demo data (services, one monitor down, docs, vault items, bookmarks) and saves the session as a
+Playwright storage state. Playwright then opens every main page (Services, a service and its
+tabs, Status, Vault, Proxmox, Network, Settings sections, the status board, a 404 and the
+sign-in screen) at phone (390 px), tablet (820 px), laptop (1280 px) and wide (1728 px), in
+light and dark, and fails on console errors, sideways scrolling, buttons without an accessible
+name, and tap targets under 40 px on touch sizes. It also checks the `?` sheet shows `Ctrl K` on
+Linux, `g t` goes to Status, and the tab title. Screenshots of every page are uploaded as the
+`visual-checks` artifact. Locally: `python scripts/visual_seed.py http://127.0.0.1:8080
+frontend/e2e/.auth/state.json`, then `cd frontend && npx playwright test` (needs a fresh stack).
 
 The smoke test walks the real first-visit flow and every major API: SPA served, setup
 required, recovery key offered, CSRF guard, admin creation, enrol-only session blocked,

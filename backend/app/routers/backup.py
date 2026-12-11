@@ -3,6 +3,7 @@ schedule that writes them to a mounted folder."""
 
 import base64
 import binascii
+import contextlib
 import os
 from datetime import UTC, datetime
 from typing import Literal
@@ -138,10 +139,8 @@ def _schedule_out(db: Session) -> dict:
         folder_error = str(exc)
     next_run = None
     if s["enabled"]:
-        try:
+        with contextlib.suppress(ScheduleError):
             next_run = next_slot(s, datetime.now(UTC))
-        except ScheduleError:
-            pass
     return {"schedule": s, "state": get_state(db), "folder_error": folder_error, "next_run": next_run,
             "files": list_files(s["directory"])}
 

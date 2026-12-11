@@ -464,32 +464,41 @@ reused and existing services and bookmarks skipped.
 **Goal:** every screen fits, every small detail is considered, and the code is tidy enough that
 the next feature is easy to add.
 
+**Shipped:** everything in this phase, in one PR. Notes: the shortcut list also has `g n`
+(Network) and `,` (Settings). The per-user glass/solid setting is **Panels** under Settings ›
+Appearance › Just for you. The tab title counts down monitors from `/api/monitors`. Inline
+styles remain only for computed values (meter widths, chart heights, drag transforms, accent
+swatches). `SettingsPage.tsx` was already split in Phase 5; `routers/proxmox.py` is now a
+package (connections, inventory, actions, backups, consoles). The Playwright checks run in the
+stack job on a freshly seeded hub, and also fail on buttons without an accessible name and on
+small tap targets.
+
 ### Device and platform awareness
 
-- **Shortcut hints per OS:** a `<Kbd>` component and a `useShortcut` hook detect the platform
+- [x] **Shortcut hints per OS:** a `<Kbd>` component and a `useShortcut` hook detect the platform
   (`navigator.userAgentData.platform`, falling back to `navigator.platform`). They show `⌘K` on
   macOS and iPadOS and `Ctrl K` on Windows and Linux, everywhere. Today they're hard-coded to ⌘.
-- **Shortcut help:** `?` opens a sheet listing every shortcut, for example:
+- [x] **Shortcut help:** `?` opens a sheet listing every shortcut, for example:
   - `⌘K`/`Ctrl K` search
   - `g s` Services, `g t` Status, `g p` Proxmox, `g v` Vault
   - `e` edit
   - `⌘S`/`Ctrl S` save a doc
   - `Esc` close
-- **Touch devices** (`@media (pointer: coarse)`):
+- [x] **Touch devices** (`@media (pointer: coarse)`):
   - nothing is hover-only; edit and drag handles are always visible while editing
   - tap targets are at least 44 px
   - drag-and-drop works with touch sensors
-- **Phones and tablets:**
+- [x] **Phones and tablets:**
   - phone (below 760 px), tablet (760–1100 px), laptop and wide layouts are each checked
   - the sidebar collapses to icons on tablets
   - safe-area insets are respected
   - nothing scrolls sideways
-- **System preferences:**
+- [x] **System preferences:**
   - `prefers-color-scheme` (already used by "auto")
   - `prefers-reduced-motion` turns animations off
   - `prefers-reduced-transparency` (and a setting) swaps glass for solid surfaces
   - `prefers-contrast: more` strengthens borders and text
-- **Browser differences:**
+- [x] **Browser differences:**
   - Safari's `-webkit-backdrop-filter`
   - Firefox: glass still looks right where backdrop-filter is slow
   - scrollbar styling on Windows
@@ -497,46 +506,46 @@ the next feature is easy to add.
 
 ### Consistency
 
-- **One small component kit**, used everywhere:
+- [x] **One small component kit**, used everywhere:
   - `Dialog`, `ConfirmDialog` (replaces every `confirm()`)
   - `Toast` (replaces `alert()` and silent failures)
   - `Tabs`, `Menu`, `Tooltip`, `Kbd`
   - `Skeleton` (loading), `EmptyState`, `ErrorState`
-- **Design tokens:** a spacing scale, type scale, icon sizes and radii as CSS variables.
+- [x] **Design tokens:** a spacing scale, type scale, icon sizes and radii as CSS variables.
   Inline `style={{…}}` is replaced by classes.
-- **Every screen** has a loading skeleton, an empty state that says what to do next, and an error
+- [x] **Every screen** has a loading skeleton, an empty state that says what to do next, and an error
   state with a retry.
-- **Titles and status:**
+- [x] **Titles and status:**
   - the page `<title>` names the page, e.g. `Sonarr · Homelab Hub`
   - the favicon shows a red badge and the title a count when monitors are down
-- **Live details:** "time ago" labels update on their own; numbers and dates follow the browser
+- [x] **Live details:** "time ago" labels update on their own; numbers and dates follow the browser
   locale; long names truncate with a tooltip.
-- **Connection banner:** if the API stops answering, a thin banner says so and retries. An
+- [x] **Connection banner:** if the API stops answering, a thin banner says so and retries. An
   expired session goes to sign-in and returns you to where you were.
-- **Accessibility:**
+- [x] **Accessibility:**
   - visible focus rings and full keyboard navigation
   - labels on icon-only buttons
   - colour is never the only signal (status dots get shapes or text for colour-blind users)
   - contrast checked on every wallpaper
-- **A 404 page** instead of silently redirecting home.
+- [x] **A 404 page** instead of silently redirecting home.
 
 ### Code cleanup
 
-- Split large files: `SettingsPage.tsx` (one file per section), `routers/proxmox.py` (inventory,
+- [x] Split large files: `SettingsPage.tsx` (one file per section), `routers/proxmox.py` (inventory,
   actions, consoles, backups).
-- Shared frontend hooks for data loading (`useApi`, `usePoll` with error state), so pages stop
+- [x] Shared frontend hooks for data loading (`useApi`, `usePoll` with error state), so pages stop
   repeating the same `useState` + `useEffect`.
-- **Lint and format in CI:** ESLint + Prettier for the frontend, Ruff for the backend.
-- **Visual checks in CI:** Playwright opens the main pages at phone, tablet and desktop sizes in
+- [x] **Lint and format in CI:** ESLint + Prettier for the frontend, Ruff for the backend.
+- [x] **Visual checks in CI:** Playwright opens the main pages at phone, tablet and desktop sizes in
   light and dark, and fails on console errors or sideways scrolling. Screenshots are kept as CI
   artifacts.
-- Docs pass: README screenshots, ARCHITECTURE brought fully up to date, CHANGELOG entries for
+- [x] Docs pass: README screenshots, ARCHITECTURE brought fully up to date, CHANGELOG entries for
   every phase.
 
 **Done when:**
-- no `prompt()`, `confirm()`, `alert()` or hard-coded `⌘` are left in the frontend
-- the Playwright checks pass on all sizes and both themes
-- lint is green in CI
+- [x] no `prompt()`, `confirm()`, `alert()` or hard-coded `⌘` are left in the frontend
+- [x] the Playwright checks pass on all sizes and both themes
+- [x] lint is green in CI
 
 ---
 

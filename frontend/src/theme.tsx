@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type Appearance } from "./lib/api";
+import { useAuth } from "./auth";
+import { setHubTitle } from "./lib/title";
 
 export const WALLPAPERS = ["aurora", "sonoma", "ocean", "graphite"];
 
@@ -54,8 +56,14 @@ export function ThemeProvider({ children, enabled }: { children: ReactNode; enab
     root.style.setProperty("--accent", appearance.accent);
     root.style.setProperty("--glass-blur", `${appearance.glass_blur}px`);
     root.style.setProperty("--glass-opacity", String(appearance.glass_opacity));
-    document.title = appearance.title;
+    setHubTitle(appearance.title);
   }, [appearance, systemDark]);
+
+  // Per-user: glass or solid panels ("auto" follows prefers-reduced-transparency in CSS).
+  const { prefs } = useAuth();
+  useEffect(() => {
+    document.documentElement.dataset.surfaces = prefs.surfaces ?? "auto";
+  }, [prefs.surfaces]);
 
   const preview = useCallback((a: Partial<Appearance>) => setAppearance((cur) => ({ ...cur, ...a })), []);
 

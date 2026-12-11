@@ -6,7 +6,7 @@ export function formatBytes(n: number, perSec = false): string {
     n /= 1024;
     i++;
   }
-  return `${n.toFixed(n >= 100 || i === 0 ? 0 : 1)} ${units[i]}${perSec ? "/s" : ""}`;
+  return `${formatNumber(n, n >= 100 || i === 0 ? 0 : 1)} ${units[i]}${perSec ? "/s" : ""}`;
 }
 
 export function formatDuration(seconds: number): string {
@@ -28,9 +28,9 @@ export function formatValue(value: unknown, fmt: string): string {
     case "bytes_per_sec":
       return formatBytes(value, true);
     case "percent":
-      return `${value.toFixed(value < 10 ? 1 : 0)}%`;
+      return `${formatNumber(value, value < 10 ? 1 : 0)}%`;
     case "ratio": // 0..1
-      return `${(value * 100).toFixed(value < 1 ? 1 : 0)}%`;
+      return `${formatNumber(value * 100, value < 1 ? 1 : 0)}%`;
     case "duration_s":
       return formatDuration(value);
     default:
@@ -38,9 +38,30 @@ export function formatValue(value: unknown, fmt: string): string {
   }
 }
 
-export function timeAgo(iso: string | null | undefined): string {
+/** A number in the browser's locale, with exactly `digits` decimals. */
+export function formatNumber(n: number, digits = 0): string {
+  return n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** A date (and time) in the browser's locale. */
+export function formatDateTime(iso: string | number | Date, dateOnly = false): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return dateOnly ? d.toLocaleDateString() : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** "5m ago" ("in 3d" for future times). Pass `now` from useNow() so labels keep moving. */
+export function timeAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "never";
-  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  const raw = Math.round((now - new Date(iso).getTime()) / 1000);
+  if (raw < -5) {
+    const f = -raw;
+    if (f < 3600) return `in ${Math.max(1, Math.round(f / 60))}m`;
+    if (f < 86400) return `in ${Math.round(f / 3600)}h`;
+    return `in ${Math.round(f / 86400)}d`;
+  }
+  const s = Math.max(0, raw);
+  if (s < 10) return "just now";
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;

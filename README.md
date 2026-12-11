@@ -15,6 +15,15 @@ tailnet only**.
 | Frontend | React 18 + Vite + TypeScript, dnd-kit, xterm.js, noVNC, plain CSS (glass UI) |
 | Runtime  | Docker Compose: `db` (Postgres), `api` (uvicorn), `web` (nginx + SPA)  |
 
+![Services page, dark](docs/screenshots/services-dark.webp)
+
+| A service's docs | Status | Tablet | Phone |
+|---|---|---|---|
+| ![Service docs, light](docs/screenshots/service-light.webp) | ![Status page, dark](docs/screenshots/status-dark.webp) | ![A service on a tablet](docs/screenshots/tablet-dark.webp) | ![Services on a phone](docs/screenshots/phone-light.webp) |
+
+CI regenerates screenshots of every page at phone, tablet, laptop and wide sizes in both themes
+(the `visual-checks` artifact of each run).
+
 ---
 
 ## Quick start (Proxmox LXC)
@@ -251,7 +260,7 @@ notification channels that subscribe to *Grafana alerts*.
   by text, tag, group or status ("Needs attention"), switch between grid and list, sort by
   name or status, and collapse groups; star a service to pin it in your sidebar. Click
   **Edit** to add services, groups and header widgets, drag cards between groups and drag
-  groups to reorder them. `⌘K` / `Ctrl+K` / `/` opens quick search (services, docs, vault
+  groups to reorder them. `Cmd+K` (Mac) / `Ctrl+K` / `/` opens quick search (services, docs, vault
   item names, Proxmox guests, pages) and **actions**: type `restart plex`, `stop nas`,
   `console plex`, `run <monitor>`, `maintenance sonarr` or `copy wifi` (editors; consoles are
   for admins). Shut down, reboot and force stop ask for a second Enter. **Bookmarks** (links
@@ -261,7 +270,7 @@ notification channels that subscribe to *Grafana alerts*.
   widgets, monitors and bookmarks. It can also export the hub back out in Homepage's format,
   without secrets.
 - **Service sites** (`/services/<slug>`): overview with widgets, monitors and the linked Proxmox
-  guest; **Docs** (markdown runbooks, `⌘S` to save); **Vault** (passwords, TOTP codes, secure
+  guest; **Docs** (markdown runbooks, `Cmd+S`/`Ctrl+S` to save); **Vault** (passwords, TOTP codes, secure
   notes; editors and admins only, reveals are audited).
 - **Vault page** (editors and admins): every credential across services in one list, filtered
   by text, type and service, plus **shared** items that belong to no service (Wi-Fi, router,
@@ -344,11 +353,18 @@ pip install pyotp && python scripts/smoke_test.py    # end-to-end check, same as
 
 # frontend with hot reload (proxies /api to a backend on :8000)
 cd frontend && npm install && npm run dev
-npm run typecheck
+npm run typecheck && npm run lint && npm run format:check
+ruff check .                                          # backend lint, from the repo root
+
+# visual checks: a fresh stack, seeded, then Playwright at four sizes in light and dark
+python scripts/visual_seed.py http://127.0.0.1:8080 frontend/e2e/.auth/state.json
+cd frontend && npx playwright install chromium && npx playwright test
 ```
 
-CI (`.github/workflows/ci.yml`) builds both images, starts the stack with no configuration,
-runs the smoke test, and on `main` publishes the images to GitHub Container Registry.
+CI (`.github/workflows/ci.yml`) lints both halves, builds both images, starts the stack with no
+configuration, runs the smoke test and the Playwright visual checks (screenshots of every page
+at every size are kept as an artifact), and on `main` publishes the images to GitHub Container
+Registry.
 
 API docs: `http://<hub>/api/docs`.
 
@@ -376,14 +392,17 @@ backend/
     proxmox.py         Proxmox API client
     monitoring.py      health checks + scheduler
     widgets/           registry (definitions) + engine (fetch & extract)
-    routers/           auth, users, services, docs, vault, widgets, monitors, proxmox,
-                       notifications, backup, settings
+    routers/           auth, users, services, docs, vault, widgets, monitors, proxmox/ (one
+                       file per area), notifications, backup, settings, network, automations
   alembic/             migrations
 frontend/
   src/
-    pages/             ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage, ConsolePage, Settings, AuthScreen
+    pages/             ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage, NetworkPage, ConsolePage, Settings, AuthScreen
     components/        cards, editors, vault, docs, widgets, quick search, shell
-    styles.css         theme variables + glass styles
+    ui/                the component kit: Dialog, Toast, Tabs, Menu, Tooltip, Kbd, Skeleton, Empty/Error states
+    lib/               API client, hooks (useApi, usePoll), shortcuts, page titles
+    styles.css         design tokens, theme variables, glass styles
+  e2e/                 Playwright visual checks
 ```
 
 ## Roadmap

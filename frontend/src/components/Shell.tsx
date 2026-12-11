@@ -1,41 +1,60 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
-import { Activity, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
-import { canEdit, servicePath, type Service } from "../lib/api";
+import { NavLink, useNavigate } from "react-router-dom";
+import { Activity, Keyboard, KeyRound, LayoutGrid, LineChart, LogOut, Network, Search, Server, Settings } from "lucide-react";
+import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { useAuth } from "../auth";
 import { useTheme } from "../theme";
 import { useServices } from "../lib/services";
 import { useGrafana } from "../lib/grafana";
+import { usePoll } from "../lib/hooks";
+import { useShortcut } from "../lib/shortcuts";
+import { useMedia } from "../lib/media";
+import { setDownCount } from "../lib/title";
 import { serviceStatus } from "./ServiceCard";
 import { Dot, ServiceIcon } from "./common";
 import QuickSearch from "./QuickSearch";
 import { HubMaintenanceBanner } from "./HubMaintenance";
+import ConnectionBanner from "./ConnectionBanner";
+import ShortcutHelp from "./ShortcutHelp";
+import { IconButton, Kbd } from "../ui";
 
 export default function Shell({ children }: { children: ReactNode }) {
   const { user, logout, prefs } = useAuth();
   const { appearance } = useTheme();
   const { data } = useServices();
   const { embed } = useGrafana();
+  const nav = useNavigate();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  // Tablets get an icon-only sidebar; the names move into tooltips.
+  const compact = useMedia("(min-width: 761px) and (max-width: 1100px)");
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen((o) => !o);
-      } else if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) {
-        e.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useShortcut("mod+k", () => setSearchOpen((o) => !o), { allowInInputs: true });
+  useShortcut("/", () => setSearchOpen(true));
+  useShortcut("?", () => setHelpOpen((o) => !o));
+  useShortcut("g s", () => nav("/services"));
+  useShortcut("g t", () => nav("/status"));
+  useShortcut("g p", () => nav("/proxmox"));
+  useShortcut("g n", () => nav("/network"));
+  useShortcut("g v", () => nav("/vault"), { enabled: canEdit(user) });
+  useShortcut(",", () => nav("/settings"));
+
+  // Down monitors: a count in the tab title and a red badge on the favicon.
+  usePoll(async () => {
+    const monitors = await api.get<Monitor[]>("/monitors");
+    setDownCount(monitors.filter((m) => m.enabled && m.status === "down").length);
+  }, 30000);
+  useEffect(() => () => setDownCount(0), []);
 
   const link = (to: string, icon: ReactNode, label: string) => (
-    <NavLink to={to} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+    <NavLink
+      to={to}
+      className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+      aria-label={compact ? label : undefined}
+      data-tip={compact ? label : undefined}
+    >
       {icon}
-      {label}
+      <span className="label">{label}</span>
     </NavLink>
   );
 
@@ -45,31 +64,47 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar glass">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <aside className="sidebar glass" aria-label="Main">
         <div className="brand">
           <img src="/favicon.svg" alt="" />
-          {appearance.title}
+          <span className="label truncate">{appearance.title}</span>
         </div>
-        <button className="ghost" style={{ justifyContent: "flex-start", marginBottom: 6 }} onClick={() => setSearchOpen(true)}>
-          <Search /> Search <span className="kbd" style={{ marginLeft: "auto" }}>⌘K</span>
+        <button
+          className="ghost search-btn"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Search"
+          data-tip={compact ? "Search" : undefined}
+        >
+          <Search /> <span className="label">Search</span> <Kbd combo="mod+k" className="label push" />
         </button>
-        {link("/services", <LayoutGrid />, "Services")}
-        {link("/status", <Activity />, "Status")}
-        {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
-        {link("/proxmox", <Server />, "Proxmox")}
-        {link("/network", <Network />, "Network")}
-        {embed.connected && link("/metrics", <LineChart />, "Metrics")}
+        <nav className="nav-list" aria-label="Sections">
+          {link("/services", <LayoutGrid />, "Services")}
+          {link("/status", <Activity />, "Status")}
+          {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
+          {link("/proxmox", <Server />, "Proxmox")}
+          {link("/network", <Network />, "Network")}
+          {embed.connected && link("/metrics", <LineChart />, "Metrics")}
+        </nav>
 
         {pinned.length > 0 && (
           <>
-            <div className="section-label">Pinned</div>
+            <div className="section-label label">Pinned</div>
             <div className="pinned">
               {pinned.map((s) => {
                 const st = serviceStatus(s);
                 return (
-                  <NavLink key={s.id} to={servicePath(s.slug)} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
+                  <NavLink
+                    key={s.id}
+                    to={servicePath(s.slug)}
+                    className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+                    aria-label={compact ? s.name : undefined}
+                    data-tip={compact ? s.name : undefined}
+                  >
                     <ServiceIcon icon={s.icon} name={s.name} />
-                    <span className="name">{s.name}</span>
+                    <span className="name label">{s.name}</span>
                     {st && <Dot status={st.status} title={st.title} />}
                   </NavLink>
                 );
@@ -81,21 +116,38 @@ export default function Shell({ children }: { children: ReactNode }) {
         <div className="spacer" />
         {link("/settings", <Settings />, "Settings")}
         <div className="me">
-          <span style={{ flex: 1 }}>{user?.display_name || user?.username} · {user?.role}</span>
-          <button className="ghost icon" title="Sign out" onClick={logout}><LogOut /></button>
+          <span className="label grow truncate">
+            {user?.display_name || user?.username} · {user?.role}
+          </span>
+          <IconButton label="Keyboard shortcuts" icon={<Keyboard />} className="ghost desktop-only" onClick={() => setHelpOpen(true)} />
+          <IconButton label="Sign out" icon={<LogOut />} onClick={logout} />
         </div>
       </aside>
 
-      <main className="main"><HubMaintenanceBanner />{children}</main>
+      <main className="main" id="main" tabIndex={-1}>
+        <ConnectionBanner />
+        <HubMaintenanceBanner />
+        {children}
+      </main>
 
       {/* Phone: only status + quick links. Full control stays desktop-first. */}
-      <nav className="tabbar glass">
-        <NavLink to="/services" className={({ isActive }) => (isActive ? "active" : "")}><LayoutGrid size={20} />Services</NavLink>
-        <NavLink to="/status" className={({ isActive }) => (isActive ? "active" : "")}><Activity size={20} />Status</NavLink>
-        <a href="#" onClick={(e) => { e.preventDefault(); setSearchOpen(true); }}><Search size={20} />Search</a>
+      <nav className="tabbar glass" aria-label="Main">
+        <NavLink to="/services" className={({ isActive }) => (isActive ? "active" : "")}>
+          <LayoutGrid size={20} />
+          Services
+        </NavLink>
+        <NavLink to="/status" className={({ isActive }) => (isActive ? "active" : "")}>
+          <Activity size={20} />
+          Status
+        </NavLink>
+        <button type="button" onClick={() => setSearchOpen(true)}>
+          <Search size={20} />
+          Search
+        </button>
       </nav>
 
       {searchOpen && <QuickSearch onClose={() => setSearchOpen(false)} />}
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }

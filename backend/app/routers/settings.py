@@ -12,10 +12,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
-from ..maintenance import clear_window, hub_window, set_window
-
 from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
+from ..maintenance import clear_window, hub_window, set_window
 from ..models import AppSetting, AuditLog, Bookmark, Doc, Service, User, VaultItem
 
 router = APIRouter(tags=["settings"])

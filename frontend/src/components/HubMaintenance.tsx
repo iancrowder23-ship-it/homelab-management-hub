@@ -10,7 +10,11 @@ const CHANGED = "hub:maintenance";
 /** The hub-wide maintenance window, polled once a minute and refreshed when it's changed here. */
 export function useHubMaintenance(): HubMaintenance | null {
   const [m, setM] = useState<HubMaintenance | null>(null);
-  const load = () => api.get<{ maintenance: HubMaintenance | null }>("/maintenance").then((r) => setM(r.maintenance)).catch(() => {});
+  const load = () =>
+    api
+      .get<{ maintenance: HubMaintenance | null }>("/maintenance")
+      .then((r) => setM(r.maintenance))
+      .catch(() => {});
   usePoll(load, 60000);
   useEffect(() => {
     window.addEventListener(CHANGED, load);
@@ -32,7 +36,9 @@ export function HubMaintenanceBanner() {
   return (
     <div className="hub-banner" role="status">
       <Construction size={18} />
-      <span style={{ flex: 1 }}><strong>Hub maintenance.</strong> {describe(m)}</span>
+      <span className="grow">
+        <strong>Hub maintenance.</strong> {describe(m)}
+      </span>
       {isAdmin(user) && <Link to="/settings/notifications">Change</Link>}
     </div>
   );
@@ -54,13 +60,17 @@ export function HubMaintenancePanel() {
   useEffect(() => {
     setReason(m?.reason ?? "");
     setUntil(m?.until ? localInput(new Date(m.until)) : "");
-  }, [m?.since, m?.until, m?.reason]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [m?.since, m?.until, m?.reason]);
 
   const send = async (enabled: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      await api.post("/maintenance", { enabled, reason: reason.trim() || null, until: enabled && until ? new Date(until).toISOString() : null });
+      await api.post("/maintenance", {
+        enabled,
+        reason: reason.trim() || null,
+        until: enabled && until ? new Date(until).toISOString() : null,
+      });
       window.dispatchEvent(new Event(CHANGED));
     } catch (e) {
       setError(errMsg(e));
@@ -74,26 +84,49 @@ export function HubMaintenancePanel() {
     <div className="glass panel">
       <div className="panel-head">
         <h3>Hub-wide maintenance</h3>
-        {m && <span className="pill">On since {new Date(m.since).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}{m.by ? ` · ${m.by}` : ""}</span>}
+        {m && (
+          <span className="pill">
+            On since {new Date(m.since).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+            {m.by ? ` · ${m.by}` : ""}
+          </span>
+        )}
       </div>
-      <div className="subtle" style={{ fontSize: 13, marginBottom: 10 }}>
-        Silences every monitor and Grafana alert, for example while you upgrade the Proxmox host. Monitors keep running; anything still down when the window ends alerts then. Security and Proxmox notifications are still sent.
+      <div className="subtle fs-ui mb-10">
+        Silences every monitor and Grafana alert, for example while you upgrade the Proxmox host. Monitors keep running; anything still down
+        when the window ends alerts then. Security and Proxmox notifications are still sent.
       </div>
       <div className="form-grid">
-        <label className="field">Reason<input value={reason} placeholder="Proxmox upgrade" onChange={(e) => setReason(e.target.value)} /></label>
+        <label className="field">
+          Reason
+          <input value={reason} placeholder="Proxmox upgrade" onChange={(e) => setReason(e.target.value)} />
+        </label>
         <label className="field">
           Ends (optional)
           <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
-          <span className="row" style={{ gap: 6, marginTop: 4 }}>
-            {[1, 4, 24].map((h) => <button key={h} type="button" className="ghost" onClick={() => preset(h)}>{h} h</button>)}
-            {until && <button type="button" className="ghost" onClick={() => setUntil("")}>No end</button>}
+          <span className="row gap-6 mt-4">
+            {[1, 4, 24].map((h) => (
+              <button key={h} type="button" className="ghost" onClick={() => preset(h)}>
+                {h} h
+              </button>
+            ))}
+            {until && (
+              <button type="button" className="ghost" onClick={() => setUntil("")}>
+                No end
+              </button>
+            )}
           </span>
         </label>
       </div>
       {error && <div className="error-text">{error}</div>}
-      <div className="row end" style={{ marginTop: 12 }}>
-        {m && <button disabled={busy} onClick={() => send(false)}>End now</button>}
-        <button className="primary" disabled={busy} onClick={() => send(true)}>{m ? "Update" : "Start maintenance"}</button>
+      <div className="row end mt-12">
+        {m && (
+          <button disabled={busy} onClick={() => send(false)}>
+            End now
+          </button>
+        )}
+        <button className="primary" disabled={busy} onClick={() => send(true)}>
+          {m ? "Update" : "Start maintenance"}
+        </button>
       </div>
     </div>
   );

@@ -148,6 +148,10 @@ def main() -> None:
     assert call("GET", "/api/auth/me")["preferences"]["pinned"] == [svc["id"]]
     call("PUT", "/api/me/preferences", {"services_view": "table"}, expect=422)
     call("PUT", "/api/me/preferences", {"not_a_pref": 1}, expect=422)
+    # Phase 6: glass or solid surfaces, per user.
+    assert call("PUT", "/api/me/preferences", {"surfaces": "solid"})["surfaces"] == "solid"
+    call("PUT", "/api/me/preferences", {"surfaces": "frosted"}, expect=422)
+    call("PUT", "/api/me/preferences", {"surfaces": "auto"})
     step("preferences: pinned, collapsed groups, view and sort saved per user; bad values rejected")
 
     # New app routes, and the old ones that now redirect in the app, all serve the SPA.

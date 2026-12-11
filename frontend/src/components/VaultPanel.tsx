@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Copy, Eye, EyeOff, KeyRound, Pencil, Pin, Plus, ShieldCheck, StickyNote } from "lucide-react";
 import { api, type VaultItem } from "../lib/api";
-import { Empty, Modal, errMsg } from "./common";
+import { errMsg } from "./common";
+import { Dialog, EmptyState, useConfirm, useToast } from "../ui";
 
 /** navigator.clipboard needs HTTPS; plain-HTTP tailnet access falls back to execCommand. */
 export async function copyText(text: string) {
@@ -16,23 +17,19 @@ export async function copyText(text: string) {
   ta.remove();
 }
 
-export function useFlash() {
-  const [msg, setMsg] = useState<string | null>(null);
-  useEffect(() => {
-    if (!msg) return;
-    const t = setTimeout(() => setMsg(null), 1600);
-    return () => clearTimeout(t);
-  }, [msg]);
-  return [msg, setMsg] as const;
-}
-
 export function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string) => void }) {
   const [code, setCode] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(0);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    api.get<{ code: string; remaining: number }>(`/vault/${item.id}/totp`).then((r) => { setCode(r.code); setRemaining(r.remaining); }).catch(() => setCode("error"));
+    api
+      .get<{ code: string; remaining: number }>(`/vault/${item.id}/totp`)
+      .then((r) => {
+        setCode(r.code);
+        setRemaining(r.remaining);
+      })
+      .catch(() => setCode("error"));
   }, [item.id, tick]);
 
   useEffect(() => {
@@ -46,8 +43,17 @@ export function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string
   }, [code, remaining]);
 
   return (
-    <button className="ghost" title="Copy code" onClick={async () => { if (code) { await copyText(code); onCopy("Code copied"); } }}>
-      <span style={{ fontFamily: "var(--mono)", fontSize: 17, letterSpacing: "0.12em" }}>{code ? `${code.slice(0, 3)} ${code.slice(3)}` : "…"}</span>
+    <button
+      className="ghost"
+      title="Copy code"
+      onClick={async () => {
+        if (code) {
+          await copyText(code);
+          onCopy("Code copied");
+        }
+      }}
+    >
+      <span className="totp-code">{code ? `${code.slice(0, 3)} ${code.slice(3)}` : "…"}</span>
       <span className="pill">{remaining}s</span>
     </button>
   );
@@ -55,13 +61,20 @@ export function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string
 
 /** Add or edit an item. With ``services`` (the Vault page) it also picks the service the item
  *  belongs to, or "Shared" for none. */
-export function VaultEditor({ serviceId, item, services, onClose, onSaved }: {
+export function VaultEditor({
+  serviceId,
+  item,
+  services,
+  onClose,
+  onSaved,
+}: {
   serviceId: number | null;
   item?: VaultItem;
   services?: { id: number; name: string }[];
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const confirm = useConfirm();
   const [owner, setOwner] = useState<number | null>(item ? item.service_id : serviceId);
   const [f, setF] = useState({
     type: item?.type ?? "password",
@@ -92,15 +105,20 @@ export function VaultEditor({ serviceId, item, services, onClose, onSaved }: {
   };
 
   const remove = async () => {
-    if (!item || !confirm(`Delete "${item.name}" from the vault? This cannot be undone.`)) return;
-    await api.del(`/vault/${item.id}`);
-    onSaved();
+    if (!item || !(await confirm({ title: `Delete "${item.name}"?`, message: "It is removed from the vault. This can't be undone." })))
+      return;
+    try {
+      await api.del(`/vault/${item.id}`);
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    }
   };
 
   const secretLabel = f.type === "password" ? "Password" : f.type === "totp" ? "TOTP secret or otpauth:// URI" : "Note";
 
   return (
-    <Modal title={item ? "Edit vault item" : "Add to vault"} onClose={onClose}>
+    <Dialog title={item ? "Edit vault item" : "Add to vault"} onClose={onClose}>
       <div className="stack">
         <div className="form-grid">
           <label className="field">
@@ -116,50 +134,84 @@ export function VaultEditor({ serviceId, item, services, onClose, onSaved }: {
               Belongs to
               <select value={owner ?? ""} onChange={(e) => setOwner(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">Shared (no service)</option>
-                {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
             </label>
           )}
-          <label className="field">Name<input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Admin login" autoFocus /></label>
+          <label className="field">
+            Name
+            <input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Admin login" autoFocus />
+          </label>
           {f.type !== "note" && (
             <>
-              <label className="field">Username<input value={f.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" /></label>
-              <label className="field">URL<input value={f.url} onChange={(e) => set("url", e.target.value)} /></label>
+              <label className="field">
+                Username
+                <input value={f.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" />
+              </label>
+              <label className="field">
+                URL
+                <input value={f.url} onChange={(e) => set("url", e.target.value)} />
+              </label>
             </>
           )}
           <label className="field full">
             {secretLabel}
             {f.type === "note" ? (
-              <textarea value={f.secret} onChange={(e) => set("secret", e.target.value)} placeholder={item ? "Leave blank to keep the current note" : ""} />
+              <textarea
+                value={f.secret}
+                onChange={(e) => set("secret", e.target.value)}
+                placeholder={item ? "Leave blank to keep the current note" : ""}
+              />
             ) : (
-              <input type={f.type === "password" ? "password" : "text"} value={f.secret} autoComplete="new-password"
-                onChange={(e) => set("secret", e.target.value)} placeholder={item ? "Leave blank to keep the current value" : ""} />
+              <input
+                type={f.type === "password" ? "password" : "text"}
+                value={f.secret}
+                autoComplete="new-password"
+                onChange={(e) => set("secret", e.target.value)}
+                placeholder={item ? "Leave blank to keep the current value" : ""}
+              />
             )}
           </label>
           {f.type !== "note" && (
-            <label className="field full">Notes<textarea rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} /></label>
+            <label className="field full">
+              Notes
+              <textarea rows={2} value={f.notes} onChange={(e) => set("notes", e.target.value)} />
+            </label>
           )}
         </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row">
-          {item && <button className="danger" onClick={remove}>Delete</button>}
-          <div style={{ flex: 1 }} />
+          {item && (
+            <button className="danger" onClick={remove}>
+              Delete
+            </button>
+          )}
+          <div className="grow" />
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={!f.name || (!item && !f.secret)} onClick={save}>Save</button>
+          <button className="primary" disabled={!f.name || (!item && !f.secret)} onClick={save}>
+            Save
+          </button>
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
 export default function VaultPanel({ serviceId }: { serviceId: number }) {
+  const toast = useToast();
   const [items, setItems] = useState<VaultItem[] | null>(null);
   const [revealed, setRevealed] = useState<Record<number, string>>({});
   const [modal, setModal] = useState<{ item?: VaultItem } | null>(null);
-  const [flash, setFlash] = useFlash();
 
   const load = () => api.get<VaultItem[]>(`/services/${serviceId}/vault`).then(setItems);
-  useEffect(() => { load(); setRevealed({}); }, [serviceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+    setRevealed({});
+  }, [serviceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reveal = async (item: VaultItem) => {
     if (revealed[item.id] !== undefined) {
@@ -173,63 +225,110 @@ export default function VaultPanel({ serviceId }: { serviceId: number }) {
   const copySecret = async (item: VaultItem) => {
     const secret = revealed[item.id] ?? (await api.post<{ secret: string }>(`/vault/${item.id}/reveal`)).secret;
     await copyText(secret);
-    setFlash("Copied — clipboard is not cleared automatically");
+    toast.success("Copied — clipboard is not cleared automatically");
   };
 
-  const icon = (t: string) => (t === "password" ? <KeyRound size={18} /> : t === "totp" ? <ShieldCheck size={18} /> : <StickyNote size={18} />);
+  const icon = (t: string) =>
+    t === "password" ? <KeyRound size={18} /> : t === "totp" ? <ShieldCheck size={18} /> : <StickyNote size={18} />;
 
   return (
     <div className="glass panel">
       <div className="panel-head">
         <h3>Vault</h3>
-        <span className="faint" style={{ fontSize: 12 }}>Encrypted at rest · reveals are audited</span>
+        <span className="faint fs-sm">Encrypted at rest · reveals are audited</span>
         <div className="grow" />
-        <button onClick={() => setModal({})}><Plus /> Add</button>
+        <button onClick={() => setModal({})}>
+          <Plus /> Add
+        </button>
       </div>
-      {items && items.length === 0 && <Empty icon={<KeyRound />}>No secrets stored for this service.</Empty>}
+      {items && items.length === 0 && <EmptyState icon={<KeyRound />}>No secrets stored for this service.</EmptyState>}
       {items && items.length > 0 && (
         <table className="list">
           <tbody>
             {items.map((it) => (
               <tr key={it.id}>
-                <td style={{ width: 28 }} className="subtle">{icon(it.type)}</td>
+                <td className="subtle w-28">{icon(it.type)}</td>
                 <td>
-                  <div style={{ fontWeight: 600 }}>{it.name}</div>
-                  <div className="faint" style={{ fontSize: 12 }}>
-                    {it.username && <>
-                      {it.username}{" "}
-                      <a href="#" onClick={async (e) => { e.preventDefault(); await copyText(it.username!); setFlash("Username copied"); }}>copy</a>
-                    </>}
-                    {it.url && <> · <a href={it.url} target="_blank" rel="noopener noreferrer">{it.url.replace(/^https?:\/\//, "")}</a></>}
+                  <div className="strong">{it.name}</div>
+                  <div className="faint fs-sm">
+                    {it.username && (
+                      <>
+                        {it.username}{" "}
+                        <a
+                          href="#"
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            await copyText(it.username!);
+                            toast.success("Username copied");
+                          }}
+                        >
+                          copy
+                        </a>
+                      </>
+                    )}
+                    {it.url && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <a href={it.url} target="_blank" rel="noopener noreferrer">
+                          {it.url.replace(/^https?:\/\//, "")}
+                        </a>
+                      </>
+                    )}
                     {it.notes && <> · {it.notes}</>}
                   </div>
                 </td>
-                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                <td className="text-right nowrap">
                   {it.type === "totp" ? (
-                    <TotpCode item={it} onCopy={setFlash} />
+                    <TotpCode item={it} onCopy={toast.success} />
                   ) : (
                     <>
                       {revealed[it.id] !== undefined && (
-                        <code style={{ marginRight: 8, whiteSpace: "pre-wrap", textAlign: "left", display: it.type === "note" ? "block" : "inline" }}>{revealed[it.id]}</code>
+                        <code className={`secret-value ${it.type === "note" ? "block" : ""}`}>{revealed[it.id]}</code>
                       )}
-                      <button className="ghost icon" title={revealed[it.id] !== undefined ? "Hide" : "Reveal"} onClick={() => reveal(it).catch((e) => alert(errMsg(e)))}>
+                      <button
+                        className="ghost icon"
+                        aria-label={revealed[it.id] !== undefined ? "Hide" : "Reveal"}
+                        data-tip={revealed[it.id] !== undefined ? "Hide" : "Reveal"}
+                        onClick={() => reveal(it).catch(toast.error)}
+                      >
                         {revealed[it.id] !== undefined ? <EyeOff /> : <Eye />}
                       </button>
-                      <button className="ghost icon" title="Copy" onClick={() => copySecret(it).catch((e) => alert(errMsg(e)))}><Copy /></button>
+                      <button className="ghost icon" aria-label="Copy" data-tip="Copy" onClick={() => copySecret(it).catch(toast.error)}>
+                        <Copy />
+                      </button>
                     </>
                   )}
-                  <button className={`ghost icon pin ${it.pinned ? "on" : ""}`} aria-pressed={it.pinned}
-                    title={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
-                    onClick={() => api.patch(`/vault/${it.id}/pin`, { pinned: !it.pinned }).then(load).catch((e) => alert(errMsg(e)))}><Pin /></button>
-                  <button className="ghost icon" title="Edit" onClick={() => setModal({ item: it })}><Pencil /></button>
+                  <button
+                    className={`ghost icon pin ${it.pinned ? "on" : ""}`}
+                    aria-pressed={it.pinned}
+                    aria-label={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
+                    data-tip={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
+                    onClick={() => api.patch(`/vault/${it.id}/pin`, { pinned: !it.pinned }).then(load).catch(toast.error)}
+                  >
+                    <Pin />
+                  </button>
+                  <button className="ghost icon" aria-label="Edit" data-tip="Edit" onClick={() => setModal({ item: it })}>
+                    <Pencil />
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      {modal && <VaultEditor serviceId={serviceId} item={modal.item} onClose={() => setModal(null)} onSaved={() => { setModal(null); setRevealed({}); load(); }} />}
-      {flash && <div className="toast glass">{flash}</div>}
+      {modal && (
+        <VaultEditor
+          serviceId={serviceId}
+          item={modal.item}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            setRevealed({});
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

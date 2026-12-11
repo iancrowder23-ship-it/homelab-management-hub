@@ -4,9 +4,11 @@ import { RefreshCw, Server, SquareTerminal, X } from "lucide-react";
 import { api, guestPath, isAdmin, type PveConnectionResources, type PveResource } from "../lib/api";
 import { formatBytes, formatDuration, pct } from "../lib/format";
 import { useAuth } from "../auth";
-import { Dot, Empty, Meter, errMsg, usePoll } from "../components/common";
+import { Dot, Meter, errMsg, usePoll } from "../components/common";
 import { GuestActions } from "../components/GuestPanel";
 import { BackupsView, StorageView, TasksView } from "../components/ProxmoxViews";
+import { EmptyState, ErrorState, PageSkeleton } from "../ui";
+import { usePageTitle } from "../lib/title";
 
 type Filter = "all" | "running" | "stopped" | "lxc" | "qemu";
 type View = "guests" | "storage" | "backups" | "tasks";
@@ -15,16 +17,20 @@ const VIEWS: Record<View, string> = { guests: "Guests", storage: "Storage", back
 function NodeCard({ conn, node }: { conn: PveConnectionResources; node: PveResource }) {
   const { user } = useAuth();
   return (
-    <div className="glass panel" style={{ padding: 16 }}>
-      <div className="row" style={{ marginBottom: 10 }}>
+    <div className="glass panel p-16">
+      <div className="row mb-10">
         <Dot status={node.status} />
-        <h3 style={{ flex: 1 }}>{node.node}</h3>
-        <span className="faint" style={{ fontSize: 12 }}>{conn.name} · up {formatDuration(node.uptime ?? 0)}</span>
+        <h3 className="grow">{node.node}</h3>
+        <span className="faint fs-sm">
+          {conn.name} · up {formatDuration(node.uptime ?? 0)}
+        </span>
         {isAdmin(user) && node.status === "online" && (
-          <Link className="btn ghost icon" title="Node shell" to={`/console/${conn.id}/${node.node}/node/0`}><SquareTerminal /></Link>
+          <Link className="btn ghost icon" aria-label="Node shell" data-tip="Node shell" to={`/console/${conn.id}/${node.node}/node/0`}>
+            <SquareTerminal />
+          </Link>
         )}
       </div>
-      <div className="stack" style={{ gap: 6 }}>
+      <div className="stack gap-6">
         <Meter value={(node.cpu ?? 0) * 100} label={`CPU ${((node.cpu ?? 0) * 100).toFixed(0)}% · ${node.maxcpu} cores`} />
         <Meter value={pct(node.mem, node.maxmem)} label={`RAM ${formatBytes(node.mem ?? 0)} / ${formatBytes(node.maxmem ?? 0)}`} />
         <Meter value={pct(node.disk, node.maxdisk)} label={`Root ${formatBytes(node.disk ?? 0)} / ${formatBytes(node.maxdisk ?? 0)}`} />
@@ -55,28 +61,50 @@ export default function ProxmoxPage() {
   const setQ = (v: string) => update({ q: v || null });
 
   const load = () =>
-    api.get<{ connections: PveConnectionResources[] }>("/proxmox/resources")
-      .then((r) => { setData(r.connections); setError(null); })
+    api
+      .get<{ connections: PveConnectionResources[] }>("/proxmox/resources")
+      .then((r) => {
+        setData(r.connections);
+        setError(null);
+      })
       .catch((e) => setError(errMsg(e)));
 
   usePoll(load, 10000);
+  usePageTitle("Proxmox");
 
-  if (error) return <div className="glass panel error-text">{error}</div>;
-  if (!data) return <div className="subtle">Loading…</div>;
+  if (error && !data) return <ErrorState error={error} onRetry={load} title="Couldn't reach the hub's Proxmox view" />;
+  if (!data) return <PageSkeleton cards={3} panels={1} />;
   if (data.length === 0) {
     return (
-      <div className="glass panel">
-        <Empty icon={<Server />}>
-          No Proxmox connection yet.{" "}
-          {isAdmin(user) ? <Link to="/settings/proxmox">Add one in Settings</Link> : "Ask an admin to add one."}
-        </Empty>
+      <div>
+        <div className="page-head">
+          <h1>Proxmox</h1>
+        </div>
+        <div className="glass panel">
+          <EmptyState
+            icon={<Server />}
+            title="No Proxmox connection yet"
+            action={
+              isAdmin(user) && (
+                <Link className="btn primary" to="/settings/proxmox">
+                  Add a connection
+                </Link>
+              )
+            }
+          >
+            {isAdmin(user)
+              ? "Connect your Proxmox VE host with an API token to see nodes and guests, power them and open consoles."
+              : "Ask an admin to connect Proxmox."}
+          </EmptyState>
+        </div>
       </div>
     );
   }
 
   const matches = (conn: PveConnectionResources, g: PveResource) =>
     (!focus || focus === `${conn.id}:${g.vmid}`) &&
-    (filter === "all" || (filter === "running" ? g.status === "running" : filter === "stopped" ? g.status !== "running" : g.type === filter)) &&
+    (filter === "all" ||
+      (filter === "running" ? g.status === "running" : filter === "stopped" ? g.status !== "running" : g.type === filter)) &&
     (!q || `${g.vmid} ${g.name} ${g.tags ?? ""}`.toLowerCase().includes(q.toLowerCase()));
 
   const allGuests = data.flatMap((c) => c.guests.filter((g) => !g.template));
@@ -86,10 +114,14 @@ export default function ProxmoxPage() {
     <div>
       <div className="page-head">
         <h1>Proxmox</h1>
-        <span className="pill">{running} / {allGuests.length} running</span>
+        <span className="pill">
+          {running} / {allGuests.length} running
+        </span>
         <div className="segmented">
           {(Object.keys(VIEWS) as View[]).map((v) => (
-            <button key={v} className={view === v ? "on" : ""} onClick={() => pickView(v)}>{VIEWS[v]}</button>
+            <button key={v} className={view === v ? "on" : ""} onClick={() => pickView(v)}>
+              {VIEWS[v]}
+            </button>
           ))}
         </div>
         <div className="grow" />
@@ -100,13 +132,17 @@ export default function ProxmoxPage() {
                 Guest {focus.split(":")[1]} <X />
               </button>
             )}
-            <input placeholder="Filter guests…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 200 }} />
+            <input className="w-200" placeholder="Filter guests…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="segmented">
               {(["all", "running", "stopped", "lxc", "qemu"] as Filter[]).map((f) => (
-                <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{f === "qemu" ? "VMs" : f === "lxc" ? "LXC" : f[0].toUpperCase() + f.slice(1)}</button>
+                <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
+                  {f === "qemu" ? "VMs" : f === "lxc" ? "LXC" : f[0].toUpperCase() + f.slice(1)}
+                </button>
               ))}
             </div>
-            <button className="icon" title="Refresh" onClick={load}><RefreshCw /></button>
+            <button className="icon" aria-label="Refresh" data-tip="Refresh" onClick={load}>
+              <RefreshCw />
+            </button>
           </>
         )}
       </div>
@@ -115,60 +151,85 @@ export default function ProxmoxPage() {
       {view === "backups" && <BackupsView data={data} />}
       {view === "tasks" && <TasksView data={data} />}
 
-      {view === "guests" && data.map((conn) => (
-        <section key={conn.id} style={{ marginBottom: 24 }}>
-          {conn.error && <div className="glass panel error-text">{conn.name}: {conn.error}</div>}
-          <div className="cards" style={{ "--cols": 3, marginBottom: 16 } as CSSProperties}>
-            {conn.nodes.map((n) => <NodeCard key={n.id} conn={conn} node={n} />)}
-          </div>
+      {view === "guests" &&
+        data.map((conn) => (
+          <section className="mb-24" key={conn.id}>
+            {conn.error && (
+              <div className="glass panel error-text">
+                {conn.name}: {conn.error}
+              </div>
+            )}
+            <div className="cards mb-16" style={{ "--cols": 3 } as CSSProperties}>
+              {conn.nodes.map((n) => (
+                <NodeCard key={n.id} conn={conn} node={n} />
+              ))}
+            </div>
 
-          <div className="glass panel" style={{ overflowX: "auto" }}>
-            <table className="list">
-              <thead>
-                <tr>
-                  <th style={{ width: 20 }} />
-                  <th>ID</th>
-                  <th>Name</th>
-                  <th>Node</th>
-                  <th style={{ width: 160 }}>CPU</th>
-                  <th style={{ width: 200 }}>Memory</th>
-                  <th style={{ width: 180 }} className="desktop-only">Disk</th>
-                  <th>Uptime</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {conn.guests.filter((g) => matches(conn, g)).map((g) => {
-                  const link = { connection_id: conn.id, node: g.node, kind: g.type as "lxc" | "qemu", vmid: g.vmid! };
-                  const on = g.status === "running";
-                  return (
-                    <tr key={g.id}>
-                      <td><Dot status={g.status} /></td>
-                      <td className="num">{g.vmid}</td>
-                      <td>
-                        <Link style={{ fontWeight: 600 }} to={guestPath(link)}>{g.name}</Link>
-                        <div className="faint" style={{ fontSize: 11.5 }}>
-                          {g.type === "lxc" ? "Container" : "VM"}{g.template ? " · template" : ""}{g.tags ? ` · ${g.tags.split(";").join(", ")}` : ""}
-                        </div>
-                      </td>
-                      <td className="subtle">{g.node}</td>
-                      <td>{on && <Meter value={(g.cpu ?? 0) * 100} label={`${((g.cpu ?? 0) * 100).toFixed(0)}%`} />}</td>
-                      <td>{on && <Meter value={pct(g.mem, g.maxmem)} label={`${formatBytes(g.mem ?? 0)} / ${formatBytes(g.maxmem ?? 0)}`} />}</td>
-                      <td className="desktop-only">
-                        {g.type === "lxc" && g.maxdisk ? <Meter value={pct(g.disk, g.maxdisk)} label={formatBytes(g.maxdisk)} /> : <span className="faint">{g.maxdisk ? formatBytes(g.maxdisk) : ""}</span>}
-                      </td>
-                      <td className="subtle">{on ? formatDuration(g.uptime ?? 0) : ""}</td>
-                      <td style={{ textAlign: "right" }}>
-                        {!g.template && <GuestActions link={link} status={g.status} name={g.name ?? String(g.vmid)} onDone={load} withBackup />}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
+            <div className="glass panel scroll-x">
+              <table className="list">
+                <thead>
+                  <tr>
+                    <th className="w-20" />
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Node</th>
+                    <th className="w-160">CPU</th>
+                    <th className="w-200">Memory</th>
+                    <th className="desktop-only w-180">Disk</th>
+                    <th>Uptime</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {conn.guests
+                    .filter((g) => matches(conn, g))
+                    .map((g) => {
+                      const link = { connection_id: conn.id, node: g.node, kind: g.type as "lxc" | "qemu", vmid: g.vmid! };
+                      const on = g.status === "running";
+                      return (
+                        <tr key={g.id}>
+                          <td>
+                            <Dot status={g.status} />
+                          </td>
+                          <td className="num">{g.vmid}</td>
+                          <td>
+                            <Link className="strong" to={guestPath(link)}>
+                              {g.name}
+                            </Link>
+                            <div className="faint fs-xs">
+                              {g.type === "lxc" ? "Container" : "VM"}
+                              {g.template ? " · template" : ""}
+                              {g.tags ? ` · ${g.tags.split(";").join(", ")}` : ""}
+                            </div>
+                          </td>
+                          <td className="subtle">{g.node}</td>
+                          <td>{on && <Meter value={(g.cpu ?? 0) * 100} label={`${((g.cpu ?? 0) * 100).toFixed(0)}%`} />}</td>
+                          <td>
+                            {on && (
+                              <Meter value={pct(g.mem, g.maxmem)} label={`${formatBytes(g.mem ?? 0)} / ${formatBytes(g.maxmem ?? 0)}`} />
+                            )}
+                          </td>
+                          <td className="desktop-only">
+                            {g.type === "lxc" && g.maxdisk ? (
+                              <Meter value={pct(g.disk, g.maxdisk)} label={formatBytes(g.maxdisk)} />
+                            ) : (
+                              <span className="faint">{g.maxdisk ? formatBytes(g.maxdisk) : ""}</span>
+                            )}
+                          </td>
+                          <td className="subtle">{on ? formatDuration(g.uptime ?? 0) : ""}</td>
+                          <td className="text-right">
+                            {!g.template && (
+                              <GuestActions link={link} status={g.status} name={g.name ?? String(g.vmid)} onDone={load} withBackup />
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ))}
     </div>
   );
 }

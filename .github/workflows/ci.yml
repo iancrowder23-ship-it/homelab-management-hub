@@ -12,17 +12,33 @@ permissions:
 
 jobs:
   typecheck:
-    name: Frontend typecheck
+    name: Frontend typecheck, lint and format
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund
-        working-directory: frontend
       - run: npm run typecheck
-        working-directory: frontend
+      - name: ESLint (no warnings allowed)
+        run: npm run lint -- --max-warnings 0
+      - name: Prettier
+        run: npm run format:check
+
+  ruff:
+    name: Backend lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check .
 
   stack:
     name: Build, smoke test, publish images
@@ -60,6 +76,40 @@ jobs:
           $COMPOSE logs init | grep "secrets already present"
           for i in $(seq 1 40); do curl -fs http://127.0.0.1:8080/api/health && exit 0; sleep 3; done
           exit 1
+
+      # Phase 6: a fresh, seeded hub, opened by Playwright at phone, tablet, laptop and wide sizes
+      # in light and dark. Fails on console errors, sideways scrolling, unnamed buttons and small
+      # tap targets; every page is kept as a screenshot.
+      - name: Fresh stack for the visual checks
+        run: |
+          $COMPOSE down -v
+          $COMPOSE up -d
+          python scripts/visual_seed.py http://127.0.0.1:8080 frontend/e2e/.auth/state.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Visual checks (Playwright)
+        working-directory: frontend
+        env:
+          CI: "1"
+          HUB_URL: http://127.0.0.1:8080
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-checks
+          path: |
+            frontend/test-results/screenshots
+            frontend/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Logs on failure
         if: failure()

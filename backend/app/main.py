@@ -23,12 +23,14 @@ from .routers import (
     passkeys,
     proxmox,
     services,
-    settings as settings_router,
     sites,
     transfer,
     users,
     vault,
     widgets,
+)
+from .routers import (
+    settings as settings_router,
 )
 
 logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -53,9 +55,13 @@ async def csrf_guard(request: Request, call_next):
     """Browsers cannot send custom headers cross-site without a CORS preflight (which we never
     approve), so requiring one on state-changing calls blocks CSRF on top of SameSite cookies."""
     # /api/hooks/ is authenticated by a token in the URL, never by the cookie.
-    if request.method in UNSAFE and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/hooks/"):
-        if request.headers.get("x-requested-with") != "homelab-hub":
-            return JSONResponse({"detail": "missing X-Requested-With header"}, status_code=403)
+    if (
+        request.method in UNSAFE
+        and request.url.path.startswith("/api/")
+        and not request.url.path.startswith("/api/hooks/")
+        and request.headers.get("x-requested-with") != "homelab-hub"
+    ):
+        return JSONResponse({"detail": "missing X-Requested-With header"}, status_code=403)
     return await call_next(request)
 
 

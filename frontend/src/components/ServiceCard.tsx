@@ -7,6 +7,7 @@ import { useAuth } from "../auth";
 import { Dot, ServiceIcon } from "./common";
 import { StatsWidget } from "./WidgetView";
 import { useTheme } from "../theme";
+import { formatDateTime } from "../lib/format";
 
 /** "degraded, because the NAS is down" */
 export function degradedText(s: Service): string {
@@ -30,8 +31,12 @@ export function serviceStatus(s: Service): { status: string; title: string } | n
 /** Small "Maintenance" badge for cards, rows and the site header. */
 export function MaintenanceBadge({ service }: { service: Service }) {
   if (!service.maintenance) return null;
-  const until = service.maintenance.until ? ` until ${new Date(service.maintenance.until).toLocaleString()}` : "";
-  return <span className="pill maint" title={`${service.maintenance.reason ?? "Maintenance"}${until}`}><Wrench /> Maintenance</span>;
+  const until = service.maintenance.until ? ` until ${formatDateTime(service.maintenance.until)}` : "";
+  return (
+    <span className="pill maint" title={`${service.maintenance.reason ?? "Maintenance"}${until}`}>
+      <Wrench /> Maintenance
+    </span>
+  );
 }
 
 /** Star button that pins or unpins a service in the sidebar (stored per user). */
@@ -43,9 +48,17 @@ export function PinButton({ service, className = "ghost icon" }: { service: Serv
     savePrefs({ pinned: pinned ? list.filter((id) => id !== service.id) : [...list, service.id] }).catch(() => {});
   };
   return (
-    <button className={`${className} pin ${pinned ? "on" : ""}`} title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
-      aria-pressed={pinned} aria-label={pinned ? `Unpin ${service.name}` : `Pin ${service.name}`}
-      onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggle(); }}>
+    <button
+      className={`${className} pin ${pinned ? "on" : ""}`}
+      title={pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${service.name}` : `Pin ${service.name}`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggle();
+      }}
+    >
       <Star />
     </button>
   );
@@ -55,8 +68,15 @@ export function PinButton({ service, className = "ghost icon" }: { service: Serv
 export function OpenAppButton({ service }: { service: Service }) {
   if (!service.url) return null;
   return (
-    <a className="btn ghost icon open-app" href={service.url} target="_blank" rel="noopener noreferrer"
-      title={`Open ${service.url.replace(/^https?:\/\//, "")}`} aria-label={`Open ${service.name}`} onClick={(e) => e.stopPropagation()}>
+    <a
+      className="btn ghost icon open-app"
+      href={service.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Open ${service.url.replace(/^https?:\/\//, "")}`}
+      aria-label={`Open ${service.name}`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <ArrowUpRight />
     </a>
   );
@@ -71,7 +91,7 @@ interface Props {
 
 /**
  * Homepage-style card. Clicking it opens the service's site (a real link, so middle-click and
- * ⌘/Ctrl-click open a new tab); the ↗ button opens the app itself.
+ * Cmd/Ctrl-click open a new tab); the ↗ button opens the app itself.
  */
 export default function ServiceCard({ service: s, editing, onEdit, dragHandle }: Props) {
   const { appearance } = useTheme();
@@ -99,8 +119,12 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
     return (
       <div className="card glass">
         <div className="edit-tools">
-          <button className="ghost icon" onClick={onEdit} title="Edit"><Pencil /></button>
-          <button className="ghost icon drag-handle" title="Drag to move" {...dragHandle}><GripVertical /></button>
+          <button className="ghost icon" onClick={onEdit} aria-label="Edit" data-tip="Edit">
+            <Pencil />
+          </button>
+          <button className="ghost icon drag-handle" aria-label="Drag to move" data-tip="Drag to move" {...dragHandle}>
+            <GripVertical />
+          </button>
         </div>
         {body}
       </div>
@@ -109,7 +133,9 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
 
   return (
     <div className="card glass clickable">
-      <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>{body}</Link>
+      <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>
+        {body}
+      </Link>
       <div className="status-corner">
         <MaintenanceBadge service={s} />
         {latency != null && !s.maintenance && <span>{latency} ms</span>}
@@ -132,7 +158,9 @@ export function ServiceRow({ service: s }: { service: Service }) {
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name} />
       <Dot status={st?.status} title={st?.title ?? "No monitors"} />
       <ServiceIcon icon={s.icon} name={s.name} />
-      <div className="svc-row-name">{s.name} <MaintenanceBadge service={s} /></div>
+      <div className="svc-row-name">
+        {s.name} <MaintenanceBadge service={s} />
+      </div>
       <div className="svc-row-desc faint">{s.description || s.url?.replace(/^https?:\/\//, "") || ""}</div>
       <div className="svc-row-meta faint desktop-only">{s.ip}</div>
       <div className="svc-row-meta faint">{latency != null ? `${latency} ms` : ""}</div>

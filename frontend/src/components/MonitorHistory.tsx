@@ -1,21 +1,38 @@
 import { useState } from "react";
 import { api } from "../lib/api";
 import { usePoll } from "./common";
+import { formatDateTime } from "../lib/format";
 
-interface ResultRow { checked_at: string; status: string; latency_ms: number | null }
+interface ResultRow {
+  checked_at: string;
+  status: string;
+  latency_ms: number | null;
+}
 
 /** Bars for the last 40 checks: height is latency, colour is status. */
 export default function MonitorHistory({ id, refreshKey }: { id: number; refreshKey?: unknown }) {
   const [rows, setRows] = useState<ResultRow[]>([]);
-  usePoll(() => { api.get<ResultRow[]>(`/monitors/${id}/results?limit=40`).then(setRows).catch(() => {}); }, 60000, [id, refreshKey]);
+  usePoll(
+    () => {
+      api
+        .get<ResultRow[]>(`/monitors/${id}/results?limit=40`)
+        .then(setRows)
+        .catch(() => {});
+    },
+    60000,
+    [id, refreshKey],
+  );
   const max = Math.max(1, ...rows.map((r) => r.latency_ms ?? 0));
   return (
-    <div className="sparkline" style={{ width: 160 }} title="Last 40 checks">
+    <div className="sparkline w-160" title="Last 40 checks">
       {rows.map((r, i) => (
-        <span key={i} className={r.status} style={{ height: `${r.status === "up" ? Math.max(15, ((r.latency_ms ?? 0) / max) * 100) : 100}%` }}
-          title={`${new Date(r.checked_at).toLocaleString()} · ${r.status}${r.latency_ms != null ? ` · ${r.latency_ms} ms` : ""}`} />
+        <span
+          key={i}
+          className={r.status}
+          style={{ height: `${r.status === "up" ? Math.max(15, ((r.latency_ms ?? 0) / max) * 100) : 100}%` }}
+          title={`${formatDateTime(r.checked_at)} · ${r.status}${r.latency_ms != null ? ` · ${r.latency_ms} ms` : ""}`}
+        />
       ))}
     </div>
   );
 }
-

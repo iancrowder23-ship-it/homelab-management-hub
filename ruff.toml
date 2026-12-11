@@ -1,0 +1,16 @@
+# Ruff lint settings for the backend and scripts (run in CI: `ruff check .`).
+target-version = "py312"
+line-length = 160
+extend-exclude = ["alembic/versions"]
+
+[lint]
+# pyflakes, pycodestyle errors, import order, bugbear, pyupgrade and simplify.
+select = ["F", "E", "W", "I", "B", "UP", "SIM"]
+ignore = [
+  "B008",   # FastAPI's Depends(...) in argument defaults is the framework's pattern
+  "SIM108", # ternaries aren't always clearer
+]
+
+[lint.isort]
+known-first-party = ["app"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]

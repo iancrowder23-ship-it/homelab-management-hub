@@ -21,12 +21,13 @@ While a hub-wide maintenance window is on, monitor and Grafana alerts are not se
 
 from __future__ import annotations
 
+import contextlib
 import json
-import re
 import logging
+import re
 import smtplib
-import threading
 import ssl
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -324,10 +325,8 @@ def _retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> Non
 
 def _schedule_retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> None:
     def fire() -> None:
-        try:
+        with contextlib.suppress(RuntimeError):  # pool shut down during exit
             _pool.submit(_retry, channel_id, event, delivery_id, attempt)
-        except RuntimeError:  # pool shut down during exit
-            pass
 
     timer = threading.Timer(RETRY_DELAYS[attempt - 2], fire)
     timer.daemon = True
@@ -350,7 +349,5 @@ def _fan_out(event: Event) -> None:
 
 def dispatch(event: Event) -> None:
     """Queue an event for every enabled channel subscribed to its kind. Never raises."""
-    try:
+    with contextlib.suppress(RuntimeError):  # pool shut down during exit
         _pool.submit(_fan_out, event)
-    except RuntimeError:  # pool shut down during exit
-        pass

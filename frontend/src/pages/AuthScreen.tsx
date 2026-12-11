@@ -3,19 +3,27 @@ import { QRCodeSVG } from "qrcode.react";
 import { KeyRound } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../auth";
+import { usePageTitle } from "../lib/title";
 import { errMsg } from "../components/common";
 import { copyText } from "../components/VaultPanel";
 import { passkeysAvailable, getPasskey } from "../lib/webauthn";
 
 function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
+  const { expired } = useAuth();
+  usePageTitle(title);
   return (
     <div className="auth-wrap">
-      <div className="auth-card glass">
+      <main className="auth-card glass">
         <img className="logo" src="/favicon.svg" alt="" />
         <h1>{title}</h1>
-        {subtitle && <p className="subtle" style={{ marginTop: 6 }}>{subtitle}</p>}
-        <div style={{ marginTop: 18 }}>{children}</div>
-      </div>
+        {subtitle && <p className="subtle mt-6">{subtitle}</p>}
+        {expired && (
+          <div className="banner warn mt-12" role="status">
+            Your session ended. Sign in again to pick up where you left off.
+          </div>
+        )}
+        <div className="mt-18">{children}</div>
+      </main>
     </div>
   );
 }
@@ -27,7 +35,13 @@ function useSubmit(fn: () => Promise<void>) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    try { await fn(); } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
+    try {
+      await fn();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
   };
   return { error, busy, onSubmit };
 }
@@ -49,22 +63,42 @@ function RecoveryKeyStep({ onDone }: { onDone: () => void }) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    api.get<{ recovery_key: string }>("/auth/setup/recovery-key").then((r) => setKey(r.recovery_key)).catch((e) => setError(errMsg(e)));
+    api
+      .get<{ recovery_key: string }>("/auth/setup/recovery-key")
+      .then((r) => setKey(r.recovery_key))
+      .catch((e) => setError(errMsg(e)));
   }, []);
 
   return (
-    <Card title="Welcome" subtitle="Step 1 of 3 · Your hub generated its own database password and encryption keys. Save this recovery key: it is the only way to restore vault secrets if you rebuild the server.">
+    <Card
+      title="Welcome"
+      subtitle="Step 1 of 3 · Your hub generated its own database password and encryption keys. Save this recovery key: it is the only way to restore vault secrets if you rebuild the server."
+    >
       {error && <div className="error-text">{error}</div>}
       {key && (
-        <div className="stack" style={{ textAlign: "left" }}>
-          <code style={{ display: "block", padding: 12, borderRadius: 10, background: "var(--fill)", wordBreak: "break-all", fontSize: 14 }}>{key}</code>
+        <div className="stack text-left">
+          <code className="key-box fs-base">{key}</code>
           <div className="row">
-            <button type="button" onClick={async () => { await copyText(key); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
-            <button type="button" onClick={() => downloadRecoveryKey(key)}>Download .txt</button>
+            <button
+              type="button"
+              onClick={async () => {
+                await copyText(key);
+                setCopied(true);
+              }}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <button type="button" onClick={() => downloadRecoveryKey(key)}>
+              Download .txt
+            </button>
           </div>
-          <label className="check"><input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved the recovery key somewhere safe</label>
-          <button className="primary" disabled={!saved} onClick={onDone}>Continue</button>
-          <div className="faint" style={{ fontSize: 12 }}>Admins can show it again later in Settings → Account.</div>
+          <label className="check">
+            <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved the recovery key somewhere safe
+          </label>
+          <button className="primary" disabled={!saved} onClick={onDone}>
+            Continue
+          </button>
+          <div className="faint fs-sm">Admins can show it again later in Settings → Account.</div>
         </div>
       )}
     </Card>
@@ -81,21 +115,48 @@ function AdminStep() {
   const [f, setF] = useState({ username: "", display_name: "", password: "", confirm: "", setup_token: "" });
   const { error, busy, onSubmit } = useSubmit(async () => {
     if (f.password !== f.confirm) throw new Error("passwords do not match");
-    await api.post("/auth/setup", { username: f.username, display_name: f.display_name || null, password: f.password, setup_token: f.setup_token || null });
+    await api.post("/auth/setup", {
+      username: f.username,
+      display_name: f.display_name || null,
+      password: f.password,
+      setup_token: f.setup_token || null,
+    });
     await refresh();
   });
   return (
     <Card title="Create your admin account" subtitle="Step 2 of 3 · Next you will set up two-factor authentication.">
       <form className="stack" onSubmit={onSubmit}>
-        <label className="field">Username<input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoFocus autoComplete="username" /></label>
-        <label className="field">Display name<input value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} /></label>
-        <label className="field">Password (10+ characters)<input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /></label>
-        <label className="field">Confirm password<input type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" /></label>
+        <label className="field">
+          Username
+          <input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoFocus autoComplete="username" />
+        </label>
+        <label className="field">
+          Display name
+          <input value={f.display_name} onChange={(e) => setF({ ...f, display_name: e.target.value })} />
+        </label>
+        <label className="field">
+          Password (10+ characters)
+          <input
+            type="password"
+            value={f.password}
+            onChange={(e) => setF({ ...f, password: e.target.value })}
+            autoComplete="new-password"
+          />
+        </label>
+        <label className="field">
+          Confirm password
+          <input type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" />
+        </label>
         {status?.setup_token_required && (
-          <label className="field">Setup token<input value={f.setup_token} onChange={(e) => setF({ ...f, setup_token: e.target.value })} /></label>
+          <label className="field">
+            Setup token
+            <input value={f.setup_token} onChange={(e) => setF({ ...f, setup_token: e.target.value })} />
+          </label>
         )}
         {error && <div className="error-text">{error}</div>}
-        <button className="primary" disabled={busy}>Create admin</button>
+        <button className="primary" disabled={busy}>
+          Create admin
+        </button>
       </form>
     </Card>
   );
@@ -114,10 +175,18 @@ function Login() {
   return (
     <Card title="Sign in">
       <form className="stack" onSubmit={onSubmit}>
-        <label className="field">Username<input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" /></label>
-        <label className="field">Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
+        <label className="field">
+          Username
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" />
+        </label>
+        <label className="field">
+          Password
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+        </label>
         {error && <div className="error-text">{error}</div>}
-        <button className="primary" disabled={busy}>Continue</button>
+        <button className="primary" disabled={busy}>
+          Continue
+        </button>
       </form>
     </Card>
   );
@@ -125,8 +194,16 @@ function Login() {
 
 function CodeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <input className="code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus
-      value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))} placeholder="000000" />
+    <input
+      className="code-input"
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      maxLength={6}
+      autoFocus
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))}
+      placeholder="000000"
+    />
   );
 }
 
@@ -154,10 +231,18 @@ function Totp() {
       <form className="stack" onSubmit={onSubmit}>
         <CodeField value={code} onChange={setCode} />
         {error && <div className="error-text">{error}</div>}
-        <button className="primary" disabled={busy || code.length !== 6}>Verify</button>
-        {offerPasskey && <button type="button" onClick={withPasskey} disabled={busy}><KeyRound /> Use a passkey</button>}
+        <button className="primary" disabled={busy || code.length !== 6}>
+          Verify
+        </button>
+        {offerPasskey && (
+          <button type="button" onClick={withPasskey} disabled={busy}>
+            <KeyRound /> Use a passkey
+          </button>
+        )}
         {pkError && <div className="error-text">{pkError}</div>}
-        <button type="button" className="ghost" onClick={logout}>Use a different account</button>
+        <button type="button" className="ghost" onClick={logout}>
+          Use a different account
+        </button>
       </form>
     </Card>
   );
@@ -174,7 +259,10 @@ function Enroll() {
     // Only once: each call generates a new secret (StrictMode runs effects twice in dev).
     if (started.current) return;
     started.current = true;
-    api.post<{ secret: string; otpauth_uri: string }>("/auth/totp/setup").then(setSetup).catch((e) => setLoadError(errMsg(e)));
+    api
+      .post<{ secret: string; otpauth_uri: string }>("/auth/totp/setup")
+      .then(setSetup)
+      .catch((e) => setLoadError(errMsg(e)));
   }, []);
 
   const { error, busy, onSubmit } = useSubmit(async () => {
@@ -183,20 +271,29 @@ function Enroll() {
   });
 
   return (
-    <Card title="Set up two-factor" subtitle="Scan with Google Authenticator, Microsoft Authenticator or any TOTP app, then enter the code it shows.">
+    <Card
+      title="Set up two-factor"
+      subtitle="Scan with Google Authenticator, Microsoft Authenticator or any TOTP app, then enter the code it shows."
+    >
       {loadError && <div className="error-text">{loadError}</div>}
       {setup && (
         <>
-          <div className="qr"><QRCodeSVG value={setup.otpauth_uri} size={180} /></div>
-          <details style={{ marginBottom: 14 }}>
-            <summary className="subtle" style={{ cursor: "pointer" }}>Can't scan? Enter the key manually</summary>
-            <code style={{ display: "block", marginTop: 8, wordBreak: "break-all" }}>{setup.secret.match(/.{1,4}/g)?.join(" ")}</code>
+          <div className="qr">
+            <QRCodeSVG value={setup.otpauth_uri} size={180} />
+          </div>
+          <details className="mb-14">
+            <summary className="subtle pointer">Can't scan? Enter the key manually</summary>
+            <code className="block mt-8 break-all">{setup.secret.match(/.{1,4}/g)?.join(" ")}</code>
           </details>
           <form className="stack" onSubmit={onSubmit}>
             <CodeField value={code} onChange={setCode} />
             {error && <div className="error-text">{error}</div>}
-            <button className="primary" disabled={busy || code.length !== 6}>Enable and continue</button>
-            <button type="button" className="ghost" onClick={logout}>Cancel</button>
+            <button className="primary" disabled={busy || code.length !== 6}>
+              Enable and continue
+            </button>
+            <button type="button" className="ghost" onClick={logout}>
+              Cancel
+            </button>
           </form>
         </>
       )}

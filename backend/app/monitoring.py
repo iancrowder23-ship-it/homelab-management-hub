@@ -16,6 +16,7 @@ Types:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import random
 import socket
@@ -29,11 +30,11 @@ from urllib.parse import urlparse
 import httpx
 from sqlalchemy import delete, select
 
-from .config import settings
-from .db import SessionLocal
 from .automations import on_monitor_alert
 from .automations import run_due as run_due_automations
 from .backup_schedule import run_scheduled_backup_if_due
+from .config import settings
+from .db import SessionLocal
 from .grafana import GrafanaError, fill, load_conn, prom_query, service_vars
 from .maintenance import end_expired_hub_maintenance, hub_quiet
 from .models import AuditLog, Monitor, MonitorResult, Service
@@ -398,7 +399,5 @@ class MonitorRunner:
                         task.add_done_callback(self._running.discard)
             except Exception:  # noqa: BLE001 - keep the loop alive (e.g. DB restarting)
                 log.exception("monitor tick failed")
-            try:
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), settings.monitor_tick_seconds)
-            except TimeoutError:
-                pass
