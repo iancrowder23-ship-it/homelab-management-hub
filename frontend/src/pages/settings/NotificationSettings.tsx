@@ -308,51 +308,53 @@ function ChannelList({
         </button>
       </div>
       {channels.length > 0 && (
-        <table className="list">
-          <tbody>
-            {channels.map((c) => (
-              <tr key={c.id} className={c.enabled ? undefined : "dimmed"}>
-                <td className="w-20">
-                  <Dot status={c.last_error ? "down" : c.last_sent_at ? "up" : "unknown"} title={c.last_error ?? undefined} />
-                </td>
-                <td>
-                  <div className="strong">
-                    {c.name}
-                    {c.in_quiet_hours && c.quiet.enabled && (
-                      <span className="pill ml-6">
-                        <Moon size={12} /> quiet now
-                      </span>
-                    )}
-                  </div>
-                  <div className="faint fs-sm">{summary(c)}</div>
-                </td>
-                <td className="subtle fs-md">
-                  {testing[c.id] ??
-                    (c.last_error ? (
-                      <span className="error-text">{c.last_error}</span>
-                    ) : c.last_sent_at ? (
-                      <>
-                        last sent <TimeAgo iso={c.last_sent_at} />
-                      </>
-                    ) : (
-                      "never sent"
-                    ))}
-                </td>
-                <td className="text-right nowrap">
-                  <button className="ghost" onClick={() => test(c)}>
-                    <Send /> Test
-                  </button>
-                  <button className="ghost icon" title="Delivery log" aria-label={`Delivery log for ${c.name}`} onClick={() => setLog(c)}>
-                    <ScrollText />
-                  </button>
-                  <button className="ghost icon" aria-label={`Edit ${c.name}`} data-tip="Edit" onClick={() => setModal({ channel: c })}>
-                    <Pencil />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="scroll-x">
+          <table className="list">
+            <tbody>
+              {channels.map((c) => (
+                <tr key={c.id} className={c.enabled ? undefined : "dimmed"}>
+                  <td className="w-20">
+                    <Dot status={c.last_error ? "down" : c.last_sent_at ? "up" : "unknown"} title={c.last_error ?? undefined} />
+                  </td>
+                  <td>
+                    <div className="strong">
+                      {c.name}
+                      {c.in_quiet_hours && c.quiet.enabled && (
+                        <span className="pill ml-6">
+                          <Moon size={12} /> quiet now
+                        </span>
+                      )}
+                    </div>
+                    <div className="faint fs-sm">{summary(c)}</div>
+                  </td>
+                  <td className="subtle fs-md">
+                    {testing[c.id] ??
+                      (c.last_error ? (
+                        <span className="error-text">{c.last_error}</span>
+                      ) : c.last_sent_at ? (
+                        <>
+                          last sent <TimeAgo iso={c.last_sent_at} />
+                        </>
+                      ) : (
+                        "never sent"
+                      ))}
+                  </td>
+                  <td className="text-right nowrap">
+                    <button className="ghost" onClick={() => test(c)}>
+                      <Send /> Test
+                    </button>
+                    <button className="ghost icon" title="Delivery log" aria-label={`Delivery log for ${c.name}`} onClick={() => setLog(c)}>
+                      <ScrollText />
+                    </button>
+                    <button className="ghost icon" aria-label={`Edit ${c.name}`} data-tip="Edit" onClick={() => setModal({ channel: c })}>
+                      <Pencil />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {log && <DeliveryLog scope={scope} channel={log} onClose={() => setLog(null)} />}
       {modal && (
@@ -484,7 +486,8 @@ export default function NotificationSettings() {
       </div>
       <div className="faint fs-sm">
         Monitors alert after two results in a row with the new status (change it per monitor). Recoveries are sent once a monitor that
-        alerted is up again. A failed send is retried four times over about half an hour, even if the hub restarts in between.
+        alerted is up again. A failed send is retried three times (after 10 seconds, 1 minute and 5 minutes), even if the hub restarts in
+        between.
       </div>
       <HubMaintenancePanel />
       <MaintenanceWindowsPanel />

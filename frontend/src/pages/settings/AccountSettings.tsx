@@ -155,41 +155,43 @@ function SessionsSection() {
     <div className="stack section-divider">
       <h3>Signed-in devices</h3>
       {rows && rows.length > 0 && (
-        <table className="list">
-          <thead>
-            <tr>
-              <th>Device</th>
-              <th>IP</th>
-              <th>Signed in</th>
-              <th>Last active</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((s) => (
-              <tr key={s.id}>
-                <td title={s.user_agent ?? undefined}>
-                  <span className="strong">{s.device}</span>
-                  {s.current && <span className="pill ml-6">this device</span>}
-                </td>
-                <td className="subtle">{s.ip ?? "—"}</td>
-                <td className="subtle">
-                  <DateTime iso={s.created_at} />
-                </td>
-                <td className="subtle">
-                  <TimeAgo iso={s.last_seen_at} />
-                </td>
-                <td className="text-right">
-                  {!s.current && (
-                    <button className="ghost" onClick={() => signOut(s)}>
-                      Sign out
-                    </button>
-                  )}
-                </td>
+        <div className="scroll-x">
+          <table className="list">
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>IP</th>
+                <th>Signed in</th>
+                <th>Last active</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id}>
+                  <td title={s.user_agent ?? undefined}>
+                    <span className="strong">{s.device}</span>
+                    {s.current && <span className="pill ml-6">this device</span>}
+                  </td>
+                  <td className="subtle">{s.ip ?? "—"}</td>
+                  <td className="subtle">
+                    <DateTime iso={s.created_at} />
+                  </td>
+                  <td className="subtle">
+                    <TimeAgo iso={s.last_seen_at} />
+                  </td>
+                  <td className="text-right">
+                    {!s.current && (
+                      <button className="ghost" onClick={() => signOut(s)}>
+                        Sign out
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <div className="row">
         <button onClick={revokeOthers}>Sign out everywhere else</button>

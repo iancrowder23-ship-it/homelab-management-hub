@@ -562,16 +562,56 @@ Where a row only has a suggestion, check with the owner before building it.
 | 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | **Decided:** prometheus-pve-exporter, so everything stays in Prometheus | 3 |
 | 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | **Decided:** a mounted path only; the schedule can't be switched on until the folder is mounted and writable | 4 |
 | 6 | How do recipes run commands in containers? | SSH to the node / SSH into each container / a hub agent on the host / the Proxmox console | **Decided:** SSH to the node with the hub's own key, locked by `command=` to a small helper (pct exec and fixed config changes only); VMs use the QEMU guest agent | Recipes |
+| 7 | Which items from the gaps list get built? | everything / a pick | **Decided:** the six top picks; from monitoring only incident notes and notification controls (no game-server, DNS or UPS checks, no self-healing); everything under Proxmox, Services, Vault, Security and Phone; **no** LDAP / FreeIPA sign-in | 7 |
+| 8 | How does a wall display sign in without breaking "every account uses TOTP"? | a viewer account / a token URL / pairing | **Decided:** pairing. The display shows a code; an admin approves it with their password and a fresh 2FA code. The display is not an account: it gets a revocable cookie that only reads names and states | 7 |
 
 ## After the roadmap: recipes
 
 Shipped: recipes (command automations on guests), starter library, variables with vault
 secrets, snapshot first with roll back, tag targets, scheduled recipes. Ideas for later:
 
-- Run a recipe automatically when a new guest with a given tag appears.
-- Self-healing: a monitor going down runs a recipe (for example, restart a compose stack).
-- A "New container" wizard that creates the CT from a template and runs recipes in one go.
-- Deploy a compose stack from the hub and create its service page.
+- ~~Run a recipe automatically when a new guest with a given tag appears.~~ Shipped in Phase 7.
+- Self-healing: a monitor going down runs a recipe (for example, restart a compose stack). Not
+  wanted for now (decision 7).
+- ~~A "New container" wizard that creates the CT from a template and runs recipes in one go.~~
+  Shipped in Phase 7.
+- ~~Deploy a compose stack from the hub and create its service page.~~ Shipped in Phase 7.
+
+## Phase 7 — Filling the gaps
+
+From the gaps review of 2026-12-11 (decision 7). Built as one pull request.
+
+**Top picks**
+- [x] Backup coverage: which guests have a recent backup, which never had one, failed vzdump tasks, with alerts
+- [x] Disk and ZFS health, read only: SMART, wear, pool state and fill (warns above 80%)
+- [x] Updates page: container image updates (registry digests), Proxmox host packages, a pointer to the update recipe
+- [x] Recurring maintenance windows (for example Sunday 3–4 AM), whole hub or some services
+- [x] Heartbeat monitors: a check-in URL for cron jobs and backups
+- [x] Nginx Proxy Manager cross-check: proxy hosts, matching services, certificates
+
+**Monitoring**
+- [x] Incident notes: opened and closed by monitors, logged by hand, with cause and notes
+- [x] Notification controls: personal channels, per-service subscriptions, quiet hours, daily summary
+
+**Proxmox**
+- [x] New container wizard (template, size, network, sign-in, setup recipes, service page)
+- [x] Run a recipe when a new tagged guest appears
+- [x] Edit a guest's notes and tags; config history with diffs
+- [x] Node overview: versions, kernel, subscription and repository warnings
+
+**Services**
+- [x] Discover guests without a service page; port scan of one address
+- [x] Deploy a compose stack to a guest and add its service page
+- [x] Widgets: MeTube, FlareSolverr, Vaultwarden, Mailcow, Wallos, Actual Budget, AMP (MeshCentral has no stats API: use an HTTP monitor)
+- [x] Hardware records with serials and warranty reminders
+
+**Vault and security**
+- [x] Password generator; Bitwarden / Vaultwarden import; check for reused, weak and old passwords
+- [x] Signed-in devices, each can be signed out; sign-in throttling kept in the database; notification retries survive restarts
+
+**Phone**
+- [x] App notifications (Web Push) on phones and computers
+- [x] Wall display mode, paired with password + 2FA (decision 8)
 
 ## Out of scope
 

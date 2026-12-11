@@ -1,3 +1,4 @@
+/* global self, URL */
 // Service worker for app notifications (Settings → Account → "This device"). It only shows
 // pushes from the hub and opens the hub when one is tapped; it caches nothing.
 self.addEventListener("install", () => self.skipWaiting());
