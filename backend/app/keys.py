@@ -32,9 +32,10 @@ from .models import Automation, Integration, NotificationChannel, ProxmoxConnect
 log = logging.getLogger("hub.keys")
 
 def _integration_purpose(row) -> str:
-    """Cloudflare's token has its own purpose; the other integrations share "integration"."""
+    """Cloudflare's token and the hub's SSH key have their own purposes; the other integrations
+    share "integration"."""
     kind = row.get("type") if isinstance(row, dict) else row.type
-    return "cloudflare" if kind == "cloudflare" else "integration"
+    return kind if kind in ("cloudflare", "ssh") else "integration"
 
 
 def purpose_of(purpose, row) -> str:

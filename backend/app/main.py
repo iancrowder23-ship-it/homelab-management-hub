@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from . import logos
+from . import recipes as recipe_engine
 from .config import settings
 from .keys import finish_pending_rotation
 from .monitoring import MonitorRunner
@@ -26,6 +27,7 @@ from .routers import (
     notifications,
     passkeys,
     proxmox,
+    recipes,
     services,
     sites,
     transfer,
@@ -44,6 +46,7 @@ logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(leve
 async def lifespan(app: FastAPI):
     await asyncio.to_thread(finish_pending_rotation)
     await asyncio.to_thread(logos.fill_missing_on_start)
+    await asyncio.to_thread(recipe_engine.recover_on_start)
     runner = MonitorRunner()
     runner.start()
     yield
@@ -76,7 +79,7 @@ def health():
 
 
 for module in (auth, backup, users, services, sites, docs, vault, widgets, monitors, notifications, proxmox, settings_router,
-               integrations, hub_metrics, bookmarks, icons, transfer, network, passkeys, automations, backgrounds, cloudflare):
+               integrations, hub_metrics, bookmarks, icons, transfer, network, passkeys, automations, recipes, backgrounds, cloudflare):
     app.include_router(module.router, prefix="/api")
 # Grafana through the hub, at /grafana/ (not under /api).
 app.include_router(grafana_proxy.router)

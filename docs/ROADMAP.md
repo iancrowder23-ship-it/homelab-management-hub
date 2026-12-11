@@ -561,6 +561,17 @@ Where a row only has a suggestion, check with the owner before building it.
 | 3 | How are Grafana panels signed in? | through the hub (auth proxy) / direct anonymous | **Decided:** through the hub is the default; direct anonymous is a fallback and is built first | 3 |
 | 4 | Where does Proxmox data in Grafana come from? | prometheus-pve-exporter / Proxmox's built-in InfluxDB metric server | **Decided:** prometheus-pve-exporter, so everything stays in Prometheus | 3 |
 | 5 | Where do scheduled hub backups go? | a Docker volume / a mounted path (NAS) / both | **Decided:** a mounted path only; the schedule can't be switched on until the folder is mounted and writable | 4 |
+| 6 | How do recipes run commands in containers? | SSH to the node / SSH into each container / a hub agent on the host / the Proxmox console | **Decided:** SSH to the node with the hub's own key, locked by `command=` to a small helper (pct exec and fixed config changes only); VMs use the QEMU guest agent | Recipes |
+
+## After the roadmap: recipes
+
+Shipped: recipes (command automations on guests), starter library, variables with vault
+secrets, snapshot first with roll back, tag targets, scheduled recipes. Ideas for later:
+
+- Run a recipe automatically when a new guest with a given tag appears.
+- Self-healing: a monitor going down runs a recipe (for example, restart a compose stack).
+- A "New container" wizard that creates the CT from a template and runs recipes in one go.
+- Deploy a compose stack from the hub and create its service page.
 
 ## Out of scope
 

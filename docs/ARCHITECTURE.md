@@ -366,7 +366,8 @@ notification_channels ─< notification_deliveries (last 50 per channel)
 integrations       (one row per type: grafana, hub_metrics)
 grafana_alerts >── services (firing alerts from the Grafana webhook)
 bookmarks          (quick links that aren't services, grouped by category)
-automations        (monitor webhooks and scheduled guest backups)
+automations        (monitor webhooks, scheduled guest backups and scheduled recipes)
+recipes ─< recipe_runs (one row per guest per run; the newest 500 kept)
 ```
 
 | Table | Key columns | Notes |
@@ -379,12 +380,14 @@ automations        (monitor webhooks and scheduled guest backups)
 | `doc_versions` | doc_id, title, content, created_by, created_at | the text before each change; newest 50 kept per doc |
 | `doc_attachments` | doc_id, filename, content_type, size, data (bytea), created_by | 5 MB per file, 25 MB per doc; base64 in backups |
 | `passkeys` | user_id, name, credential_id (base64url, unique), public_key, sign_count, transports (JSONB), last_used_at | WebAuthn credentials; an extra second step, never a replacement for TOTP |
-| `automations` | name, kind (`guest_backup`/`monitor_webhook`), enabled, config (JSONB), schedule (JSONB), secret_config_enc, since, last_run_at, last_ok, last_message, created_by | webhook headers are in `secret_config_enc` (purpose `automation`) |
+| `automations` | name, kind (`guest_backup`/`recipe`/`monitor_webhook`), enabled, config (JSONB), schedule (JSONB), secret_config_enc, since, last_run_at, last_ok, last_message, created_by | webhook headers, or a scheduled recipe's secret variable values, are in `secret_config_enc` (purpose `automation`) |
+| `recipes` | name, description, applies_to (`any`/`lxc`/`qemu`), steps (JSONB), variables (JSONB), library_key, created_by | steps `{name, type: run/host/restart, run, action, options}`; variables `{name, label, default, secret, required, help}`; secrets never have a saved default |
+| `recipe_runs` | batch, recipe_id?, recipe_name, automation_id?, connection_id, node, kind, vmid, guest_name, trigger, status, step, step_count, message, snapshot, rolled_back, log, user_id, started_at, finished_at | output masked and capped at 2 MB; optional in backups, like monitor history |
 | `vault_items` | service_id? (NULL = shared), type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
 | `widgets` | service_id?, type, title, area (card/header), config (JSONB), secret_config_enc, position | |
 | `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message, consecutive, alert_state | latest result denormalised for fast dashboards; `consecutive`/`alert_state` drive alerting (§12) |
 | `monitor_results` | monitor_id, checked_at, status, latency_ms, message | 31-day history (for 30-day uptime), indexed on (monitor_id, checked_at) |
-| `proxmox_connections` | name, base_url, auth_mode, token_id, username, secret_enc, verify_tls | |
+| `proxmox_connections` | name, base_url, auth_mode, token_id, username, secret_enc, verify_tls, ssh_enabled, ssh_host, ssh_port, ssh_user, ssh_host_key | `ssh_*` is command access for recipes; `ssh_host_key` is pinned on first connection |
 | `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL), `maintenance` (hub-wide window), `backup_schedule`, `backup_state` |
 | `notification_channels` | name, type, config (JSONB), secret_config_enc, events (JSONB list), enabled, last_sent_at, last_error | |
 | `notification_deliveries` | channel_id, event, title, ok, attempts, error, created_at, finished_at | one row per event sent to a channel; `finished_at` NULL while retries are due; optional in backups, like monitor history |
@@ -933,9 +936,61 @@ Admins add small rules in Settings → Automations:
   storage and mode. The scheduler loop uses the same slot logic as scheduled hub backups
   (`since` is reset when the schedule changes, so enabling one doesn't fire immediately).
 
+- **Recipe:** run a recipe (below) on chosen guests and/or every guest with a Proxmox tag, on
+  the same daily/weekly slots. Variable values are in `config.variables` (plain text, or
+  `{"vault": id}`), secret ones in `secret_config_enc` (`{"variables": {...}}`, the API returns
+  only `secrets_set`). The automation records "N of M guests OK"; each guest's run is in the
+  run history.
+
 Each run updates `last_run_at`, `last_ok` and `last_message` and is audited as
 `automation.run` or `automation.failed` (with the service, so it shows on its Activity tab).
-Creating, changing and deleting automations are security events. **Run now** exists for both.
+Creating, changing and deleting automations are security events. **Run now** exists for all
+three (a recipe starts in the background).
+
+### Recipes — [`app/recipes.py`](../backend/app/recipes.py), [`app/ssh.py`](../backend/app/ssh.py)
+
+A recipe is a list of steps run on a Proxmox guest, managed in Settings → Automations →
+Recipes (admins only, since steps run as root). Starter recipes live in
+[`app/recipe_library.py`](../backend/app/recipe_library.py); "Add" copies one into the table.
+
+Steps:
+
+- `run`: a shell script inside the guest, after a prelude that exports the variables and
+  `HUB_GUEST_NAME`, `HUB_VMID`, `HUB_GUEST_KIND`, `HUB_NODE`, and defines `hub_install`
+  (apt/apk/dnf) and `hub_os`. Bash when the guest has it, else sh.
+- `host`: a fixed change to a container's config on the node: `docker-ready` (nesting, plus
+  keyctl when unprivileged, merged with the container's other features; optionally
+  `lxc.apparmor.profile: unconfined`) or `tun-device` (`/dev/net/tun`). Raw `lxc.*` lines go
+  before the first `[snapshot]` section. Skipped on VMs.
+- `restart`: shutdown (stop if that fails), start, then wait until the guest runs a command.
+
+**How commands reach a guest.** The Proxmox API has no exec for containers, so for `lxc` the
+hub connects to the node over SSH (asyncssh) with its own Ed25519 key, made on first use and
+kept in the `ssh` integrations row (purpose `ssh`, so key rotation and backups cover it). The
+key's authorized_keys line is `restrict,command="/usr/local/sbin/homelab-hub-helper"`, so sshd
+only ever runs the helper, whatever the hub sends. The helper (`ssh.HELPER`, shown with the
+install commands in Settings → Proxmox → Command access) takes `ping`, `exec <vmid>` (script on
+stdin → `pct push` + `pct exec`), `config <vmid>`, `docker-ready <vmid> [apparmor]` and
+`tun-device <vmid>`, and refuses anything else or a non-numeric id. The node's host key is
+pinned on the first successful connection (trust on first use); changing host, port or user,
+or "Forget host key", re-pins. For `qemu` guests the QEMU guest agent's `agent/exec` runs the
+script (on stdin) through the API; its output arrives when the step ends.
+
+**Runs.** `POST /recipes/{id}/run` takes targets and/or tags (resolved against
+`/cluster/resources` when it starts), variable values (`{"vault": id}` reads a vault item's
+secret) and options: snapshot first, roll back on failure, start a stopped guest. One
+`recipe_runs` row per guest, sharing a batch id; at most 4 run at once and one guest only runs
+one recipe at a time. Output is stripped of terminal escapes, secret values (typed or from the
+vault) become `••••`, and it's appended to the row about once a second; the UI polls
+`GET /recipe-runs/{id}?offset=N`. A failing step stops the run; with rollback on, the guest goes
+back to the snapshot and starts. Cancel closes the SSH session. Runs that were going when the
+API stopped are marked failed on start. Audit: `recipe.start`, `recipe.run`/`recipe.failed`
+(also sent to the "proxmox" notification category), `recipe.cancel`; recipe changes and
+`proxmox.command_access` are security events.
+
+Test stack: [`scripts/recipe-test`](../scripts/recipe-test/docker-compose.yml) (a mock Proxmox
+API whose guest agent really runs commands, and a fake node with sshd and a fake `pct`), with
+`SMOKE_RECIPES=1`.
 
 ---
 

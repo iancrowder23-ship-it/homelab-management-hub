@@ -1,0 +1,13 @@
+# A fake Proxmox node for testing recipes: sshd, a fake pct, and two container configs.
+# The hub's helper is installed by pasting the hub's setup commands (the smoke test does it
+# with `docker exec`, like an admin pasting into the node's shell).
+FROM ubuntu:24.04
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends openssh-server && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /run/sshd /etc/pve/lxc /root/.ssh && chmod 700 /root/.ssh \
+ && printf 'arch: amd64\nhostname: web\nunprivileged: 1\nfeatures: fuse=1\n\n[before-x]\nhostname: web\n' > /etc/pve/lxc/101.conf \
+ && printf 'arch: amd64\nhostname: db\n' > /etc/pve/lxc/102.conf \
+ && printf '#!/bin/sh\necho "pve-manager/8.3.0/fake (running kernel: test)"\n' > /usr/bin/pveversion && chmod 755 /usr/bin/pveversion
+COPY fake-pct /usr/sbin/pct
+RUN chmod 755 /usr/sbin/pct
+EXPOSE 22
+CMD ["/usr/sbin/sshd", "-D", "-e"]

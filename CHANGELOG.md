@@ -3,6 +3,32 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Recipes: run commands on containers
+
+### Added
+- **Recipes** (Settings › Automations › Recipes): named lists of steps the hub runs on a
+  Proxmox container or VM, with the output live on screen. Run one from a guest's page (or a
+  service's Infrastructure tab, or ⌘K: "recipe web"), on several guests at once, on every guest
+  with a Proxmox tag, or on a schedule.
+- **Ten starter recipes** to copy and edit: *New container: update + Docker*, update and
+  upgrade, Docker host, common tools, time zone, automatic security updates, add my SSH key,
+  join Tailscale, Prometheus node exporter, and clean up disk space.
+- **Container changes on the host**: turn on Docker features (nesting, keyctl, optional
+  AppArmor unconfined) or pass through /dev/net/tun, then restart the guest, all as recipe steps.
+- **Variables** asked for at run time; secrets can come from the vault and are hidden in the
+  output.
+- **Snapshot first**, with one-click or automatic roll back if a step fails, and a button to
+  delete the snapshot once you're happy.
+- **Run history** with each run's full output.
+- **Scheduled recipes** as a new automation kind, e.g. weekly updates for everything tagged
+  `debian`.
+
+### Upgrade notes
+- Recipes on containers need **command access**: in Settings › Proxmox, choose *Set up command
+  access* and paste the commands shown into the Proxmox host's shell once. They install a small
+  helper and add the hub's own SSH key, locked to that helper (it can't open a shell). VMs need
+  only the QEMU guest agent. Database migration 0010 runs automatically.
+
 ## 2026-12-11 — Readability and your own look
 
 ### Added

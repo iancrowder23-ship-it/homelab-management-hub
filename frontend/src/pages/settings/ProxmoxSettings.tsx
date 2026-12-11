@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Pencil, Plus, Server } from "lucide-react";
+import { Pencil, Plus, Server, Terminal } from "lucide-react";
 import { api, type PveConnection } from "../../lib/api";
 import { errMsg } from "../../components/common";
 import { Dialog, useConfirm, ErrorState, Skeleton, EmptyState } from "../../ui";
 import { useApi } from "../../lib/hooks";
+import { CommandAccessDialog } from "../../components/CommandAccess";
 
 function ConnectionEditor({ conn, onClose, onSaved }: { conn?: PveConnection; onClose: () => void; onSaved: () => void }) {
   const confirm = useConfirm();
@@ -126,6 +127,7 @@ function ConnectionEditor({ conn, onClose, onSaved }: { conn?: PveConnection; on
 export default function ProxmoxSettings() {
   const { data: conns, error, reload: load } = useApi<PveConnection[]>("/proxmox/connections");
   const [modal, setModal] = useState<{ conn?: PveConnection } | null>(null);
+  const [access, setAccess] = useState<PveConnection | null>(null);
   return (
     <div className="glass panel">
       <div className="panel-head">
@@ -157,7 +159,10 @@ export default function ProxmoxSettings() {
               <td className="strong">{c.name}</td>
               <td className="subtle">{c.base_url}</td>
               <td className="subtle">{c.auth_mode === "token" ? c.token_id : c.username}</td>
-              <td className="text-right">
+              <td className="text-right nowrap">
+                <button className={c.ssh_enabled ? "ghost" : ""} onClick={() => setAccess(c)}>
+                  <Terminal /> {c.ssh_enabled ? "Command access on" : "Set up command access"}
+                </button>
                 <button className="ghost icon" aria-label={`Edit ${c.name}`} data-tip="Edit" onClick={() => setModal({ conn: c })}>
                   <Pencil />
                 </button>
@@ -166,6 +171,15 @@ export default function ProxmoxSettings() {
           ))}
         </tbody>
       </table>
+      {access && (
+        <CommandAccessDialog
+          conn={access}
+          onClose={() => {
+            setAccess(null);
+            load();
+          }}
+        />
+      )}
       {modal && (
         <ConnectionEditor
           conn={modal.conn}

@@ -1,10 +1,12 @@
 import { Link } from "react-router-dom";
 import { Copy, Server } from "lucide-react";
-import { servicePath, type Service } from "../../lib/api";
+import { isAdmin, servicePath, type Service } from "../../lib/api";
+import { useAuth } from "../../auth";
 import GuestPanel from "../GuestPanel";
 import Containers from "../Containers";
 import Snapshots from "../Snapshots";
 import { GuestBackups } from "../ProxmoxViews";
+import { GuestRecipes } from "../Recipes";
 import { copyText } from "../VaultPanel";
 import { EmptyState, useToast } from "../../ui";
 
@@ -24,6 +26,7 @@ const KIND_LABEL = { runs_on: "Runs on", depends_on: "Depends on" } as const;
 /** The linked Proxmox guest, its backups, how to reach the service, and its dependencies. */
 export default function InfrastructureTab({ service, editor }: { service: Service; editor: boolean }) {
   const toast = useToast();
+  const { user } = useAuth();
   const copied = () => toast.success("Copied");
   const hasConnection =
     service.host || service.ip || service.mac || (service.ports?.length ?? 0) > 0 || (service.commands?.length ?? 0) > 0;
@@ -36,6 +39,7 @@ export default function InfrastructureTab({ service, editor }: { service: Servic
         {service.proxmox ? (
           <>
             <GuestPanel link={service.proxmox} />
+            {isAdmin(user) && <GuestRecipes target={{ ...service.proxmox, name: service.name }} />}
             <Snapshots link={service.proxmox} />
             <GuestBackups link={service.proxmox} />
           </>

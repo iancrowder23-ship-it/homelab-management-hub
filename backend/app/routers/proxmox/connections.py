@@ -34,6 +34,7 @@ def connection_out(c: ProxmoxConnection) -> dict:
         "token_id": c.token_id,
         "username": c.username,
         "verify_tls": c.verify_tls,
+        "ssh_enabled": c.ssh_enabled,
     }
 
 

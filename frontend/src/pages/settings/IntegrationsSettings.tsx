@@ -1,36 +1,13 @@
 import { useEffect, useState } from "react";
-import { Copy, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api, type GrafanaSettings } from "../../lib/api";
 import { useGrafana } from "../../lib/grafana";
 import { errMsg } from "../../components/common";
 import { ConfirmDialog } from "../../ui";
 import CloudflarePanel from "./CloudflarePanel";
+import { CodeBlock } from "../../components/CodeBlock";
 
 type Check = { ok: boolean; message: string };
-
-function CodeBlock({ children }: { children: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="code-block">
-      <pre>
-        <code>{children}</code>
-      </pre>
-      <button
-        type="button"
-        className="ghost icon"
-        aria-label="Copy"
-        title="Copy"
-        onClick={() => {
-          navigator.clipboard?.writeText(children);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
-        }}
-      >
-        {copied ? "✓" : <Copy />}
-      </button>
-    </div>
-  );
-}
 
 function grafanaIni(mode: "proxy" | "direct", hub: string): string {
   if (mode === "proxy") {

@@ -32,7 +32,7 @@ from .db import Base
 from .keys import ENCRYPTED_COLUMNS, purpose_of
 
 FORMAT, VERSION = "homelab-hub-backup", 1
-HISTORY_TABLES = {"monitor_results", "notification_deliveries"}  # rebuilt quickly; optional
+HISTORY_TABLES = {"monitor_results", "notification_deliveries", "recipe_runs"}  # rebuilt quickly; optional
 
 
 class BackupError(Exception):

@@ -436,6 +436,8 @@ export interface PveConnection {
   token_id: string | null;
   username: string | null;
   verify_tls: boolean;
+  /** Command access (SSH) for recipes is on. */
+  ssh_enabled: boolean;
 }
 
 export interface Appearance {
@@ -819,16 +821,111 @@ export interface Schedule {
 export interface Automation {
   id: number;
   name: string;
-  kind: "guest_backup" | "monitor_webhook";
+  kind: "guest_backup" | "recipe" | "monitor_webhook";
   enabled: boolean;
   config: Record<string, unknown>;
   schedule: Schedule | Record<string, never>;
   headers_set: string[];
+  /** Recipe automations: the secret variables that have a stored value. */
+  secrets_set: string[];
   last_run_at: string | null;
   last_ok: boolean | null;
   last_message: string | null;
   next_run_at: string | null;
   created_at: string;
+}
+
+export type RecipeStepType = "run" | "host" | "restart";
+export type HostAction = "docker-ready" | "tun-device";
+
+export interface RecipeStep {
+  name: string;
+  type: RecipeStepType;
+  run?: string;
+  action?: HostAction | null;
+  options?: { apparmor?: boolean };
+}
+
+export interface RecipeVariable {
+  name: string;
+  label: string;
+  default: string;
+  secret: boolean;
+  required: boolean;
+  help: string;
+}
+
+export interface Recipe {
+  id: number;
+  name: string;
+  description: string;
+  applies_to: "any" | "lxc" | "qemu";
+  steps: RecipeStep[];
+  variables: RecipeVariable[];
+  library_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LibraryRecipe extends Omit<Recipe, "id" | "library_key" | "created_at" | "updated_at"> {
+  key: string;
+  added: boolean;
+}
+
+export type RunStatus = "queued" | "running" | "ok" | "failed" | "cancelled";
+
+export interface RecipeRun {
+  id: number;
+  batch: string;
+  recipe_id: number | null;
+  recipe_name: string;
+  automation_id: number | null;
+  connection_id: number;
+  node: string;
+  kind: "lxc" | "qemu";
+  vmid: number;
+  guest_name: string;
+  trigger: string;
+  status: RunStatus;
+  step: number;
+  step_count: number;
+  message: string;
+  snapshot: string | null;
+  rolled_back: boolean;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  user: string | null;
+}
+
+export interface RecipeRunDetail extends RecipeRun {
+  log: string;
+  log_offset: number;
+  log_size: number;
+}
+
+/** A guest picked for a run: the same shape the API takes. */
+export interface RunTarget {
+  connection_id: number;
+  node: string;
+  kind: "lxc" | "qemu";
+  vmid: number;
+  name?: string;
+}
+
+/** GET /command-access/{conn}: how the hub reaches a node to run recipes. */
+export interface CommandAccess {
+  connection_id: number;
+  enabled: boolean;
+  host: string | null;
+  default_host: string | null;
+  port: number;
+  user: string;
+  host_key_fingerprint: string | null;
+  public_key: string;
+  install_script: string;
+  uninstall_script: string;
+  helper_version: number;
 }
 
 /** POST /icons/detect: the logo the hub would pick for a service. */
