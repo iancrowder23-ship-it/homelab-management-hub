@@ -52,6 +52,10 @@ services:
     volumes:
       # Read-write so an admin can rotate the vault (recovery) key from Settings.
       - secrets:/secrets
+      # Scheduled hub backups (Settings → Backup) are written to a folder you mount here, such
+      # as a NAS share mounted on the host. Uncomment and change the left side; the folder must
+      # be writable by user id 10001 (for example: sudo chown 10001 /mnt/nas/hub-backups).
+      # - /mnt/nas/hub-backups:/backups
     # Lets the non-root API send ICMP echo for ping monitors. Kept to gids 0-65535 so it also
     # works in an unprivileged Proxmox LXC, which only maps that range.
     sysctls:

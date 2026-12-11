@@ -3,6 +3,55 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Finishing what's started (roadmap Phase 4)
+
+### Added
+- **Vault page** (`/vault`, editors and admins): every credential across services in one
+  list, filtered by text, type and service, with reveal, copy and edit. **Shared** items
+  belong to no service (Wi-Fi, router, ISP, domain registrar); add them here, or move an
+  item between services. The list still never contains secrets and every reveal or copy is
+  audited.
+- **Proxmox guest page** (`/proxmox/<connection>/<node>/<lxc|qemu>/<vmid>`, click a guest's
+  name): status, a config summary, power and console, backups, the linked service's Grafana
+  dashboard, and **Create service from this guest** (name, IP and Proxmox link filled in).
+- **Snapshots** on the guest page and a service's Infrastructure tab: list, take (VMs can
+  include RAM), roll back and delete. Editors only, audited, and sent to Proxmox
+  notification channels. Needs `VM.Snapshot` (and `VM.Snapshot.Rollback`) in Proxmox.
+- **Actions in ⌘K:** start, shut down, reboot or force stop a guest, open its console, run a
+  monitor, check all of a service's monitors, start or end a service's maintenance, and copy
+  a password, note or current 2FA code. Type a verb first (`restart plex`, `copy wifi`) to
+  see only those actions. Same role checks as the buttons; shut down, reboot and force stop
+  ask for a second Enter.
+- **Scheduled hub backups** (Settings → Backup): daily or weekly at an hour in your time
+  zone, keeping the newest *N*, written to a folder you mount into the hub (a NAS share, for
+  example). Download (with password and 2FA) or delete stored backups there, or back up now.
+  A failed backup sends a security notification.
+- **Notification retries:** a failed send is retried three times (after 10 s, 1 min and
+  5 min). Each channel has a **delivery log** of its last 50 sends.
+- **Hub-wide maintenance** (Settings → Notifications, admins): silence every monitor and
+  Grafana alert, optionally until a time, for example during a Proxmox host upgrade. A
+  banner shows on every page. Security and Proxmox notifications are still sent.
+- **Audit log** filters (user, action, date), paging through older entries, a detail view
+  per entry, and **CSV export**.
+- **Account:** your recent sign-ins (time and IP) and **Sign out everywhere else**.
+
+### Changed
+- **Settings** has a list of sections on the left, like macOS System Settings, and each
+  section is its own file in the code.
+- Search: a guest without a linked service opens its guest page; shared vault items open
+  the Vault page.
+- Notification errors from HTML error pages show the page's text, not its markup.
+- `GET /api/audit` now returns `{entries, next_before}` instead of a bare list.
+
+### Upgrade notes
+- Migration `0005` runs on start (adds `notification_deliveries`). Nothing else is needed.
+- To use scheduled backups, mount a folder for the api service, for example
+  `- /mnt/nas/hub-backups:/backups` (a commented line is in `docker-compose.yml`), make it
+  writable by user id 10001, and run `docker compose up -d`. Then switch the schedule on in
+  Settings → Backup.
+- For snapshots, add `VM.Snapshot VM.Snapshot.Rollback` to the hub's Proxmox role (see the
+  README).
+
 ## 2026-12-10 — Grafana and Prometheus (roadmap Phase 3)
 
 ### Added

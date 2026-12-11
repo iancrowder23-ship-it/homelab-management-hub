@@ -10,6 +10,12 @@ connection, panel picker, embedding in both modes, PromQL widgets and monitors).
 
     SMOKE_GRAFANA=http://127.0.0.1:3000   Grafana from scripts/grafana-test (admin API, to make a token)
     SMOKE_METRICS_OUT=/tmp/hub.prom       write /api/metrics there, for `promtool check metrics`
+    SMOKE_BACKUPS=1                       a folder is mounted at /backups (scripts/backup-test), so
+                                          scheduled backups are written, listed, downloaded and pruned
+
+Phase 4 (finishing): the Vault page and shared items, guest snapshots, hub-wide maintenance,
+the notification delivery log, scheduled backups, audit log filters and CSV, and "sign out
+everywhere else".
 """
 
 import base64
@@ -28,6 +34,7 @@ import pyotp
 SINK = os.environ.get("SMOKE_WEBHOOK_SINK")
 GRAFANA = os.environ.get("SMOKE_GRAFANA", "").rstrip("/")
 METRICS_OUT = os.environ.get("SMOKE_METRICS_OUT")
+BACKUPS = bool(os.environ.get("SMOKE_BACKUPS"))
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080").rstrip("/")
 jar = http.cookiejar.CookieJar()
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -216,7 +223,7 @@ def main() -> None:
     assert call("GET", "/api/proxmox/resources") == {"connections": []}
     call("PUT", "/api/settings/appearance", {"accent": "#ff375f"})
     assert call("GET", "/api/settings")["appearance"]["accent"] == "#ff375f"
-    assert any(a["action"] == "vault.reveal" for a in call("GET", "/api/audit"))
+    assert any(a["action"] == "vault.reveal" for a in call("GET", "/api/audit")["entries"])
     step("search, Proxmox inventory, appearance settings, audit log")
 
     backup = call("POST", "/api/backup", {"password": PASSWORD, "code": fresh_code(secret)})
@@ -238,11 +245,12 @@ def main() -> None:
     assert call("POST", f"/api/vault/{item['id']}/reveal")["secret"] == "s3cret!"
     assert len(call("GET", f"/api/vault/{totp_item['id']}/totp")["code"]) == 6
     assert any(c["secrets_set"] == ["headers"] for c in call("GET", "/api/notifications/channels"))
-    assert any(a["action"] == "backup.restore" for a in call("GET", "/api/audit"))
+    assert any(a["action"] == "backup.restore" for a in call("GET", "/api/audit")["entries"])
     step("restore from a backup made with the old recovery key re-encrypts its secrets")
 
     viewer = service_sites()
     grafana_and_prometheus(viewer)
+    finishing(viewer, secret)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -393,7 +401,7 @@ def grafana_and_prometheus(viewer) -> None:
     rotated = call("POST", "/api/integrations/hub-tokens/rotate", {"token": "scrape_token"})
     assert rotated["scrape_token"] != tokens["scrape_token"] and rotated["webhook_token"] == tokens["webhook_token"]
     call("GET", "/api/metrics", headers={"Authorization": f"Bearer {tokens['scrape_token']}"}, expect=401)
-    assert any(a["action"] == "integration.tokens_shown" for a in call("GET", "/api/audit"))
+    assert any(a["action"] == "integration.tokens_shown" for a in call("GET", "/api/audit")["entries"])
     step("/api/metrics: scrape token required, monitor and maintenance series, token rotation")
 
     # Grafana's webhook contact point: alerts with a service label land on that service.
@@ -518,6 +526,139 @@ def grafana_and_prometheus(viewer) -> None:
     call("PUT", "/api/integrations/grafana", {"url": "http://grafana:3000", "mode": "proxy"})
     assert call("GET", "/grafana/api/user", csrf=False)["login"] == "hub-admin"
     step("direct mode: embeds load from Grafana's own address; /grafana/ closes; back to through-the-hub")
+
+
+def finishing(viewer, secret: str) -> None:
+    """Phase 4: finishing what's started."""
+    svc = call("GET", "/api/services/smoke-test")
+
+    # Vault page: every item, including shared ones that belong to no service.
+    wifi = call("POST", "/api/vault", {"type": "password", "name": "Home Wi-Fi", "username": "lab", "secret": "wifi-pass"}, expect=201)
+    assert wifi["service_id"] is None, wifi
+    rows = call("GET", "/api/vault")
+    assert "wifi-pass" not in json.dumps(rows) and "s3cret!" not in json.dumps(rows), "secret leaked in the vault list"
+    shared = [r for r in rows if r["service"] is None]
+    assert [r["name"] for r in shared] == ["Home Wi-Fi"], shared
+    assert any(r["service"] and r["service"]["slug"] == "smoke-test" for r in rows), rows
+    assert [r["id"] for r in call("GET", "/api/vault?service=shared")] == [wifi["id"]]
+    assert [r["id"] for r in call("GET", "/api/vault?q=wi-fi")] == [wifi["id"]]
+    assert call("POST", f"/api/vault/{wifi['id']}/reveal")["secret"] == "wifi-pass"
+    call("PATCH", f"/api/vault/{wifi['id']}/pin", {"pinned": True}, expect=400)
+    moved = call("PATCH", f"/api/vault/{wifi['id']}/service", {"service_id": svc["id"]})
+    assert moved["service_id"] == svc["id"]
+    assert call("PATCH", f"/api/vault/{wifi['id']}/service", {"service_id": None})["service_id"] is None
+    hit = next(h for h in call("GET", "/api/search?q=Wi-Fi") if h["kind"] == "vault")
+    assert hit["slug"] is None and hit["subtitle"].startswith("Shared") and hit["vault_type"] == "password", hit
+    call("GET", "/api/vault", via=viewer, expect=403)
+    call("POST", "/api/vault", {"type": "note", "name": "x", "secret": "y"}, via=viewer, expect=403)
+    assert any(a["target"] == "shared/Home Wi-Fi" for a in call("GET", "/api/audit?action=vault.reveal")["entries"])
+    step("vault page: shared items, filters, move between services; no secrets listed; viewers kept out")
+
+    # Guest page and snapshots. No Proxmox in CI: check routing, validation and roles.
+    snaps = "/api/proxmox/999/pve/lxc/100/snapshots"
+    call("GET", snaps, expect=404)
+    call("POST", snaps, {"name": "1bad name"}, expect=422)
+    call("POST", snaps, {"name": "before-upgrade"}, via=viewer, expect=403)
+    call("POST", f"{snaps}/before-upgrade/rollback", via=viewer, expect=403)
+    call("DELETE", f"{snaps}/bad..name", expect=400)
+    call("GET", "/api/proxmox/999/pve/qemu/100/addresses", expect=404)
+    for path in ("/proxmox/1/pve/lxc/100", "/settings/audit", "/settings/backup"):
+        assert b'<div id="root">' in call("GET", path, csrf=False), path
+    step("guest page route; snapshot and address endpoints validate names and roles")
+
+    # Hub-wide maintenance silences every monitor, like a service's own maintenance.
+    dead = call("POST", "/api/monitors", {"name": "hub-maint-dead", "type": "tcp", "target": "127.0.0.1:1", "timeout_seconds": 2,
+                                          "interval_seconds": 3600, "config": {"alert_after": 1}}, expect=201)
+    call("POST", "/api/maintenance", {"enabled": True}, via=viewer, expect=403)
+    call("POST", "/api/maintenance", {"enabled": True, "until": "2020-01-01T00:00:00Z"}, expect=400)
+    on = call("POST", "/api/maintenance", {"enabled": True, "reason": "host upgrade", "until": "2099-01-01T00:00:00Z"})["maintenance"]
+    assert on["reason"] == "host upgrade" and on["by"] == "admin", on
+    assert call("GET", "/api/maintenance", via=viewer)["maintenance"]["reason"] == "host upgrade"
+    assert call("POST", f"/api/monitors/{dead['id']}/run")["status"] == "down"
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == dead["id"])["alert_state"] is None
+    assert call("POST", "/api/maintenance", {"enabled": False})["maintenance"] is None
+    call("POST", f"/api/monitors/{dead['id']}/run")
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == dead["id"])["alert_state"] == "down"
+    actions = [a["action"] for a in call("GET", "/api/audit?action=hub.")["entries"]]
+    assert actions[:2] == ["hub.maintenance_end", "hub.maintenance_start"], actions
+    step("hub-wide maintenance: viewers see it, only admins change it; alerts held until it ends")
+
+    # Notification delivery log: every send is recorded per channel, with retries.
+    chans = {c["name"]: c for c in call("GET", "/api/notifications/channels")}
+    log = []
+    for _ in range(20):
+        log = call("GET", f"/api/notifications/channels/{chans['alerts']['id']}/deliveries")
+        if any(d["title"].startswith("hub-maint-dead") for d in log):
+            break
+        time.sleep(0.5)
+    d = next(d for d in log if d["title"].startswith("hub-maint-dead"))
+    assert d["event"] == "monitor.down" and d["attempts"] == 1, d
+    assert (d["ok"] and not d["pending"]) if SINK else (not d["ok"] and d["pending"] and d["error"]), d
+    call("POST", f"/api/notifications/channels/{chans['hook']['id']}/test")
+    tested = call("GET", f"/api/notifications/channels/{chans['hook']['id']}/deliveries")
+    assert tested and tested[0]["event"] == "test" and not tested[0]["pending"], tested  # tests aren't retried
+    call("GET", f"/api/notifications/channels/{chans['alerts']['id']}/deliveries", via=viewer, expect=403)
+    step("delivery log: monitor alert recorded" + ("" if SINK else " and queued for retry") + "; test sends are not retried")
+
+    # Scheduled backups go to a mounted folder only.
+    info = call("GET", "/api/backup/schedule")
+    assert info["schedule"]["enabled"] is False and info["schedule"]["directory"] == "/backups", info
+    call("GET", "/api/backup/schedule", via=viewer, expect=403)
+    call("PUT", "/api/backup/schedule", {"enabled": True, "timezone": "Mars/Olympus"}, expect=400)
+    call("PUT", "/api/backup/schedule", {"enabled": True, "directory": "/tmp"}, expect=400)  # not a mount
+    if not BACKUPS:
+        assert "doesn't exist" in info["folder_error"], info
+        call("PUT", "/api/backup/schedule", {"enabled": True}, expect=400)
+        call("POST", "/api/backup/run", expect=400)
+        assert call("GET", "/api/audit?action=backup.scheduled_failed")["entries"], "failure not audited"
+        step("scheduled backups refuse to switch on until a folder is mounted; a failed run is audited")
+    else:
+        assert info["folder_error"] is None, info
+        s = call("PUT", "/api/backup/schedule", {"enabled": True, "frequency": "weekly", "hour": 3, "weekday": 6,
+                                                 "timezone": "America/Boise", "keep": 1})
+        assert s["schedule"]["enabled"] and s["next_run"], s
+        first = call("POST", "/api/backup/run")
+        assert first["last_ok"] and first["last_file"].startswith("homelab-hub-auto-"), first
+        time.sleep(1.1)
+        second = call("POST", "/api/backup/run")
+        files = call("GET", "/api/backup/schedule")["files"]
+        assert [f["name"] for f in files] == [second["last_file"]], files  # keep 1: the older one was pruned
+        name = second["last_file"]
+        call("POST", f"/api/backup/files/{name}", {"password": PASSWORD, "code": "000000"}, expect=400)
+        data = call("POST", f"/api/backup/files/{name}", {"password": PASSWORD, "code": fresh_code(secret)})
+        assert data[:2] == b"\x1f\x8b", data[:20]
+        call("POST", "/api/backup/files/secrets.json.gz", {"password": PASSWORD, "code": "000000"}, expect=404)
+        call("DELETE", f"/api/backup/files/{name}", expect=204)
+        assert call("GET", "/api/backup/schedule")["files"] == []
+        call("PUT", "/api/backup/schedule", {"enabled": False})
+        step("scheduled backups: written to the mounted folder, pruned to keep-N, downloaded with 2FA, deleted")
+
+    # Audit log: filters, paging and CSV.
+    page = call("GET", "/api/audit?limit=2")
+    assert len(page["entries"]) == 2 and page["next_before"] == page["entries"][-1]["id"], page
+    older = call("GET", f"/api/audit?limit=2&before={page['next_before']}")["entries"]
+    assert older and older[0]["id"] < page["next_before"], older
+    assert all(a["action"].startswith("vault.") for a in call("GET", "/api/audit?action=vault.")["entries"])
+    assert all(a["user"] == "viewer" for a in call("GET", "/api/audit?user=viewer")["entries"])
+    assert call("GET", "/api/audit?since=2099-01-01T00:00:00Z")["entries"] == []
+    facets = call("GET", "/api/audit/facets")
+    assert "admin" in facets["users"] and "vault.reveal" in facets["actions"], facets
+    csv_text = call("GET", "/api/audit.csv?action=vault.").decode()
+    assert csv_text.startswith("id,time,user,action,target,ip,detail") and "vault.reveal" in csv_text, csv_text[:300]
+    call("GET", "/api/audit", via=viewer, expect=403)
+    call("GET", "/api/audit.csv", via=viewer, expect=403)
+    step("audit log: user, action and date filters, paging, CSV export (admin only)")
+
+    # Account: recent sign-ins, and signing out every other session.
+    assert call("GET", "/api/auth/sign-ins")[0]["at"], "no sign-ins"
+    other = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD}, via=other)
+    call("POST", "/api/auth/login/totp", {"code": fresh_code(secret)}, via=other)
+    call("GET", "/api/auth/me", via=other)
+    call("POST", "/api/auth/sessions/revoke")
+    call("GET", "/api/auth/me", via=other, expect=401)
+    assert call("GET", "/api/auth/me")["username"] == "admin"  # this session stays signed in
+    step("account: recent sign-ins listed; sign out everywhere else ends other sessions only")
 
 
 if __name__ == "__main__":

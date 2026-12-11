@@ -9,6 +9,7 @@ import { useGrafana } from "../lib/grafana";
 import { serviceStatus } from "./ServiceCard";
 import { Dot, ServiceIcon } from "./common";
 import QuickSearch from "./QuickSearch";
+import { HubMaintenanceBanner } from "./HubMaintenance";
 
 export default function Shell({ children }: { children: ReactNode }) {
   const { user, logout, prefs } = useAuth();
@@ -84,7 +85,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <main className="main">{children}</main>
+      <main className="main"><HubMaintenanceBanner />{children}</main>
 
       {/* Phone: only status + quick links. Full control stays desktop-first. */}
       <nav className="tabbar glass">

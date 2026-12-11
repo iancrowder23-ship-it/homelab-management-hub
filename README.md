@@ -127,14 +127,15 @@ Settings → Proxmox → Add. Two auth modes:
 - **API token** (recommended). On the Proxmox host:
 
   ```bash
-  pveum role add HomelabHub -privs "VM.Audit VM.PowerMgmt VM.Console VM.Backup Sys.Audit Datastore.Audit Datastore.AllocateSpace"
+  pveum role add HomelabHub -privs "VM.Audit VM.PowerMgmt VM.Console VM.Backup VM.Snapshot VM.Snapshot.Rollback Sys.Audit Datastore.Audit Datastore.AllocateSpace"
   pveum user add hub@pve --comment "Homelab Hub"
   pveum aclmod / -user hub@pve -role HomelabHub
   pveum user token add hub@pve hub --privsep 0     # prints the secret once
   ```
 
-  `VM.Backup` and `Datastore.AllocateSpace` are only needed for **Back up now**; leave them out
-  if you don't want the hub to start backups.
+  `VM.Backup` and `Datastore.AllocateSpace` are only needed for **Back up now**, and
+  `VM.Snapshot` / `VM.Snapshot.Rollback` for snapshots; leave them out if you don't want the
+  hub to do those.
 
   Token ID `hub@pve!hub`. With privilege separation on, assign the role to the token itself.
   Read-only: use `PVEAuditor` instead.
@@ -152,6 +153,11 @@ the guest. The node shell requires `Sys.Console` on the node.
 **Storage, backups and tasks**: the Proxmox page has Guests · Storage · Backups · Tasks views.
 Backups lists vzdump/PBS backups on every backup-capable storage; editors can start a backup
 of any guest (snapshot, suspend or stop mode, zstd). Click a task to follow its log.
+
+**Guest page**: click a guest's name for its own page: status, a config summary, power and
+console, **snapshots** (take, roll back, delete; editors), backups, the linked service's
+Grafana dashboard, and **Create service from this guest**, which fills in the name, IP and
+Proxmox link. (VMs need the QEMU guest agent for the hub to read their IP.)
 
 ## Connecting Grafana
 
@@ -246,10 +252,15 @@ notification channels that subscribe to *Grafana alerts*.
   name or status, and collapse groups; star a service to pin it in your sidebar. Click
   **Edit** to add services, groups and header widgets, drag cards between groups and drag
   groups to reorder them. `⌘K` / `Ctrl+K` / `/` opens quick search (services, docs, vault
-  item names, Proxmox guests, pages).
+  item names, Proxmox guests, pages) and **actions**: type `restart plex`, `stop nas`,
+  `console plex`, `run <monitor>`, `maintenance sonarr` or `copy wifi` (editors; consoles are
+  for admins). Shut down, reboot and force stop ask for a second Enter.
 - **Service sites** (`/services/<slug>`): overview with widgets, monitors and the linked Proxmox
   guest; **Docs** (markdown runbooks, `⌘S` to save); **Vault** (passwords, TOTP codes, secure
   notes; editors and admins only, reveals are audited).
+- **Vault page** (editors and admins): every credential across services in one list, filtered
+  by text, type and service, plus **shared** items that belong to no service (Wi-Fi, router,
+  ISP, domain registrar).
 - **Widgets**: built-in integrations for Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr,
   Overseerr/Jellyseerr, Jellyfin, Emby, Plex, Tautulli, Immich, SABnzbd, Pi-hole v6, AdGuard
   Home, Nginx Proxy Manager, Portainer, Home Assistant, Speedtest Tracker, qBittorrent,
@@ -267,11 +278,23 @@ notification channels that subscribe to *Grafana alerts*.
   Telegram, generic webhook and email (SMTP). Each channel picks its events: monitor down /
   degraded / recovered (after *N* consecutive failures, default 2, set per monitor), security
   events (failed-sign-in lockouts, user and 2FA changes, key rotation, restores) and Proxmox
-  actions. Set the hub's own URL there so messages link back.
+  actions. Set the hub's own URL there so messages link back. A failed send is retried three
+  times; each channel's **delivery log** shows the last 50 sends. **Hub-wide maintenance**
+  silences every monitor and Grafana alert for a while (say, a Proxmox host upgrade), with a
+  banner on every page.
 - **Backup & restore** (Settings → Backup, admin): download a gzipped snapshot of the hub
   database (optionally with monitor history). Secrets stay encrypted in the file, so keep the
   recovery key with it. Restoring a backup made with an older key asks for that key and
   re-encrypts everything under the current one. Both need your password and a TOTP code.
+  **Scheduled backups** run daily or weekly and keep the newest *N*. They're written to a
+  folder you mount into the api container, such as a NAS share: uncomment the
+  `/backups` line under `api: volumes:` in `docker-compose.yml`, point it at a host folder,
+  `sudo chown 10001` that folder, and run `docker compose up -d`. A failed backup sends a
+  security notification.
+- **Settings** has a list of sections on the left (Appearance, Account, Users, Proxmox,
+  Integrations, Notifications, Backup, Audit log). The audit log filters by user, action and
+  date, pages through older entries and exports CSV. Under Account you see your recent
+  sign-ins and can **sign out everywhere else**.
 - **Roles**: viewer (services, docs, status) · editor (+ edit, vault, power actions) ·
   admin (+ users, Proxmox connections, consoles, appearance, audit log).
 - **Phones**: Services, Status and search work on mobile; Proxmox and settings are

@@ -216,6 +216,103 @@ async def guest_action(
     return {"upid": upid}
 
 
+# --- snapshots and addresses ----------------------------------------------------------
+# Snapshots need VM.Snapshot (and VM.Snapshot.Rollback for roll back) on the guest in Proxmox.
+
+SNAP_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+
+
+def _snap(name: str) -> str:
+    if not SNAP_RE.match(name):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "snapshot names start with a letter and use letters, digits, - and _ (2-40)")
+    return name
+
+
+@router.get("/{conn_id}/{node}/{kind}/{vmid:int}/snapshots")
+async def list_snapshots(conn_id: int, node: str, kind: str, vmid: int, _: User = Depends(require_role("viewer"))):
+    """Newest first. Proxmox's "current" pseudo-entry (you are here) is left out."""
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    rows = await _pve(client, "GET", f"{path}/snapshot") or []
+    snaps = [r for r in rows if r.get("name") != "current"]
+    current_parent = next((r.get("parent") for r in rows if r.get("name") == "current"), None)
+    for r in snaps:
+        r["current"] = r.get("name") == current_parent
+    return sorted(snaps, key=lambda r: r.get("snaptime", 0), reverse=True)
+
+
+class SnapshotIn(BaseModel):
+    name: str = Field(pattern=SNAP_RE.pattern)
+    description: str | None = Field(default=None, max_length=1000)
+    vmstate: bool = False  # VMs only: include RAM, so a rollback resumes the running VM
+
+
+async def _snapshot_task(conn_id: int, node: str, kind: str, vmid: int, method: str, sub: str, action: str, user: User,
+                         request: Request, data: dict | None = None, detail: dict | None = None) -> dict:
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    upid = await _pve(client, method, f"{path}/snapshot{sub}", data=data)
+
+    def _audit():
+        with SessionLocal() as db:
+            audit(db, user, f"proxmox.{action}", f"{conn_id}/{node}/{kind}/{vmid}", {"upid": upid, **(detail or {})}, request,
+                  service_id=linked_service_id(db, conn_id, vmid))
+
+    await run_in_threadpool(_audit)
+    return {"upid": upid}
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/snapshots")
+async def create_snapshot(conn_id: int, node: str, kind: str, vmid: int, body: SnapshotIn, request: Request,
+                          user: User = Depends(require_role("editor"))):
+    data: dict = {"snapname": body.name}
+    if body.description:
+        data["description"] = body.description
+    if body.vmstate and kind == "qemu":
+        data["vmstate"] = 1
+    return await _snapshot_task(conn_id, node, kind, vmid, "POST", "", "snapshot_create", user, request, data,
+                                {"snapshot": body.name})
+
+
+@router.post("/{conn_id}/{node}/{kind}/{vmid:int}/snapshots/{snap}/rollback")
+async def rollback_snapshot(conn_id: int, node: str, kind: str, vmid: int, snap: str, request: Request,
+                            user: User = Depends(require_role("editor"))):
+    return await _snapshot_task(conn_id, node, kind, vmid, "POST", f"/{_snap(snap)}/rollback", "snapshot_rollback", user,
+                                request, detail={"snapshot": snap})
+
+
+@router.delete("/{conn_id}/{node}/{kind}/{vmid:int}/snapshots/{snap}")
+async def delete_snapshot(conn_id: int, node: str, kind: str, vmid: int, snap: str, request: Request,
+                          user: User = Depends(require_role("editor"))):
+    return await _snapshot_task(conn_id, node, kind, vmid, "DELETE", f"/{_snap(snap)}", "snapshot_delete", user,
+                                request, detail={"snapshot": snap})
+
+
+@router.get("/{conn_id}/{node}/{kind}/{vmid:int}/addresses")
+async def guest_addresses(conn_id: int, node: str, kind: str, vmid: int, _: User = Depends(require_role("viewer"))):
+    """The guest's IP addresses, for "Create service from this guest". Containers report them
+    directly; VMs need the QEMU guest agent. Never fails: ``error`` says why there are none."""
+    path = _guest_path(node, kind, vmid)
+    client = await _client(conn_id)
+    out: list[dict] = []
+    try:
+        if kind == "lxc":
+            for i in await client.request("GET", f"{path}/interfaces") or []:
+                ips = [a.split("/")[0] for a in (i.get("inet"), i.get("inet6")) if a]
+                out.append({"name": i.get("name"), "ips": ips})
+        else:
+            data = await client.request("GET", f"{path}/agent/network-get-interfaces") or {}
+            for i in data.get("result", []):
+                ips = [a.get("ip-address") for a in i.get("ip-addresses", []) if a.get("ip-address")]
+                out.append({"name": i.get("name"), "ips": ips})
+    except (ProxmoxError, OSError) as exc:
+        return {"interfaces": [], "error": str(exc)}
+    out = [i for i in out if i["name"] != "lo" and i["ips"]]
+    for i in out:
+        i["ips"] = [ip for ip in i["ips"] if not ip.startswith(("127.", "::1", "fe80:"))]
+    return {"interfaces": [i for i in out if i["ips"]], "error": None}
+
+
 # --- storage, backups, tasks --------------------------------------------------------
 # Read-only views plus "back up now" (vzdump). Restoring and deleting backups, and storage
 # configuration, stay in the Proxmox UI on purpose.

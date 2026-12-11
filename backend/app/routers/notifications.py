@@ -14,8 +14,8 @@ from ..audit import audit
 from ..crypto import decrypt_json, encrypt_json
 from ..db import get_db
 from ..deps import require_role
-from ..models import AppSetting, NotificationChannel, User
-from ..notify import DEFAULT_EVENTS, EVENT_KINDS, PURPOSE, TYPES, Event, deliver, secret_field_names
+from ..models import AppSetting, NotificationChannel, NotificationDelivery, User
+from ..notify import DEFAULT_EVENTS, EVENT_KINDS, LOG_KEEP, PURPOSE, TYPES, Event, deliver, secret_field_names
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -112,10 +112,24 @@ def delete_channel(channel_id: int, request: Request, db: Session = Depends(get_
 async def test_channel(channel_id: int, admin: User = Depends(require_role("admin"))):
     event = Event("test", "Test notification", f"Sent from Homelab Hub by {admin.username}. If you can read this, the channel works.",
                   "good", "/settings/notifications")
-    error = await run_in_threadpool(deliver, channel_id, event)
+    error = await run_in_threadpool(deliver, channel_id, event, False)  # no retries: the answer is shown now
     if error == "channel not found":
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     return {"ok": error is None, "error": error}
+
+
+@router.get("/channels/{channel_id}/deliveries")
+def channel_deliveries(channel_id: int, db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
+    """The channel's last 50 deliveries, newest first. ``pending`` means retries are still due."""
+    if not db.get(NotificationChannel, channel_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    rows = db.scalars(select(NotificationDelivery).where(NotificationDelivery.channel_id == channel_id)
+                      .order_by(NotificationDelivery.id.desc()).limit(LOG_KEEP))
+    return [
+        {"id": d.id, "event": d.event, "title": d.title, "ok": d.ok, "attempts": d.attempts, "error": d.error,
+         "pending": d.finished_at is None, "created_at": d.created_at, "finished_at": d.finished_at}
+        for d in rows
+    ]
 
 
 class NotifySettingsIn(BaseModel):

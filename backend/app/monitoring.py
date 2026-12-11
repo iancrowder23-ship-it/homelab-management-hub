@@ -31,7 +31,9 @@ from sqlalchemy import delete, select
 
 from .config import settings
 from .db import SessionLocal
+from .backup_schedule import run_scheduled_backup_if_due
 from .grafana import GrafanaError, fill, load_conn, prom_query, service_vars
+from .maintenance import end_expired_hub_maintenance, hub_quiet
 from .models import AuditLog, Monitor, MonitorResult, Service
 from .notify import Event, dispatch
 
@@ -264,7 +266,7 @@ HISTORY_DAYS = 31  # 30-day uptime is worked out from monitor_results
 DEFAULT_ALERT_AFTER = 2  # consecutive results before a state change is notified
 
 
-def alert_for(m: Monitor, res: Result) -> Event | None:
+def alert_for(m: Monitor, res: Result, hub_quiet: bool = False) -> Event | None:
     """Update the monitor's alert bookkeeping for a new result; return an event to send.
 
     A change is notified once the new status has been seen ``alert_after`` times in a row
@@ -274,12 +276,13 @@ def alert_for(m: Monitor, res: Result) -> Event | None:
 
     While the monitor's service is in maintenance nothing changes and nothing is sent: the
     alert state stays where it was, so a service that is still broken when maintenance ends
-    alerts then, and one that came back says nothing.
+    alerts then, and one that came back says nothing. ``hub_quiet`` (a hub-wide maintenance
+    window, see app/maintenance.py) does the same for every monitor.
     """
     m.consecutive = (m.consecutive or 0) + 1 if res.status == m.status else 1
     cfg = m.config or {}
     threshold = max(1, int(cfg.get("alert_after", DEFAULT_ALERT_AFTER)))
-    if m.service and m.service.in_maintenance:
+    if hub_quiet or (m.service and m.service.in_maintenance):
         return None
     if res.status == m.alert_state or m.consecutive < threshold:
         return None
@@ -306,7 +309,7 @@ def save_result(monitor_id: int, res: Result) -> None:
         if not m:
             return
         before = m.alert_state
-        event = alert_for(m, res)
+        event = alert_for(m, res, hub_quiet(db))
         # Outages and recoveries go on the service's Activity tab. A new monitor settling into
         # "up" is not news.
         if m.alert_state != before and (before is not None or m.alert_state != "up"):
@@ -353,6 +356,7 @@ class MonitorRunner:
         self._inflight: set[int] = set()
         self._sem = asyncio.Semaphore(20)
         self._task: asyncio.Task | None = None
+        self._backup: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()  # strong refs so checks are not garbage-collected
 
     def start(self) -> None:
@@ -376,6 +380,9 @@ class MonitorRunner:
         while not self._stop.is_set():
             try:
                 await asyncio.to_thread(end_expired_maintenance)
+                await asyncio.to_thread(end_expired_hub_maintenance)
+                if not (self._backup and not self._backup.done()):  # a backup runs beside the checks
+                    self._backup = asyncio.create_task(asyncio.to_thread(run_scheduled_backup_if_due))
                 for m in await asyncio.to_thread(_due):
                     if m.id not in self._inflight:
                         self._inflight.add(m.id)

@@ -19,7 +19,7 @@ from ..crypto import decrypt_str, encrypt_str, recovery_key
 from ..db import get_db
 from ..deps import client_ip, get_current_user, get_session
 from ..keys import rotate_vault_key
-from ..models import ServiceGroup, User, Widget
+from ..models import AuditLog, ServiceGroup, User, Widget
 from ..notify import Event, dispatch
 from ..security import (
     DUMMY_HASH,
@@ -238,6 +238,27 @@ def change_password(
     audit(db, user, "auth.password_changed", request=request)
     _set_session(request, response, user, "full")
     return {"ok": True}
+
+
+@router.post("/sessions/revoke")
+def sign_out_everywhere(request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Sign out every other browser and device. Bumping session_version invalidates every cookie
+    issued so far; this browser gets a new one and stays signed in."""
+    user.session_version += 1
+    db.commit()
+    audit(db, user, "auth.sessions_revoked", request=request)
+    _set_session(request, response, user, "full")
+    return {"ok": True}
+
+
+@router.get("/sign-ins")
+def recent_sign_ins(limit: int = 10, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Your own recent sign-ins (time and IP), newest first, from the audit log."""
+    rows = db.scalars(
+        select(AuditLog).where(AuditLog.user_id == user.id, AuditLog.action.in_(("auth.login", "auth.totp_enabled")))
+        .order_by(AuditLog.id.desc()).limit(max(1, min(limit, 50)))
+    )
+    return [{"at": a.created_at, "ip": a.ip} for a in rows]
 
 
 class ResetTotpIn(BaseModel):

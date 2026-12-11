@@ -16,7 +16,7 @@ export async function copyText(text: string) {
   ta.remove();
 }
 
-function useFlash() {
+export function useFlash() {
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     if (!msg) return;
@@ -26,7 +26,7 @@ function useFlash() {
   return [msg, setMsg] as const;
 }
 
-function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string) => void }) {
+export function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string) => void }) {
   const [code, setCode] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(0);
   const [tick, setTick] = useState(0);
@@ -53,7 +53,16 @@ function TotpCode({ item, onCopy }: { item: VaultItem; onCopy: (m: string) => vo
   );
 }
 
-function VaultEditor({ serviceId, item, onClose, onSaved }: { serviceId: number; item?: VaultItem; onClose: () => void; onSaved: () => void }) {
+/** Add or edit an item. With ``services`` (the Vault page) it also picks the service the item
+ *  belongs to, or "Shared" for none. */
+export function VaultEditor({ serviceId, item, services, onClose, onSaved }: {
+  serviceId: number | null;
+  item?: VaultItem;
+  services?: { id: number; name: string }[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [owner, setOwner] = useState<number | null>(item ? item.service_id : serviceId);
   const [f, setF] = useState({
     type: item?.type ?? "password",
     name: item?.name ?? "",
@@ -68,8 +77,14 @@ function VaultEditor({ serviceId, item, onClose, onSaved }: { serviceId: number;
   const save = async () => {
     const body = { ...f, username: f.username || null, url: f.url || null, notes: f.notes || null, secret: f.secret || (item ? null : "") };
     try {
-      if (item) await api.put(`/vault/${item.id}`, body);
-      else await api.post(`/services/${serviceId}/vault`, body);
+      if (item) {
+        await api.put(`/vault/${item.id}`, body);
+        if (services && owner !== item.service_id) await api.patch(`/vault/${item.id}/service`, { service_id: owner });
+      } else if (services || serviceId === null) {
+        await api.post("/vault", { ...body, service_id: owner });
+      } else {
+        await api.post(`/services/${serviceId}/vault`, body);
+      }
       onSaved();
     } catch (e) {
       setError(errMsg(e));
@@ -96,6 +111,15 @@ function VaultEditor({ serviceId, item, onClose, onSaved }: { serviceId: number;
               <option value="note">Secure note</option>
             </select>
           </label>
+          {services && (
+            <label className="field">
+              Belongs to
+              <select value={owner ?? ""} onChange={(e) => setOwner(e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Shared (no service)</option>
+                {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+          )}
           <label className="field">Name<input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Admin login" autoFocus /></label>
           {f.type !== "note" && (
             <>

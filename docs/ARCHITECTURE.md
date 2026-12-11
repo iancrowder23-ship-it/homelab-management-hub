@@ -325,8 +325,9 @@ the `VAULT_KEY` environment variable, since the hub can't rewrite that.
 Code: [`app/models.py`](../backend/app/models.py); migration
 [`alembic/versions/0001_initial.py`](../backend/alembic/versions/0001_initial.py),
 [`0002_notifications.py`](../backend/alembic/versions/0002_notifications.py),
-[`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py) and
-[`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py).
+[`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py),
+[`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py) and
+[`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py).
 
 ```
 users ─┐
@@ -339,7 +340,7 @@ proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard 
  (optional link)            └─< monitors ─< monitor_results
                                  (service_id NULL = standalone monitor)
 app_settings (key → JSONB)
-notification_channels
+notification_channels ─< notification_deliveries (last 50 per channel)
 integrations       (one row per type: grafana, hub_metrics)
 grafana_alerts >── services (firing alerts from the Grafana webhook)
 ```
@@ -351,13 +352,14 @@ grafana_alerts >── services (firing alerts from the Grafana webhook)
 | `services` | name, slug (unique), icon, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
 | `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
-| `vault_items` | service_id, type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
+| `vault_items` | service_id? (NULL = shared), type (password/totp/note), name, encrypted_value, pinned | everything but name/type/pinned is inside the ciphertext |
 | `widgets` | service_id?, type, title, area (card/header), config (JSONB), secret_config_enc, position | |
 | `monitors` | service_id?, name, type, target, interval/timeout, expected_status, config (JSONB), enabled, status, last_checked, last_latency_ms, last_message, consecutive, alert_state | latest result denormalised for fast dashboards; `consecutive`/`alert_state` drive alerting (§12) |
 | `monitor_results` | monitor_id, checked_at, status, latency_ms, message | 31-day history (for 30-day uptime), indexed on (monitor_id, checked_at) |
 | `proxmox_connections` | name, base_url, auth_mode, token_id, username, secret_enc, verify_tls | |
-| `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL) |
+| `app_settings` | key, value (JSONB) | `appearance`, `notifications` (hub base URL), `maintenance` (hub-wide window), `backup_schedule`, `backup_state` |
 | `notification_channels` | name, type, config (JSONB), secret_config_enc, events (JSONB list), enabled, last_sent_at, last_error | |
+| `notification_deliveries` | channel_id, event, title, ok, attempts, error, created_at, finished_at | one row per event sent to a channel; `finished_at` NULL while retries are due; optional in backups, like monitor history |
 | `audit_log` | user_id, action, target, service_id, detail (JSONB), ip, created_at | `service_id` puts an entry on that service's Activity tab |
 | `integrations` | type (unique), url, config (JSONB), secret_config_enc | `grafana`: the connection and the Metrics page's dashboards; `hub_metrics`: generated tokens (§21) |
 | `grafana_alerts` | fingerprint (unique), service_id?, name, summary, severity, labels (JSONB), url, starts_at | firing alerts only; resolved ones are deleted (their history is in the audit log) |
@@ -483,7 +485,12 @@ scripts. Docs are searchable (title and content).
 ## 10. Vault
 
 Code: [`routers/vault.py`](../backend/app/routers/vault.py),
-[`components/VaultPanel.tsx`](../frontend/src/components/VaultPanel.tsx).
+[`components/VaultPanel.tsx`](../frontend/src/components/VaultPanel.tsx),
+[`pages/VaultPage.tsx`](../frontend/src/pages/VaultPage.tsx).
+
+Items belong to a service (its Vault tab) or are **shared** (`service_id` null: Wi-Fi,
+router, ISP, domain registrar). The **Vault page** (`/vault`, editors+) lists every item
+with its service, filtered by text, type and service, and adds shared items.
 
 **Item types**
 
@@ -506,6 +513,13 @@ ciphertext; only `name` and `type` are plaintext (so lists and search work).
   Overview's copy button uses it.
 - `PATCH /vault/{id}/pin` shows an item (name and username only) on the service's Overview
   with a copy button. `GET /services/{id}/vault?pinned=true` lists just those.
+- `GET /vault` (Vault page) lists every item with `service: {id, name, slug, icon}` or
+  `null` for shared ones, optionally filtered by `q`, `type` and `service` (an id or
+  `shared`). Same metadata as the per-service list; the text filter runs after decryption
+  because usernames and URLs are encrypted.
+- `POST /vault` creates an item with an optional `service_id`; `PATCH /vault/{id}/service`
+  moves it to another service or makes it shared (which unpins it; shared items can't be
+  pinned). Audit targets are `<service id>/<name>` or `shared/<name>`.
 - `GET /vault/{id}/totp` returns only the current code and seconds remaining, computed
   server-side; the seed never leaves the server. Not audited, because the UI refreshes it
   every 30 s.
@@ -668,7 +682,7 @@ Editing a monitor clears `last_checked`, so the new settings are checked on the 
 
 Code: [`app/notify.py`](../backend/app/notify.py),
 [`routers/notifications.py`](../backend/app/routers/notifications.py),
-[`components/NotificationSettings.tsx`](../frontend/src/components/NotificationSettings.tsx).
+[`pages/settings/NotificationSettings.tsx`](../frontend/src/pages/settings/NotificationSettings.tsx).
 
 - Each result updates `monitors.consecutive` (how many results in a row had this status).
   When a non-up status has held for `alert_after` results (default 2) and differs from
@@ -678,6 +692,13 @@ Code: [`app/notify.py`](../backend/app/notify.py),
 - **Maintenance:** while a monitor's service is in maintenance, `alert_for` counts results
   but leaves `alert_state` alone and sends nothing. So a service that's still down when
   maintenance ends alerts on its next check, and one that recovered stays quiet.
+- **Hub-wide maintenance** ([`app/maintenance.py`](../backend/app/maintenance.py)):
+  `app_settings["maintenance"] = {since, until, reason, by}`, set from Settings →
+  Notifications (`POST /maintenance`, admin; `GET /maintenance` for everyone, which drives
+  the banner on every page). While it's on, `alert_for` behaves as if every service were in
+  maintenance, and the Grafana webhook still records alerts but doesn't notify. Security and
+  Proxmox events are still sent. The monitor runner clears it at `until` and writes
+  `hub.maintenance_end` to the audit log.
 - Every `alert_state` change (except a new monitor settling into "up") is also written to
   `audit_log` as `monitor.down`/`monitor.warn`/`monitor.up` with the service id, which is
   how outages reach the service's Activity tab.
@@ -691,7 +712,14 @@ Code: [`app/notify.py`](../backend/app/notify.py),
   Each channel subscribes to a list of event kinds.
 - Delivery happens on a small thread pool (4 workers) after the DB commit, so a slow
   webhook never delays a check or a request. Each channel records `last_sent_at` or
-  `last_error`; **Test** sends a sample and returns the error inline.
+  `last_error`; **Test** sends a sample and returns the error inline (tests aren't retried).
+- **Retries and the delivery log:** every send writes a `notification_deliveries` row
+  (event, title, attempts, ok, error, `finished_at` null while retries are due). A failure
+  is retried three times, 10 s, 1 min and 5 min later, on a `threading.Timer` that hands the
+  retry back to the pool. Retries live in memory, so a restart drops pending ones. The last
+  50 rows per channel are kept (`GET /notifications/channels/{id}/deliveries`, shown from
+  the log button on each channel). `hub_notifications_failed_total` counts an event once,
+  after its last attempt. HTML error pages are reduced to their text.
 - `app_settings["notifications"].base_url` (the hub's own URL) turns event paths into links.
 
 ---
@@ -716,7 +744,7 @@ encrypted with `purpose="proxmox"`. Saving runs `GET /version` as a connection t
 
 Recommended privileges (see README): `VM.Audit`, `Sys.Audit`, `Datastore.Audit`,
 `VM.PowerMgmt`, `VM.Console` on `/`, plus `VM.Backup` and `Datastore.AllocateSpace` for
-starting backups.
+starting backups and `VM.Snapshot`, `VM.Snapshot.Rollback` for snapshots.
 
 TLS verification is off by default because Proxmox ships a self-signed certificate.
 
@@ -727,7 +755,21 @@ TLS verification is off by default because Proxmox ships a self-signed certifica
   returns `error` instead of failing the whole response. The Proxmox page polls it every
   10 s.
 - `GET /proxmox/{conn}/{node}/{kind}/{vmid}` fetches `status/current`, `config` and one
-  hour of `rrddata` in parallel (used by the service page's guest panel).
+  hour of `rrddata` in parallel (used by the guest page and the service page's guest panel).
+- **Guest page** (`/proxmox/:conn/:node/:kind/:vmid`,
+  [`pages/GuestPage.tsx`](../frontend/src/pages/GuestPage.tsx)): status, a config summary
+  (cores, memory, disks, NICs, boot, tags), power and console, snapshots, backups, the
+  linked service's Grafana dashboard when it has one, and **Create service from this
+  guest**, which makes a service with the guest's name, IP and Proxmox link.
+  `GET …/addresses` supplies the IP: containers report it through `/interfaces`, VMs need
+  the QEMU guest agent; it never fails, it returns `error` instead.
+- **Snapshots** ([`components/Snapshots.tsx`](../frontend/src/components/Snapshots.tsx),
+  also on a service's Infrastructure tab): `GET …/snapshots` (newest first, Proxmox's
+  "current" entry dropped and its parent marked `current`), `POST …/snapshots` with a name
+  (`^[A-Za-z][A-Za-z0-9_-]{1,39}$`), description and, for VMs, `vmstate`; `POST
+  …/snapshots/{name}/rollback`; `DELETE …/snapshots/{name}`. Changes are editor-only,
+  return the task UPID and are audited (`proxmox.snapshot_create|rollback|delete`, also sent
+  to `proxmox` channels). Proxmox needs `VM.Snapshot` (and `VM.Snapshot.Rollback`).
 - `POST …/action` with `start|stop|shutdown|reboot|suspend|resume` calls
   `status/<action>`, returns the task UPID, and is audited. The UI asks for confirmation on
   stop/shutdown/reboot.
@@ -838,21 +880,38 @@ Code: [`routers/settings.py`](../backend/app/routers/settings.py).
   IP/URL, doc title/content, and vault item **names** (editors+ only). The quick-search
   palette adds Proxmox guests client-side from one inventory fetch and the app's pages, and
   labels each result with where it lives (`Sonarr › Docs`, `Proxmox`, `Page`). A guest opens
-  its linked service's site when one exists, otherwise `/proxmox?vmid=<connection>:<vmid>`,
-  which shows only that guest.
+  its linked service's Infrastructure tab when one exists, otherwise its guest page. Shared
+  vault items open the Vault page.
+- **Search actions** ([`lib/searchActions.ts`](../frontend/src/lib/searchActions.ts)): the
+  palette also offers actions on what matches: start / shut down / reboot / force stop a
+  guest and open its console, run a monitor, check all of a service's monitors, start or end
+  a service's maintenance, copy a password, note or current TOTP code. Typing a verb first
+  (`restart plex`, `run nas`, `copy wifi`, `maintenance sonarr`) lists only those actions.
+  They call the same endpoints as the buttons, so the server checks roles again; the palette
+  only offers what the user's role allows (editors: everything but the console, which is
+  admin). Shut down, reboot and force stop need a second Enter. The result is shown in the
+  palette.
   *Why ILIKE, not full-text search:* a homelab has hundreds of rows at most; simple and
   predictable beats tuned ranking here.
-- **Audit log** (`GET /audit`, admin): sign-ins and failures, setup, password/2FA changes,
+- **Audit log** (`GET /audit`, admin), newest first, 100 at a time: filters `user` (or
+  `(system)` for the hub's own entries), `action` (a prefix, so `vault.` matches every vault
+  action), `since` and `until`; `next_before` is passed back as `before` for the next page.
+  `GET /audit/facets` lists the users and actions present, for the filter menus, and
+  `GET /audit.csv` exports the filtered log (up to 100,000 rows). It records sign-ins and failures, setup, password/2FA changes,
   recovery-key views, user changes, service create/update/delete, vault create/update/
   delete/reveal, Proxmox connection changes, power actions, backups, console sessions,
-  notification channel changes, hub backup downloads and restores, key rotations. Each row
-  stores user, action, target, details and client IP.
+  notification channel changes, hub backup downloads and restores, scheduled backups, hub
+  maintenance, key rotations and "sign out everywhere else". Each row stores user, action,
+  target, details and client IP.
+- **Account:** `GET /auth/sign-ins` lists your recent sign-ins (time and IP) from the audit
+  log; `POST /auth/sessions/revoke` bumps `session_version`, which invalidates every cookie
+  issued so far, and re-issues this browser's cookie so it stays signed in.
 
 ### Hub backup and restore
 
 Code: [`app/backup.py`](../backend/app/backup.py),
 [`routers/backup.py`](../backend/app/routers/backup.py),
-[`components/BackupSettings.tsx`](../frontend/src/components/BackupSettings.tsx).
+[`pages/settings/BackupSettings.tsx`](../frontend/src/pages/settings/BackupSettings.tsx).
 
 - **Download** (`POST /backup`, admin, password + TOTP, audited): a gzipped JSON document
   `{"format": "homelab-hub-backup", "version": 1, "schema": <alembic revision>,
@@ -871,6 +930,31 @@ Code: [`app/backup.py`](../backend/app/backup.py),
   exists in the backup you stay signed in (the TOTP replay counter is carried over);
   otherwise you sign in again with the restored accounts.
 - nginx accepts request bodies up to 64 MB for restores.
+
+### Scheduled backups
+
+Code: [`app/backup_schedule.py`](../backend/app/backup_schedule.py).
+
+- Written only to a **folder mounted into the api container** (a NAS share or host folder;
+  see the comment in `docker-compose.yml`), never to a Docker volume by default: a backup on
+  the database's own disk doesn't survive that disk. `check_directory` requires the folder
+  to exist, be writable by uid 10001 and sit on a mount (some parent other than `/` is a
+  mount point), so backups can't land on the container's throwaway layer. The schedule
+  can't be switched on until that passes.
+- Settings in `app_settings["backup_schedule"]`: daily or weekly, an hour (and weekday) in
+  an IANA time zone (the browser's, via `zoneinfo` + `tzdata`), keep N, include history,
+  folder, and `since` (when the timing last changed). The outcome of the last run is in
+  `app_settings["backup_state"]`.
+- The monitor runner calls `run_scheduled_backup_if_due` each tick, in its own task so a
+  slow write never delays checks. It runs once the most recent scheduled time is newer than
+  both the last attempt and `since`. A failed run waits for the next slot.
+- Files are `homelab-hub-auto-YYYYMMDD-HHMMSS.json.gz` (the same format as a download),
+  written to `.part` and renamed; only files matching that name are pruned to the newest N.
+  Success is audited as `backup.scheduled`; failure as `backup.scheduled_failed`, which is
+  also a `security` notification.
+- `GET/PUT /backup/schedule` (admin) include the folder check, next run and the files;
+  `POST /backup/run` writes one now; `POST /backup/files/{name}` downloads one (password +
+  TOTP, audited as `backup.file_download`); `DELETE /backup/files/{name}` removes one.
 
 ---
 
@@ -896,13 +980,16 @@ src/
                     ServiceForm (the service settings form), ServiceEditor (add/edit dialog,
                     blank or from a template), MonitorHistory, GroupEditor,
                     WidgetView/WidgetEditor, ConfigFields (generated forms), MonitorEditor, GuestPanel,
-                    ProxmoxViews (storage, backups, tasks), NotificationSettings, BackupSettings,
-                    DocsPanel, VaultPanel, IntegrationsSettings, Grafana (GrafanaFrame, dashboard
+                    ProxmoxViews (storage, backups, tasks), Snapshots, HubMaintenance (banner,
+                    settings panel), DocsPanel, VaultPanel, Grafana (GrafanaFrame, dashboard
                     and panel pickers, variables editor), common (Modal, ConfirmDialog, Breadcrumbs, …)
   components/site/  service site tabs: OverviewTab, MonitorsTab, MetricsTab, InfrastructureTab,
                     ActivityTab, SettingsTab, MaintenanceDialog
-  pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage (placeholder),
-                    ProxmoxPage, ConsolePage, MetricsPage, SettingsPage
+  pages/            AuthScreen, ServicesPage, ServicePage, StatusPage, VaultPage, ProxmoxPage,
+                    GuestPage, ConsolePage, MetricsPage, SettingsPage (the section list)
+  pages/settings/   one file per Settings section: Appearance, Account, Users, Proxmox,
+                    Integrations, Notifications, Backup, Audit
+  lib/searchActions.ts  the ⌘K palette's actions
   styles.css        theme variables, glass surfaces, layout
 ```
 
@@ -911,8 +998,9 @@ src/
 | `/services` (`?q=&tag=&group=&status=`) | Services page (the landing page) |
 | `/services/:slug` and `/services/:slug/{docs,vault,monitors,metrics,infrastructure,activity,settings}` (`docs?doc=<id>`) | Service site (vault and settings: editors+; metrics once Grafana is connected) |
 | `/status` | All monitors with history sparkline |
-| `/vault` | Placeholder (editors+) until the full vault page is built |
+| `/vault` | Every vault item across services, plus shared ones (editors+) |
 | `/proxmox` (`?view=storage\|backups\|tasks`, `&q=`, `&vmid=<conn>:<vmid>`) | Nodes and guests; state is in the URL via the router |
+| `/proxmox/:conn/:node/:kind/:vmid` | One guest: status, config, power, snapshots, backups, metrics |
 | `/console/:conn/:node/:kind/:vmid` | Full-page console |
 | `/metrics` (`?d=<dashboard uid>`) | Grafana dashboards picked by an admin, one per tab |
 
@@ -923,10 +1011,14 @@ strings are kept). Notifications link to `/services/<slug>` or `/status`.
 **Navigation.** The sidebar lists Search, Services, Status, Vault (editors+), Proxmox, Metrics
 (once Grafana is connected), then
 the user's **Pinned** services with their status dots, then Settings. Pages below the top
-level show breadcrumbs (`Services › Media › Sonarr › Docs`; consoles go back through the
-linked service or Proxmox). In-app dialogs (`Modal`, `ConfirmDialog`) replace `prompt()` and
+level show breadcrumbs (`Services › Media › Sonarr › Docs`; guest pages and consoles go
+back through the linked service, or through Proxmox and the guest page). While a hub-wide
+maintenance window is on, a banner shows at the top of every page. In-app dialogs (`Modal`, `ConfirmDialog`) replace `prompt()` and
 `confirm()` on the Services page; Escape only closes the topmost dialog.
-| `/settings/{appearance,account,proxmox,integrations,notifications,users,backup,audit}` | Settings (all but appearance and account are admin-only) |
+
+| Settings route | |
+|---|---|
+| `/settings/{appearance,account,users,proxmox,integrations,notifications,backup,audit}` | Settings, with a list of sections on the left like macOS System Settings (all but appearance and account are admin-only) |
 
 **Look and feel.** The "liquid glass" style is one `.glass` class:
 `rgba(var(--glass-rgb), var(--glass-opacity))` background + `backdrop-filter: blur(var(--glass-blur)) saturate(180%)`
@@ -975,7 +1067,12 @@ dashboard seed data, services by slug, per-user preferences (merge, dedupe, 422 
 values), the app routes (`/services`, `/status`, `/vault`, old `/s/…` and `/monitors`), docs, vault (secret absent from list, reveal works,
 TOTP codes), HTTP and TCP monitors, widget types, a custom API widget and the monitor
 widget returning data, search, Proxmox inventory, appearance settings, the audit log, service
-sites, `/api/metrics` and the Grafana webhook, and logout → password → TOTP prompt.
+sites, `/api/metrics` and the Grafana webhook, the Phase 4 features (shared vault items,
+snapshot validation, hub-wide maintenance, the delivery log, scheduled backups, audit filters
+and CSV, sign out everywhere else), and logout → password → TOTP prompt.
+
+[`scripts/backup-test/`](../scripts/backup-test/docker-compose.yml) mounts a tmpfs at
+`/backups` so CI (`SMOKE_BACKUPS=1`) writes, prunes, downloads and deletes scheduled backups.
 
 The stack job also starts Grafana and Prometheus from
 [`scripts/grafana-test/`](../scripts/grafana-test/docker-compose.yml) (a provisioned dashboard,
@@ -1011,6 +1108,8 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | GET | `/auth/me` | viewer | current user |
 | POST | `/auth/password` | viewer | change own password (signs out other sessions) |
 | POST | `/auth/totp/reset` | viewer | password + code → re-enrol 2FA |
+| GET | `/auth/sign-ins` (`?limit=`) | viewer | your recent sign-ins: time and IP |
+| POST | `/auth/sessions/revoke` | viewer | sign out every other session; this one stays (audited) |
 | POST | `/auth/recovery-key` | admin | password + code → recovery key (audited) |
 | POST | `/auth/recovery-key/rotate` | admin | password + code → re-encrypt everything with a new key; returns it (audited) |
 
@@ -1059,7 +1158,10 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | PUT | `/vault/{id}` | editor | update (`secret: null` keeps it) |
 | DELETE | `/vault/{id}` | editor | delete |
 | POST | `/vault/{id}/reveal` (`?copy=true`) | editor | secret value (audited as `vault.reveal` or `vault.copy`) |
-| PATCH | `/vault/{id}/pin` | editor | `{pinned}`: show on the service's Overview (audited) |
+| PATCH | `/vault/{id}/pin` | editor | `{pinned}`: show on the service's Overview (audited; not for shared items) |
+| GET | `/vault` (`?q=&type=&service=<id>\|shared`) | editor | every item with its service (no secrets) |
+| POST | `/vault` | editor | add an item, shared unless `service_id` is given |
+| PATCH | `/vault/{id}/service` | editor | `{service_id}`: move to a service, or `null` for shared (audited) |
 | GET | `/vault/{id}/totp` | editor | current code + seconds left |
 
 ### Widgets and monitors
@@ -1092,6 +1194,11 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | GET | `/proxmox/{conn}/{node}/{kind}/{vmid}` | viewer | status, config, 1 h RRD |
 | POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/action` | editor | power action (audited) |
 | POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/backup` | editor | start vzdump (audited) |
+| GET | `/proxmox/{conn}/{node}/{kind}/{vmid}/snapshots` | viewer | snapshots, newest first |
+| POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/snapshots` | editor | `{name, description?, vmstate?}` take one (audited) |
+| POST | `/proxmox/{conn}/{node}/{kind}/{vmid}/snapshots/{name}/rollback` | editor | roll back (audited) |
+| DELETE | `/proxmox/{conn}/{node}/{kind}/{vmid}/snapshots/{name}` | editor | delete (audited) |
+| GET | `/proxmox/{conn}/{node}/{kind}/{vmid}/addresses` | viewer | the guest's IPs (`error` instead of failing) |
 | POST | `/proxmox/{conn}/{node}/qemu/{vmid}/vnc` | admin | create a single-use VNC session → `{session, password}` |
 | WS | `/proxmox/vnc/{session}` | admin | graphical console relay (audited) |
 | GET | `/proxmox/{conn}/tasks` (`?limit=`) | viewer | recent cluster tasks |
@@ -1109,11 +1216,16 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | POST | `/notifications/channels` | admin | create |
 | PUT | `/notifications/channels/{id}` | admin | update (blank secrets kept) |
 | DELETE | `/notifications/channels/{id}` | admin | delete |
-| POST | `/notifications/channels/{id}/test` | admin | send a test → `{ok, error}` |
+| POST | `/notifications/channels/{id}/test` | admin | send a test → `{ok, error}` (not retried) |
+| GET | `/notifications/channels/{id}/deliveries` | admin | the last 50 deliveries, with attempts and retries pending |
 | GET/PUT | `/notifications/settings` | admin | hub base URL for links |
 | POST | `/backup` | admin | password + code → gzipped backup download (audited) |
 | POST | `/backup/inspect` | admin | summary of an uploaded backup |
 | POST | `/backup/restore` | admin | password + code (+ old recovery key) → restore (audited) |
+| GET/PUT | `/backup/schedule` | admin | scheduled backups: settings, folder check, next run, last result, files |
+| POST | `/backup/run` | admin | write a backup to the folder now |
+| POST | `/backup/files/{name}` | admin | password + code → that stored backup (audited) |
+| DELETE | `/backup/files/{name}` | admin | delete a stored backup (audited) |
 
 ### Settings, search, audit, health
 
@@ -1122,7 +1234,11 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 | GET | `/settings` | viewer | appearance |
 | PUT | `/settings/appearance` | admin | update appearance |
 | GET | `/search?q=` | viewer | services (name, description, IP, host, URL), docs, vault names (editor+) |
-| GET | `/audit` (`?limit=`) | admin | latest audit entries |
+| GET | `/audit` (`?user=&action=&since=&until=&before=&limit=`) | admin | a page of entries, newest first → `{entries, next_before}` |
+| GET | `/audit/facets` | admin | users and actions present, for filters |
+| GET | `/audit.csv` (same filters) | admin | CSV export |
+| GET | `/maintenance` | viewer | the hub-wide maintenance window, or null |
+| POST | `/maintenance` | admin | `{enabled, until?, reason?}` (audited) |
 | GET | `/health` | — | liveness (used by healthchecks and CI) |
 
 ### Grafana, Prometheus and integrations
@@ -1169,10 +1285,12 @@ All paths are under `/api`. Interactive docs: `http://<hub>:8080/api/docs`.
 
 ## 19. Known limitations
 
-- **Not yet built:** everything in [ROADMAP.md](ROADMAP.md), including webhooks/automations,
-  per-user layouts and scheduled automatic hub backups.
-- Notifications are delivered once; a failed send is recorded on the channel but not
-  retried.
+- **Not yet built:** everything left in [ROADMAP.md](ROADMAP.md), including
+  webhooks/automations and per-user layouts.
+- Notification retries are kept in memory; restarting the API drops pending ones (the
+  delivery log then shows the last error).
+- Scheduled backups need a folder mounted into the api container; there's no default
+  location.
 - Ping needs `net.ipv4.ping_group_range` (set in `docker-compose.yml`) or root; IPv6 targets
   need IPv6 inside the container.
 - Restoring a backup from a newer hub version is refused; upgrade first.

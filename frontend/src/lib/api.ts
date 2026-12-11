@@ -261,7 +261,8 @@ export interface Doc {
 
 export interface VaultItem {
   id: number;
-  service_id: number;
+  /** Null for shared items (Wi-Fi, router, ISP…) that belong to no service. */
+  service_id: number | null;
   type: "password" | "totp" | "note";
   name: string;
   username: string | null;
@@ -359,6 +360,7 @@ export interface SearchHit {
   url?: string | null;
   doc_id?: number;
   vault_id?: number;
+  vault_type?: "password" | "totp" | "note";
 }
 
 /** Site URL for a service; `tab` is "docs", "vault", … (Overview has no suffix). */
@@ -479,3 +481,72 @@ export interface GrafanaDashboardDetail {
   panels: { id: number; title: string; type: string | null }[];
   variables: string[];
 }
+
+// --- Phase 4 -----------------------------------------------------------------------------------
+
+/** GET /vault: an item with the service it belongs to (null when shared). */
+export interface VaultRow extends VaultItem {
+  service: { id: number; name: string; slug: string; icon: string | null } | null;
+}
+
+export interface PveSnapshot {
+  name: string;
+  description?: string;
+  snaptime?: number;
+  vmstate?: number;
+  parent?: string;
+  /** The snapshot the guest is running from now. */
+  current: boolean;
+}
+
+export interface Delivery {
+  id: number;
+  event: string;
+  title: string;
+  ok: boolean;
+  attempts: number;
+  error: string | null;
+  pending: boolean;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface HubMaintenance {
+  since: string;
+  until: string | null;
+  reason: string | null;
+  by: string | null;
+}
+
+export interface BackupSchedule {
+  enabled: boolean;
+  frequency: "daily" | "weekly";
+  hour: number;
+  weekday: number;
+  timezone: string;
+  keep: number;
+  include_history: boolean;
+  directory: string;
+}
+
+export interface BackupScheduleInfo {
+  schedule: BackupSchedule;
+  state: { last_attempt_at?: string; last_ok?: boolean; last_error?: string | null; last_file?: string; last_success_at?: string; last_size?: number };
+  folder_error: string | null;
+  next_run: string | null;
+  files: { name: string; size: number; created_at: string }[];
+}
+
+export interface AuditEntry {
+  id: number;
+  user: string | null;
+  action: string;
+  target: string | null;
+  detail: Record<string, unknown>;
+  ip: string | null;
+  created_at: string;
+}
+
+/** `/proxmox/:conn/:node/:kind/:vmid`, the guest page. */
+export const guestPath = (l: { connection_id: number; node: string; kind: string; vmid: number }) =>
+  `/proxmox/${l.connection_id}/${encodeURIComponent(l.node)}/${l.kind}/${l.vmid}`;
