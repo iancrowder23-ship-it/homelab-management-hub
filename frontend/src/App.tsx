@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { useAuth } from "./auth";
-import { ThemeProvider, Wallpaper } from "./theme";
+import { ThemeProvider } from "./theme";
+import Wallpaper from "./components/Wallpaper";
 import { servicePath } from "./lib/api";
 import { ServicesProvider } from "./lib/services";
 import Shell from "./components/Shell";

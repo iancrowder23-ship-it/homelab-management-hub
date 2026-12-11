@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
 from ..maintenance import clear_window, hub_window, set_window
 from ..models import AppSetting, AuditLog, Bookmark, Doc, Service, User, VaultItem
+from .backgrounds import BackgroundStyle, check_source
 
 router = APIRouter(tags=["settings"])
 
@@ -23,7 +24,9 @@ DEFAULT_APPEARANCE = {
     "title": "Homelab Hub",
     "theme": "auto",  # auto | light | dark
     "accent": "#0a84ff",
-    "wallpaper": "aurora",  # preset name or an image URL
+    "wallpaper": "aurora",  # preset name, an uploaded image ("bg:<id>") or an image URL
+    "wallpaper_dark": "",  # optional different background while the dark theme is on
+    "background": BackgroundStyle().model_dump(),  # how a custom image is fitted
     "glass_blur": 24,
     "glass_opacity": 0.55,
     "card_style": "comfortable",  # compact | comfortable
@@ -40,6 +43,16 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
 @router.put("/settings/appearance")
 def put_appearance(body: dict, db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
     clean = {k: v for k, v in body.items() if k in DEFAULT_APPEARANCE}
+    for key in ("wallpaper", "wallpaper_dark"):
+        if key in clean:
+            if not isinstance(clean[key], str):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{key} must be text")
+            check_source(clean[key])
+    if "background" in clean:
+        try:
+            clean["background"] = BackgroundStyle.model_validate(clean["background"] or {}).model_dump()
+        except ValidationError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     row = db.get(AppSetting, "appearance")
     if row:
         row.value = {**row.value, **clean}

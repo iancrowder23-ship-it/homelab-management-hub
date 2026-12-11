@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type Bookmark } from "../lib/api";
 import { ServiceIcon, errMsg } from "./common";
-import { Dialog, ConfirmDialog } from "../ui";
+import { Dialog, ConfirmDialog, useContextMenu } from "../ui";
+import { useBookmarkMenu } from "./HubContextMenu";
 
 /** Bookmarks grouped by category, in the order of each category's first bookmark. */
 export function byCategory(items: Bookmark[]): [string, Bookmark[]][] {
@@ -27,6 +28,8 @@ export function BookmarkSection({ bookmarks, editing, onChanged }: { bookmarks: 
   const [modal, setModal] = useState<{ bookmark?: Bookmark; category?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cats = byCategory(bookmarks);
+  const menu = useContextMenu();
+  const bookmarkMenu = useBookmarkMenu();
   if (!cats.length && !editing) return null;
 
   const move = async (b: Bookmark, dir: -1 | 1) => {
@@ -82,7 +85,7 @@ export function BookmarkSection({ bookmarks, editing, onChanged }: { bookmarks: 
             </div>
             <ul>
               {items.map((b, i) => (
-                <li key={b.id}>
+                <li key={b.id} onContextMenu={menu(bookmarkMenu(b, () => setModal({ bookmark: b }), onChanged))}>
                   <a href={b.url} target="_blank" rel="noopener noreferrer" title={b.description ?? b.url}>
                     <BookmarkIcon b={b} />
                     <span className="bookmark-text">

@@ -13,6 +13,7 @@ from ..deps import get_current_user, require_role
 from ..models import ROLES, User
 from ..security import hash_password
 from .auth import user_out
+from .backgrounds import BackgroundPref, check_source
 
 router = APIRouter(tags=["users"])
 
@@ -130,6 +131,10 @@ class PreferencesIn(BaseModel):
     group_order: list[int] | None = Field(default=None, max_length=500)
     # Phase 6: glass or solid panels; "auto" follows the system's reduce-transparency setting.
     surfaces: Literal["auto", "glass", "solid"] | None = None
+    # Their own background on top of the hub's (source None = use the hub's), and whether the
+    # hub's right-click menu replaces the browser's.
+    background: BackgroundPref | None = None
+    context_menu: bool | None = None
 
 
 @router.put("/me/preferences")
@@ -140,6 +145,9 @@ def update_preferences(prefs: PreferencesIn, db: Session = Depends(get_db), user
     for key in ("hidden_services", "group_order"):
         if key in changes:
             changes[key] = list(dict.fromkeys(changes[key] or []))
+    if changes.get("background") is not None:
+        check_source(changes["background"].get("source"))
+        check_source(changes["background"].get("source_dark"))
     if "collapsed_groups" in changes:
         changes["collapsed_groups"] = {k: v for k, v in (changes["collapsed_groups"] or {}).items() if k.isdigit()}
     user.preferences = {**(user.preferences or {}), **changes}

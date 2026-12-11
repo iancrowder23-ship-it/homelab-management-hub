@@ -3,6 +3,33 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Custom backgrounds and a right-click menu
+
+### Added
+- **Your own background images.** Settings › Appearance has a background library: upload,
+  drag in or paste a picture (huge photos are resized to 5K and compressed in the browser), or
+  use an image URL. Admins set the hub's background for everyone; under **Your background**
+  anyone can pick their own, just for them. Either can use a different image in dark mode.
+- **Smart scaling and positioning.** *Smart* fills the screen when that keeps most of the
+  picture, and fits it over a soft blurred copy when filling would crop too much (a portrait
+  photo on a wide monitor) or make a small image blurry. Tiny pattern images are tiled. Fill,
+  Fit, Stretch, Center and Tile are there too.
+- Each image gets a **focal point** found automatically (drag it to change it): it stays on
+  screen whatever the window shape, and the preview shows the crop on this screen, a phone or an
+  ultrawide. Also zoom, blur, colour, a backdrop choice, gentle parallax, **automatic dimming**
+  from the image's brightness so text stays readable, a warning when an image is too small for
+  your screen, and **Match accent to image**.
+- **Right-click menu.** Right-click a service for open app, site page, docs, copy URL/IP/SSH
+  command, pin, hide, check monitors, wake, maintenance and edit; a Proxmox guest for
+  start/shut down/reboot/console and copying its VMID; a bookmark to open, copy, edit or delete
+  it; a link or selected text to copy or search the hub. On empty space: back/forward/reload,
+  search, go to any page, next background, glass or solid panels, the hub theme (admins), the
+  Services page's own actions, and keyboard shortcuts. Shift + right-click (and text fields)
+  still give the browser's menu, and you can turn the hub's menu off in Appearance.
+
+### Upgrading
+- Migration 0009 (a `backgrounds` table) runs on start. Existing wallpapers keep working.
+
 ## 2026-12-11 — Official service logos, found automatically
 
 ### Added

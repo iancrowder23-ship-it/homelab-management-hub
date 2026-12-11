@@ -53,7 +53,7 @@ import { HeaderWidget } from "../components/WidgetView";
 import { BookmarkSection } from "../components/Bookmarks";
 import LayoutCustomizer, { personalGroupOrder } from "../components/LayoutCustomizer";
 import { Dot, ServiceIcon, errMsg } from "../components/common";
-import { ConfirmDialog, EmptyState, ErrorState, PageSkeleton, Kbd, useToast } from "../ui";
+import { ConfirmDialog, EmptyState, ErrorState, PageSkeleton, Kbd, useToast, usePageMenu } from "../ui";
 import { usePageTitle } from "../lib/title";
 import { useShortcut } from "../lib/shortcuts";
 
@@ -254,6 +254,50 @@ export default function ServicesPage() {
   };
 
   usePageTitle("Services");
+  usePageMenu([
+    {
+      title: "Services",
+      items: [
+        editor && { label: "Add service…", icon: <Plus />, onSelect: () => setServiceModal({}) },
+        editor && { label: "Add group…", icon: <Plus />, onSelect: () => setGroupModal({}) },
+        editor && {
+          label: editing ? "Done editing" : "Edit layout",
+          icon: editing ? <Check /> : <Pencil />,
+          hint: <Kbd combo="e" />,
+          onSelect: () => {
+            setEditing(!editing);
+            if (editing) reload();
+          },
+        },
+        { label: "Customize my view…", icon: <SlidersHorizontal />, onSelect: () => setCustomizing(true) },
+        {
+          label: "View",
+          icon: view === "grid" ? <LayoutGrid /> : <List />,
+          submenu: [
+            { label: "Grid", checked: view === "grid", onSelect: () => savePrefs({ services_view: "grid" }).catch(toast.error) },
+            { label: "List", checked: view === "list", onSelect: () => savePrefs({ services_view: "list" }).catch(toast.error) },
+          ],
+        },
+        {
+          label: "Sort",
+          icon: <List />,
+          submenu: (
+            [
+              ["manual", "My order"],
+              ["name", "Name"],
+              ["status", "Status (problems first)"],
+            ] as const
+          ).map(([id, label]) => ({ label, checked: sort === id, onSelect: () => savePrefs({ services_sort: id }).catch(toast.error) })),
+        },
+        (data?.header_widgets.length ?? 0) > 0 && {
+          label: prefs.hide_header_widgets ? "Show header widgets" : "Hide header widgets",
+          icon: prefs.hide_header_widgets ? <Eye /> : <EyeOff />,
+          onSelect: () => savePrefs({ hide_header_widgets: !prefs.hide_header_widgets }).catch(toast.error),
+        },
+        editor && { label: "Find missing logos", icon: <WandSparkles />, disabled: findingLogos, onSelect: findLogos },
+      ],
+    },
+  ]);
   useShortcut(
     "e",
     () => {

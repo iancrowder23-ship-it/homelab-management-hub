@@ -8,6 +8,8 @@ import { Dot, ServiceIcon } from "./common";
 import { StatsWidget } from "./WidgetView";
 import { useTheme } from "../theme";
 import { formatDateTime } from "../lib/format";
+import { useContextMenu } from "../ui";
+import { useServiceMenu } from "./HubContextMenu";
 
 /** "degraded, because the NAS is down" */
 export function degradedText(s: Service): string {
@@ -99,6 +101,8 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
   // Cards show one stats widget. Grafana panels are iframes, too heavy for a grid of cards.
   const cardWidgets = s.widgets.filter((w) => w.type !== "markdown" && w.type !== "grafana_panel");
   const latency = s.monitors.find((m) => m.last_latency_ms != null)?.last_latency_ms;
+  const menu = useContextMenu();
+  const serviceMenu = useServiceMenu();
 
   const body = (
     <>
@@ -132,7 +136,7 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
   }
 
   return (
-    <div className="card glass clickable">
+    <div className="card glass clickable" onContextMenu={menu(serviceMenu(s))}>
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>
         {body}
       </Link>
@@ -152,9 +156,11 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
 /** One row of the compact list view. */
 export function ServiceRow({ service: s }: { service: Service }) {
   const st = serviceStatus(s);
+  const menu = useContextMenu();
+  const serviceMenu = useServiceMenu();
   const latency = s.monitors.find((m) => m.last_latency_ms != null)?.last_latency_ms;
   return (
-    <div className="svc-row clickable">
+    <div className="svc-row clickable" onContextMenu={menu(serviceMenu(s))}>
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name} />
       <Dot status={st?.status} title={st?.title ?? "No monitors"} />
       <ServiceIcon icon={s.icon} name={s.name} />

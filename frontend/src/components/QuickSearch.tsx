@@ -44,11 +44,11 @@ const MAX_ACTIONS = 8;
  * actions; otherwise actions for whatever matches follow the results. Actions that change
  * something irreversible ask for a second Enter.
  */
-export default function QuickSearch({ onClose }: { onClose: () => void }) {
+export default function QuickSearch({ onClose, initialQuery = "" }: { onClose: () => void; initialQuery?: string }) {
   const nav = useNavigate();
   const { user } = useAuth();
   const { data, reload } = useServices();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [guests, setGuests] = useState<GuestRef[]>([]);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
