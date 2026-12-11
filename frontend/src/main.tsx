@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AuthProvider } from "./auth";
 import { ConfirmProvider, ToastProvider, TooltipLayer } from "./ui";
+import "./lib/fonts";
 import "./styles.css";
 
 document.documentElement.dataset.theme = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";

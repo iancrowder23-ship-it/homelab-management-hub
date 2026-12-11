@@ -1,0 +1,196 @@
+/* --- panels, tables -------------------------------------------------------------------- */
+.panel {
+  padding: calc(18px * var(--density)) calc(20px * var(--density));
+}
+.panel + .panel {
+  margin-top: 16px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.panel-head .grow {
+  flex: 1;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1000px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+table.list {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.list th {
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 6px 10px;
+}
+table.list td {
+  padding: calc(9px * var(--density)) 10px;
+  border-top: 1px solid var(--hairline);
+  vertical-align: middle;
+}
+table.list tr:hover td {
+  background: color-mix(in srgb, var(--fill) 50%, transparent);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fill-2);
+  overflow: hidden;
+  min-width: 70px;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.meter.hot > span {
+  background: var(--warn);
+}
+.meter.crit > span {
+  background: var(--bad);
+}
+.meter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.meter-row .meter {
+  flex: 1;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 18px;
+  font-size: var(--fs-body);
+}
+.kv dt {
+  color: var(--text-2);
+}
+.kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+
+.empty {
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--text-2);
+}
+.empty svg {
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+  opacity: 0.5;
+  margin-bottom: 8px;
+}
+
+.sparkline {
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 26px;
+}
+.sparkline span {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--good);
+  opacity: 0.85;
+}
+.sparkline span.down {
+  background: var(--bad);
+}
+.sparkline span.warn {
+  background: var(--warn);
+}
+
+/* --- markdown ---------------------------------------------------------------------------- */
+.markdown {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.markdown h1 {
+  font-size: calc(22px * var(--text-scale));
+  margin: 0.4em 0;
+}
+.markdown h2 {
+  font-size: calc(18px * var(--text-scale));
+  margin: 1.1em 0 0.4em;
+}
+.markdown h3 {
+  font-size: var(--fs-lg);
+  margin: 1em 0 0.3em;
+}
+.markdown pre {
+  background: var(--fill);
+  padding: 12px 14px;
+  border-radius: calc(10px * var(--radius-scale));
+  overflow-x: auto;
+}
+.markdown code {
+  background: var(--fill);
+  padding: 1px 5px;
+  border-radius: calc(5px * var(--radius-scale));
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--hairline);
+  padding: 5px 10px;
+}
+.markdown blockquote {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--accent);
+  color: var(--text-2);
+}
+.doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.doc-list button {
+  justify-content: flex-start;
+  background: transparent;
+  border-color: transparent;
+}
+.doc-list button.on {
+  background: var(--fill-2);
+}

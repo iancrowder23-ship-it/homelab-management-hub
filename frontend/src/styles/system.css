@@ -1,0 +1,189 @@
+/* --- system preferences ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  a.card:hover,
+  .card.clickable:hover {
+    transform: none;
+  }
+  .skeleton {
+    animation: none;
+  }
+}
+
+/* Solid surfaces instead of glass: the system's "reduce transparency" setting (Automatic), or
+   the per-user "Solid" choice in Settings › Appearance. */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-surfaces="auto"] .glass,
+  :root[data-surfaces="auto"] .board-tile,
+  :root[data-surfaces="auto"] .board-summary {
+    background: var(--solid-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-surfaces="auto"] .overlay {
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+:root[data-surfaces="solid"] .glass,
+:root[data-surfaces="solid"] .board-tile,
+:root[data-surfaces="solid"] .board-summary {
+  background: var(--solid-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-surfaces="solid"] .overlay {
+  background: rgba(0, 0, 0, 0.5);
+}
+:root[data-surfaces="solid"] .board-tile.down {
+  background: color-mix(in srgb, var(--bad) 20%, var(--solid-surface));
+}
+:root[data-surfaces="solid"] .board-tile.warn {
+  background: color-mix(in srgb, var(--warn) 16%, var(--solid-surface));
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme="light"] {
+    --text-2: rgba(0, 0, 0, 0.82);
+    --text-3: rgba(0, 0, 0, 0.7);
+    --hairline: rgba(0, 0, 0, 0.35);
+    --glass-border: rgba(0, 0, 0, 0.35);
+    --fill: rgba(120, 120, 128, 0.22);
+  }
+  :root[data-theme="dark"] {
+    --text-2: rgba(255, 255, 255, 0.88);
+    --text-3: rgba(255, 255, 255, 0.74);
+    --hairline: rgba(255, 255, 255, 0.4);
+    --glass-border: rgba(255, 255, 255, 0.4);
+    --fill: rgba(120, 120, 128, 0.4);
+  }
+  .glass {
+    --glass-opacity: 0.92 !important;
+  }
+  button,
+  .btn,
+  input,
+  select,
+  textarea {
+    border-color: var(--hairline);
+  }
+  :focus-visible {
+    outline-width: 3px;
+  }
+  .nav-link.active,
+  button.primary {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  }
+}
+@media (forced-colors: active) {
+  .dot {
+    forced-color-adjust: none;
+  }
+  .glass {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* --- browser differences ------------------------------------------------------------------------ */
+/* Without backdrop-filter (older Firefox ESR, some Linux builds) glass would turn see-through:
+   use a nearly opaque surface instead. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .board-tile,
+  .board-summary {
+    background: rgba(var(--glass-rgb), 0.94);
+  }
+}
+/* Firefox: big blur radii are slow there, so blur less and make up for it with opacity. */
+@supports (-moz-appearance: none) {
+  .glass {
+    -webkit-backdrop-filter: blur(min(var(--glass-blur), 14px)) saturate(160%);
+    backdrop-filter: blur(min(var(--glass-blur), 14px)) saturate(160%);
+    background: rgba(var(--glass-rgb), max(var(--glass-opacity), 0.68));
+  }
+}
+/* Thin, themed scrollbars everywhere (Windows shows chunky grey ones by default). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--fill-2) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--fill-2);
+  border-radius: calc(10px * var(--radius-scale));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* Leave room for the pin/open buttons in the card's bottom-right corner. */
+.card .card-text {
+  padding-right: 26px;
+}
+[data-density="compact"] .card .card-text {
+  padding-right: 22px;
+}
+/* Touch: the card's pin/open buttons are full-size tap targets, centred on the right, and the
+   latency/status line moves under the text so nothing overlaps. */
+@media (pointer: coarse) {
+  .card:has(.card-actions) {
+    padding-right: 104px;
+  }
+  .card .card-actions {
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+  }
+  .card .card-text {
+    padding-right: 0;
+  }
+  .card:has(.card-actions) .status-corner {
+    position: static;
+    order: 2;
+    justify-content: flex-start;
+  }
+  .status-summary button {
+    min-height: 40px;
+  }
+}
+/* Long option names never push a toolbar wider than the screen. */
+.toolbar select,
+.page-head select {
+  max-width: 100%;
+  min-width: 0;
+}
+.swatch {
+  flex-shrink: 0;
+}
+/* Settings: a horizontal strip of sections on tablets too. */
+@media (max-width: 1100px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    position: static;
+  }
+  .settings-nav .nav-link {
+    white-space: nowrap;
+  }
+}

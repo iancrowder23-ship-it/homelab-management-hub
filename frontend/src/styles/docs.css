@@ -1,0 +1,115 @@
+/* Doc history, attachments and printing */
+.doc-history {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  max-height: 70vh;
+}
+.doc-history .doc-list {
+  overflow-y: auto;
+}
+.diff {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 10px 0;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+.diff > div {
+  padding: 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-add {
+  background: color-mix(in srgb, var(--good) 20%, transparent);
+}
+.diff-del {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--bad) 50%, transparent);
+}
+.diff-same {
+  color: var(--text-2);
+}
+.attachments {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.attachments ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.attachments li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-ui);
+}
+.attachments li .faint {
+  font-size: var(--fs-sm);
+}
+.attachments li button {
+  margin-left: auto;
+}
+.print-only {
+  display: none;
+}
+@media print {
+  .sidebar,
+  .tabbar,
+  .page-head,
+  .breadcrumbs,
+  .tabs,
+  .doc-list,
+  .no-print,
+  .hub-banner,
+  .wallpaper {
+    display: none !important;
+  }
+  body,
+  .main,
+  .shell {
+    background: #fff !important;
+    color: #000 !important;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .glass {
+    background: none !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .grid-2 {
+    display: block !important;
+  }
+  .print-only {
+    display: block;
+  }
+  .markdown {
+    color: #000;
+  }
+  .markdown a {
+    color: #000;
+    text-decoration: underline;
+  }
+  .markdown pre,
+  .markdown code {
+    background: #f4f4f4 !important;
+    color: #000 !important;
+  }
+  .markdown pre {
+    white-space: pre-wrap;
+    break-inside: avoid;
+  }
+}

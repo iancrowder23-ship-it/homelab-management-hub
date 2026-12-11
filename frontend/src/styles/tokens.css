@@ -1,0 +1,180 @@
+/* Homelab Hub — macOS-style UI with liquid-glass surfaces.
+   Theme values are CSS variables; src/theme.tsx sets the user-configurable ones. */
+
+:root {
+  --accent: #0a84ff;
+  --glass-blur: 24px;
+  --glass-opacity: 0.55;
+
+  /* Fonts. The hub ships its own fonts (self-hosted, no CDN) so it looks the same on every
+     machine; data-font on <html> picks one (src/lib/fonts.ts loads the file). "System" uses
+     San Francisco / Segoe UI / Cantarell, as before. */
+  --font-system:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", Cantarell, Ubuntu,
+    "Noto Sans", system-ui, sans-serif;
+  --font: "Inter Variable", var(--font-system);
+  --mono:
+    "JetBrains Mono Variable", ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  /* Design tokens (Phase 6). Spacing is named by its size in px; utilities such as .mt-12
+     and .gap-6 use these. */
+  --space-0: 0;
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  /* Type scale: six steps, all multiplied by --text-scale (the per-user text size setting).
+     The older token names stay as aliases so every rule picks up the new steps. */
+  --text-scale: 1;
+  --fs-caption: calc(12px * var(--text-scale));
+  --fs-small: calc(13px * var(--text-scale));
+  --fs-body: calc(14px * var(--text-scale));
+  --fs-title: calc(16px * var(--text-scale));
+  --fs-heading: calc(20px * var(--text-scale));
+  --fs-display: calc(28px * var(--text-scale));
+  --fs-2xs: var(--fs-caption);
+  --fs-xs: var(--fs-caption);
+  --fs-sm: var(--fs-caption);
+  --fs-md: var(--fs-small);
+  --fs-ui: var(--fs-small);
+  --fs-base: var(--fs-body);
+  --fs-lg: var(--fs-title);
+  --fs-xl: var(--fs-heading);
+  --fs-2xl: var(--fs-heading);
+  --fs-3xl: var(--fs-display);
+  /* Initials drawn inside a small icon square: a glyph, not reading text. */
+  --fs-glyph: 11px;
+  /* Four weights. */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  /* Icon sizes. */
+  --icon-xs: 13px;
+  --icon-sm: 15px;
+  --icon: 16px;
+  --icon-md: 17px;
+  --icon-lg: 20px;
+  --icon-xl: 34px;
+  /* Radii. */
+  /* --radius-scale comes from the corner style setting (rounded 1, soft 0.6, sharp 0.3). */
+  --radius-scale: 1;
+  --radius-lg: calc(20px * var(--radius-scale));
+  --radius: calc(14px * var(--radius-scale));
+  --radius-md: calc(12px * var(--radius-scale));
+  --radius-sm: calc(9px * var(--radius-scale));
+  --radius-xs: calc(6px * var(--radius-scale));
+  --radius-pill: 999px;
+  /* Smallest comfortable touch target (Apple HIG / WCAG 2.5.5). */
+  --tap: 44px;
+
+  --good: #30d158;
+  --warn: #ffd60a;
+  --bad: #ff453a;
+  --muted-dot: #8e8e93;
+  /* Text on accent- or status-coloured fills, and the maintenance colour. */
+  --on-accent: #fff;
+  --maint: #ff9f0a;
+  /* Density (Settings › Appearance): multiplies card, row and list padding. */
+  --density: 1;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --text: #1d1d1f;
+  --text-2: rgba(29, 29, 31, 0.7);
+  --text-3: rgba(29, 29, 31, 0.64);
+  --glass-rgb: 255, 255, 255;
+  --glass-border: rgba(255, 255, 255, 0.65);
+  --glass-edge: rgba(255, 255, 255, 0.9);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-2: rgba(120, 120, 128, 0.2);
+  --shadow: 0 10px 40px rgba(31, 38, 64, 0.14), 0 1px 2px rgba(31, 38, 64, 0.08);
+  --input-bg: rgba(255, 255, 255, 0.7);
+  --warn: #e0a800;
+  --page-bg: #f2f2f7;
+  --solid-surface: #f5f5f7;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* A deep, near-black palette: neutral cool greys, quiet hairlines, softer whites and
+     slightly muted status colours, so the accent and real problems carry the colour. */
+  --text: #ececf0;
+  --text-2: rgba(236, 236, 240, 0.74);
+  --text-3: rgba(236, 236, 240, 0.6);
+  --glass-rgb: 17, 18, 22;
+  --glass-border: rgba(255, 255, 255, 0.065);
+  --glass-edge: rgba(255, 255, 255, 0.06);
+  --hairline: rgba(255, 255, 255, 0.07);
+  --fill: rgba(255, 255, 255, 0.045);
+  --fill-2: rgba(255, 255, 255, 0.085);
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --input-bg: rgba(0, 0, 0, 0.32);
+  --good: #3fbf76;
+  --warn: #e6b740;
+  --bad: #ef5a4f;
+  --muted-dot: #6e6e76;
+  --page-bg: #07080b;
+  --solid-surface: #131418;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  background: var(--page-bg);
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+h1 {
+  font-size: var(--fs-3xl);
+}
+h2 {
+  font-size: var(--fs-2xl);
+}
+h3 {
+  font-size: var(--fs-lg);
+}
+code,
+pre {
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}

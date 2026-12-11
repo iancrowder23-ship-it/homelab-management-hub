@@ -1,0 +1,492 @@
+/* --- look editor (Settings › Appearance) ---------------------------------------------------- */
+.look-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 24px;
+  align-items: start;
+}
+.look-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.look-preview {
+  position: sticky;
+  top: 16px;
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--hairline);
+}
+.look-preview .preview-cards {
+  grid-template-columns: 1fr !important;
+  gap: 8px;
+}
+@media (max-width: 1300px) {
+  .look-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-preview {
+    position: static;
+  }
+}
+.look-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 16px 24px;
+}
+.segmented.wrap {
+  flex-wrap: wrap;
+}
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+}
+.preset.on,
+.font-option.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.preset-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.font-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.font-option {
+  display: grid;
+  justify-content: stretch;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  text-align: left;
+  padding: 8px 12px;
+}
+.font-option > span:not(.font-sample) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.font-option .font-sample {
+  grid-row: span 2;
+  font-size: calc(24px * var(--text-scale));
+  line-height: 1;
+}
+.font-option .font-name {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.font-option .font-note {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+/* Each option shows its own font (the files load when the picker opens, see fonts.ts). */
+.font-option[data-font-preview="inter"] .font-sample,
+.font-option[data-font-preview="inter"] .font-name {
+  font-family: "Inter Variable", var(--font-system);
+}
+.font-option[data-font-preview="geist"] .font-sample,
+.font-option[data-font-preview="geist"] .font-name {
+  font-family: "Geist Variable", var(--font-system);
+}
+.font-option[data-font-preview="plex"] .font-sample,
+.font-option[data-font-preview="plex"] .font-name {
+  font-family: "IBM Plex Sans Variable", var(--font-system);
+}
+.font-option[data-font-preview="atkinson"] .font-sample,
+.font-option[data-font-preview="atkinson"] .font-name {
+  font-family: "Atkinson Hyperlegible Next Variable", var(--font-system);
+}
+.font-option[data-font-preview="system"] .font-sample,
+.font-option[data-font-preview="system"] .font-name {
+  font-family: var(--font-system);
+}
+
+/* Accent swatches: round, named on hover, the selected one ringed. */
+.accent-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.accent-picker .swatch {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+}
+.accent-picker .swatch.on {
+  box-shadow:
+    0 0 0 2px var(--page-bg),
+    0 0 0 4px var(--text);
+}
+.accent-picker .swatch.custom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: conic-gradient(#ff375f, #ff9f0a, #ffd60a, #30d158, #64d2ff, #0a84ff, #bf5af2, #ff375f);
+  color: #fff;
+}
+.accent-picker .swatch.custom svg {
+  width: 14px;
+  height: 14px;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6));
+}
+.accent-picker .swatch.none {
+  background: linear-gradient(135deg, transparent 46%, var(--text-3) 46%, var(--text-3) 54%, transparent 54%), var(--fill);
+}
+.accent-picker .swatch:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- dropdowns: one chevron and one look in every browser ------------------------------------ */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e96' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+select option {
+  background: var(--solid-surface);
+  color: var(--text);
+}
+/* Filter bars: dropdowns are as wide as their longest option, never stretched. */
+.toolbar select,
+.page-head select,
+.filters select {
+  width: auto;
+  max-width: 260px;
+}
+
+/* --- sliders ------------------------------------------------------------------------------- */
+input.range {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 22px;
+  background: transparent;
+  border: 0;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+input.range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 / var(--pct, 50%) 100% no-repeat,
+    var(--fill-2);
+}
+input.range::-moz-range-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+}
+input.range::-moz-range-progress {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+input.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+input.range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+input.range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+input.range:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- service cards ------------------------------------------------------------------------- */
+/* Problems stand out at a glance: a coloured edge and a faint tint, not only a small dot. */
+.card.down,
+.card.warn {
+  --edge: var(--bad);
+  box-shadow:
+    inset 3px 0 0 var(--edge),
+    var(--shadow);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--edge) 9%, transparent), transparent 55%);
+}
+.card.warn {
+  --edge: var(--warn);
+}
+.card .status-corner .pinned-mark {
+  width: 12px;
+  height: 12px;
+  fill: var(--warn);
+  color: var(--warn);
+}
+/* The pin/open buttons appear on hover over a solid backing, so they never sit on top of text. */
+@media (pointer: fine) {
+  .card .card-actions .pin.on {
+    opacity: 0;
+  }
+  .card:hover .card-actions .pin.on,
+  .card:focus-within .card-actions .pin.on {
+    opacity: 1;
+  }
+  .card .card-actions {
+    border-radius: var(--radius-sm);
+    padding: 1px;
+    transition: background 0.12s ease;
+  }
+  .card:hover .card-actions,
+  .card:focus-within .card-actions {
+    background: rgb(var(--glass-rgb));
+    box-shadow: -10px 0 10px -2px rgb(var(--glass-rgb));
+  }
+  .card .card-text {
+    padding-right: 4px;
+  }
+  .card .card-title {
+    padding-right: 64px;
+  }
+}
+
+/* Tile layout: a big icon with the name under it. */
+:root[data-layout="tile"] .cards {
+  grid-template-columns: repeat(auto-fill, minmax(calc(132px * var(--text-scale)), 1fr));
+}
+:root[data-layout="tile"] .card .card-top {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+:root[data-layout="tile"] .card .svc-icon {
+  width: 52px;
+  height: 52px;
+}
+:root[data-layout="tile"] .card .card-text {
+  width: 100%;
+  padding-right: 0;
+}
+:root[data-layout="tile"] .card .card-title {
+  padding-right: 0;
+}
+:root[data-layout="tile"] .card .card-desc {
+  display: none;
+}
+:root[data-layout="tile"] .card .status-corner {
+  top: 8px;
+  right: 8px;
+}
+:root[data-layout="tile"] .card .status-corner .latency {
+  display: none;
+}
+:root[data-layout="tile"] .card .card-actions {
+  top: 4px;
+  left: 4px;
+  right: auto;
+  bottom: auto;
+}
+
+/* --- status history: empty slots for checks that haven't happened yet --------------------- */
+.sparkline span.no-check {
+  height: 100%;
+  background: var(--fill-2);
+  opacity: 0.6;
+}
+
+/* Plain-language errors keep the raw message one hover away. */
+.raw-hint {
+  text-decoration: underline dotted var(--text-3);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+/* --- phones -------------------------------------------------------------------------------- */
+@media (pointer: coarse) {
+  /* The status dot is a badge on the icon's corner instead of a line of its own. */
+  .card:has(.card-actions) .status-corner {
+    position: absolute;
+    top: calc(12px * var(--density) + 26px);
+    left: calc(14px * var(--density) + 26px);
+    right: auto;
+    order: 0;
+    pointer-events: none;
+  }
+  .card .status-corner .latency,
+  .card .status-corner .pill.maint,
+  .card .status-corner .pinned-mark {
+    display: none;
+  }
+  .card .status-corner .dot {
+    box-shadow: 0 0 0 2px rgb(var(--glass-rgb));
+  }
+}
+@media (max-width: 760px) {
+  .status-summary button {
+    font-size: var(--fs-caption);
+    padding: 2px 8px;
+  }
+  .page-head h1 + .status-summary {
+    gap: 4px;
+  }
+  .header-widgets > .info-widget:has(.clock) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .clock .time {
+    font-size: var(--fs-heading);
+  }
+  .info-widget {
+    padding: 10px 14px;
+  }
+}
+
+/* --- bookmarks: the site's favicon, initials when it has none ------------------------------- */
+.svc-icon.favicon {
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+}
+.svc-icon.favicon img {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+}
+
+/* --- vault ---------------------------------------------------------------------------------- */
+.type-chip {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--text-2);
+}
+.type-chip svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+button.inline-copy {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+button.inline-copy svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* --- tables: columns sized to their content, one column takes the spare width ---------------- */
+table.list th.shrink,
+table.list td.shrink {
+  width: 1%;
+  white-space: nowrap;
+  padding-right: 28px;
+}
+table.list th.fill,
+table.list td.fill {
+  width: auto;
+}
+.field > .segmented {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+/* Tiles on touch screens: tap opens the site page; a small ↗ in the corner opens the app. Pin
+   from the card or list view. */
+@media (pointer: coarse) {
+  :root[data-layout="tile"] .card:has(.card-actions) {
+    padding-right: calc(14px * var(--density));
+  }
+  :root[data-layout="tile"] .card .card-actions {
+    top: 4px;
+    left: 4px;
+    transform: none;
+  }
+  :root[data-layout="tile"] .card .card-actions .pin {
+    display: none;
+  }
+  :root[data-layout="tile"] .card .card-actions .btn {
+    background: transparent;
+    border-color: transparent;
+  }
+  :root[data-layout="tile"] .card:has(.card-actions) .status-corner {
+    top: 10px;
+    left: auto;
+    right: 10px;
+  }
+  :root[data-layout="tile"] .card .svc-icon {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Touch: swatches keep their look but get a full 44 px tap area. */
+@media (pointer: coarse) {
+  .accent-picker {
+    gap: 0;
+  }
+  .accent-picker .swatch {
+    width: var(--tap);
+    height: var(--tap);
+    padding: 9px;
+    background-clip: content-box;
+    box-shadow: none;
+  }
+  .accent-picker .swatch.on {
+    box-shadow: inset 0 0 0 2px var(--text);
+  }
+}

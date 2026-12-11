@@ -1,0 +1,72 @@
+/* --- auth screens --------------------------------------------------------------------------- */
+.auth-wrap {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.auth-card {
+  width: min(400px, 100%);
+  padding: 30px 28px;
+  --glass-opacity: 0.7;
+  text-align: center;
+}
+.auth-card form {
+  text-align: left;
+}
+.auth-card .logo {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 10px;
+}
+.code-input {
+  font-size: var(--fs-3xl);
+  letter-spacing: 0.4em;
+  text-align: center;
+  font-family: var(--mono);
+}
+.qr {
+  background: #fff;
+  padding: 12px;
+  border-radius: calc(14px * var(--radius-scale));
+  display: inline-block;
+  margin: 12px 0;
+}
+
+/* --- console --------------------------------------------------------------------------------- */
+.console-wrap {
+  height: calc(100vh - 140px);
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.82);
+  border-radius: var(--radius);
+}
+.console-wrap .xterm {
+  height: 100%;
+}
+.console-wrap.vnc {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Proxmox task log + clickable rows */
+.task-log {
+  margin: 0;
+  max-height: 55vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: calc(10px * var(--radius-scale));
+  background: var(--fill);
+  font:
+    12px/1.45 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+tr.clickable {
+  cursor: pointer;
+}
+tr.clickable:hover td {
+  background: var(--fill);
+}

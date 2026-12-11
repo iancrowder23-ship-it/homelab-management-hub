@@ -5,6 +5,8 @@ import { GrafanaFrame } from "./Grafana";
 import { formatValue } from "../lib/format";
 import { useAuth } from "../auth";
 import { Markdown, usePoll } from "./common";
+import { useTheme } from "../theme";
+import { hour12 } from "../lib/look";
 
 const FRONTEND_TYPES = new Set(["clock", "search", "markdown", "iframe", "grafana_panel"]);
 
@@ -56,6 +58,7 @@ export function StatsWidget({ widget, interval = 30000 }: { widget: WidgetT; int
 
 function Clock({ format24 }: { format24?: boolean }) {
   const { user } = useAuth();
+  const { look } = useTheme();
   const [now, setNow] = useState(new Date());
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
@@ -65,11 +68,15 @@ function Clock({ format24 }: { format24?: boolean }) {
   const greeting = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   return (
     <div className="clock">
-      <div className="subtle">
-        {greeting}, {user?.display_name || user?.username}
+      <div className="time">
+        {now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: format24 ? false : hour12(look.time_format) })}
       </div>
-      <div className="time">{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: !format24 })}</div>
-      <div className="faint">{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
+      <div className="clock-text">
+        <div className="subtle">
+          {greeting}, {user?.display_name || user?.username}
+        </div>
+        <div className="faint">{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
+      </div>
     </div>
   );
 }

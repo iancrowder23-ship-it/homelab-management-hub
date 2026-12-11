@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Activity, Pencil, Play, Plus } from "lucide-react";
 import { api, type Monitor, type Service, type Uptime } from "../../lib/api";
-import { Dot, errMsg, usePoll } from "../common";
+import { Dot, errMsg, MonitorMessage, usePoll } from "../common";
 import MonitorHistory from "../MonitorHistory";
 import { UptimeTiles } from "./OverviewTab";
 import { EmptyState, TimeAgo } from "../../ui";
@@ -98,7 +98,7 @@ export default function MonitorsTab({ service, monitors, editor, onReload, onAdd
                       <div className="faint fs-sm">{m.target}</div>
                     </td>
                     <td className="subtle fs-sm">
-                      {m.last_message}
+                      <MonitorMessage message={m.last_message} target={m.target} />
                       <div className="faint">
                         <TimeAgo iso={m.last_checked} />
                         {m.last_latency_ms != null ? ` · ${m.last_latency_ms} ms` : ""}

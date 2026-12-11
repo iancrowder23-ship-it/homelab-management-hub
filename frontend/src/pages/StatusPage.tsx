@@ -4,7 +4,7 @@ import { Maximize2 } from "lucide-react";
 import { Activity, Pencil, Play, Plus } from "lucide-react";
 import { api, canEdit, servicePath, type Monitor, type Service } from "../lib/api";
 import { useAuth } from "../auth";
-import { Dot, usePoll } from "../components/common";
+import { Dot, MonitorMessage, usePoll } from "../components/common";
 import MonitorEditor from "../components/MonitorEditor";
 import MonitorHistory from "../components/MonitorHistory";
 import { EmptyState, TimeAgo, ErrorState, PageSkeleton } from "../ui";
@@ -98,7 +98,7 @@ export default function StatusPage() {
                       </div>
                     </td>
                     <td className="subtle fs-md">
-                      {m.last_message}
+                      <MonitorMessage message={m.last_message} target={m.target} />
                       <div className="faint">
                         <TimeAgo iso={m.last_checked} />
                       </div>

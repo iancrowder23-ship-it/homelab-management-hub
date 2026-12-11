@@ -153,6 +153,12 @@ def main() -> None:
     assert call("PUT", "/api/me/preferences", {"surfaces": "solid"})["surfaces"] == "solid"
     call("PUT", "/api/me/preferences", {"surfaces": "frosted"}, expect=422)
     call("PUT", "/api/me/preferences", {"surfaces": "auto"})
+    # Their own look: any key, None = the hub's default; bad values rejected.
+    look = call("PUT", "/api/me/preferences", {"look": {"font": "atkinson", "text_size": "l", "palette": "nord", "accent": None}})["look"]
+    assert look["font"] == "atkinson" and look["palette"] == "nord" and look["accent"] is None
+    call("PUT", "/api/me/preferences", {"look": {"font": "comic-sans"}}, expect=422)
+    call("PUT", "/api/me/preferences", {"look": {"accent": "red"}}, expect=422)
+    call("PUT", "/api/me/preferences", {"look": None})
     step("preferences: pinned, collapsed groups, view and sort saved per user; bad values rejected")
 
     # New app routes, and the old ones that now redirect in the app, all serve the SPA.
@@ -234,6 +240,13 @@ def main() -> None:
     assert call("GET", "/api/proxmox/resources") == {"connections": []}
     call("PUT", "/api/settings/appearance", {"accent": "#ff375f"})
     assert call("GET", "/api/settings")["appearance"]["accent"] == "#ff375f"
+    # Look defaults and admin custom CSS, validated.
+    a = call("PUT", "/api/settings/appearance", {"font": "geist", "card_style": "spacious", "corners": "soft", "custom_css": ":root{--radius:4px}"})
+    assert a["font"] == "geist" and a["card_style"] == "spacious" and a["custom_css"]
+    call("PUT", "/api/settings/appearance", {"font": None}, expect=422)
+    call("PUT", "/api/settings/appearance", {"palette": "neon"}, expect=422)
+    call("PUT", "/api/settings/appearance", {"custom_css": "x" * 20001}, expect=422)
+    call("PUT", "/api/settings/appearance", {"font": "inter", "card_style": "comfortable", "corners": "rounded", "custom_css": ""})
     assert any(a["action"] == "vault.reveal" for a in call("GET", "/api/audit")["entries"])
     step("search, Proxmox inventory, appearance settings, audit log")
 

@@ -14,23 +14,28 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..deps import ROLE_RANK, get_current_user, require_role
+from ..look import LOOK_DEFAULTS, LookIn
 from ..maintenance import clear_window, hub_window, set_window
 from ..models import AppSetting, AuditLog, Bookmark, Doc, Service, User, VaultItem
 from .backgrounds import BackgroundStyle, check_source
 
 router = APIRouter(tags=["settings"])
 
+# Longest admin custom CSS accepted.
+MAX_CUSTOM_CSS = 20_000
+
 DEFAULT_APPEARANCE = {
     "title": "Homelab Hub",
-    "theme": "auto",  # auto | light | dark
-    "accent": "#0a84ff",
+    # theme, accent, palette, font, text size, card_style (density), corners, card layout and
+    # clock format: the hub's defaults, which each user can override (app/look.py).
+    **LOOK_DEFAULTS,
     "wallpaper": "aurora",  # preset name, an uploaded image ("bg:<id>") or an image URL
     "wallpaper_dark": "",  # optional different background while the dark theme is on
     "background": BackgroundStyle().model_dump(),  # how a custom image is fitted
     "glass_blur": 24,
     "glass_opacity": 0.55,
-    "card_style": "comfortable",  # compact | comfortable
     "show_descriptions": True,
+    "custom_css": "",  # admin-only extra CSS, applied after the built-in styles
 }
 
 
@@ -43,6 +48,19 @@ def get_settings(db: Session = Depends(get_db), _: User = Depends(get_current_us
 @router.put("/settings/appearance")
 def put_appearance(body: dict, db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
     clean = {k: v for k, v in body.items() if k in DEFAULT_APPEARANCE}
+    look = {k: clean[k] for k in LOOK_DEFAULTS if k in clean}
+    try:
+        checked = LookIn.model_validate(look).model_dump(exclude_none=True)
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    for k in look:
+        if k not in checked:  # None is not a valid hub default
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{k} needs a value")
+    clean.update(checked)
+    if "custom_css" in clean:
+        css = clean["custom_css"]
+        if not isinstance(css, str) or len(css) > MAX_CUSTOM_CSS:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Custom CSS must be text, at most {MAX_CUSTOM_CSS} characters")
     for key in ("wallpaper", "wallpaper_dark"):
         if key in clean:
             if not isinstance(clean[key], str):

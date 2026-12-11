@@ -1,4 +1,5 @@
 // Thin fetch wrapper + shared types for the hub API.
+import type { CardLayout, Corners, FontId, Look, PaletteId, TextSize, TimeFormat } from "./look";
 
 export class ApiError extends Error {
   constructor(
@@ -125,6 +126,8 @@ export interface Preferences {
   background?: BackgroundPref | null;
   /** false: the browser's own right-click menu instead of the hub's. */
   context_menu?: boolean | null;
+  /** Their own theme, accent, font, text size, density, corners, card layout and clock. */
+  look?: LookPref | null;
 }
 
 export interface AuthStatus {
@@ -446,9 +449,22 @@ export interface Appearance {
   background: BackgroundStyle;
   glass_blur: number;
   glass_opacity: number;
-  card_style: "compact" | "comfortable";
+  card_style: "compact" | "comfortable" | "spacious";
   show_descriptions: boolean;
+  /** Look defaults (src/lib/look.ts); each user can override them in preferences.look. */
+  accent_dark: string;
+  palette: PaletteId;
+  font: FontId;
+  text_size: TextSize;
+  corners: Corners;
+  card_layout: CardLayout;
+  time_format: TimeFormat;
+  /** Extra CSS applied after the built-in styles (admins only). */
+  custom_css: string;
 }
+
+/** A user's own look; null or missing = the hub's default for that key. */
+export type LookPref = { [K in keyof Look]?: Look[K] | null };
 
 /** How a background image is fitted and toned. */
 export interface BackgroundStyle {

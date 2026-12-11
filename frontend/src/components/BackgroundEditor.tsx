@@ -31,7 +31,7 @@ import {
 } from "../lib/background";
 import { api } from "../lib/api";
 import { useBackgroundLayers, useBackgroundMeta } from "./Wallpaper";
-import { useConfirm, useToast } from "../ui";
+import { Range, useConfirm, useToast } from "../ui";
 
 export interface BgValue {
   /** Preset, "bg:<id>" or URL. Personal editor: "" = use the hub's background. */
@@ -443,8 +443,7 @@ function Tuner({
         </div>
         <label className="field">
           Zoom · {style.zoom.toFixed(2)}×
-          <input
-            type="range"
+          <Range
             min={1}
             max={3}
             step={0.05}
@@ -455,14 +454,13 @@ function Tuner({
         </label>
         <label className="field">
           Blur · {style.blur}px
-          <input type="range" min={0} max={40} value={style.blur} onChange={(e) => set({ blur: Number(e.target.value) })} />
+          <Range min={0} max={40} value={style.blur} onChange={(e) => set({ blur: Number(e.target.value) })} />
         </label>
         <div className="field">
           <span>
             {dark ? "Dim" : "Lighten"} · {Math.round(sc.alpha * 100)}%
           </span>
-          <input
-            type="range"
+          <Range
             min={0}
             max={85}
             value={style.auto_dim ? Math.round(sc.alpha * 100) : style.dim}
@@ -481,14 +479,7 @@ function Tuner({
         </div>
         <label className="field">
           Colour · {style.saturation}%
-          <input
-            type="range"
-            min={0}
-            max={200}
-            step={5}
-            value={style.saturation}
-            onChange={(e) => set({ saturation: Number(e.target.value) })}
-          />
+          <Range min={0} max={200} step={5} value={style.saturation} onChange={(e) => set({ saturation: Number(e.target.value) })} />
         </label>
         <div className="field">
           <span id="backdrop-label">Around a fitted image</span>

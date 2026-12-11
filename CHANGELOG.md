@@ -3,6 +3,45 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-11 — Readability and your own look
+
+### Added
+- **Your own look.** Settings › Appearance now has **Mine** and **Hub defaults** tabs. Under
+  Mine, each person can pick their own theme, accent (with a separate dark-mode accent), font,
+  text size, density, corner style, service layout and clock format, or leave any of them on
+  the hub's default. A live preview shows the change before you save.
+- **Bundled fonts**, so the hub looks the same on every computer: Inter (default), Geist, IBM
+  Plex Sans, Atkinson Hyperlegible (made for readability) or your system font. All are served
+  by the hub itself; nothing loads from the internet.
+- **Text size** (Small, Default, Large, Extra large) scales all text together.
+- **Theme presets**: Nord, Catppuccin, Solarized and High contrast, each with a matching accent.
+- **Spacious density** and **corner style** (Rounded, Soft, Sharp).
+- **Tile layout** for services: a big icon with the name under it.
+- **12- or 24-hour clock**, or follow your browser.
+- **Custom CSS** for admins, applied after the built-in styles.
+
+### Changed
+- Cleaner type: six text sizes instead of ten, nothing smaller than 12 px, four font weights,
+  and faint grey text is now dark or light enough to pass the WCAG AA contrast minimum.
+- Services that are down or warning get a coloured edge and tint, so they stand out at a glance.
+- The pin star no longer overlaps card descriptions; pin and open buttons appear on hover over a
+  solid backing, and a pinned service shows a small star by its status dot.
+- The clock widget takes one short row, without a leading zero.
+- Dropdowns and sliders look the same in every browser; filter dropdowns are sized to their
+  options.
+- Monitor errors are in plain language ("Can't find db: the name doesn't resolve in DNS"), with
+  the original message on hover.
+- Status history bars show empty slots for checks that haven't run yet, instead of one solid
+  block.
+- Bookmarks show the site's own icon where it has one.
+- The "0 up" count is hidden on the Services page.
+- Vault: clearer type icons and a copy button for usernames. Network: empty columns are hidden.
+- Phones: the status dot sits on the service icon's corner, so cards are shorter, and the clock
+  and status counts are smaller.
+
+### Upgrading
+- Nothing to do: no migration. Everyone keeps the hub's current look until they choose their own.
+
 ## 2026-12-11 — Cloudflare
 
 ### Added

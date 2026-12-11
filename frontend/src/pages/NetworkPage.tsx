@@ -71,6 +71,14 @@ function InventoryView() {
     )
     .sort((a, b) => ipKey(a.ip || a.host).localeCompare(ipKey(b.ip || b.host)) || a.name.localeCompare(b.name));
 
+  // Columns that are empty for every row are left out; the notes column takes the spare width.
+  const has = {
+    host: rows.some((r) => r.host),
+    ports: rows.some((r) => r.ports.length > 0),
+    mac: rows.some((r) => r.mac),
+    notes: rows.some((r) => r.port_clashes.length || r.mac_clash.length || r.shared_with.length || r.proxmox),
+  };
+
   return (
     <>
       <div className="toolbar">
@@ -105,12 +113,12 @@ function InventoryView() {
             <thead>
               <tr>
                 <th />
-                <th>Service</th>
-                <th>IP</th>
-                <th>Host</th>
-                <th>Ports</th>
-                <th>MAC</th>
-                <th>Notes</th>
+                <th className="shrink">Service</th>
+                <th className="shrink">IP</th>
+                {has.host && <th className="shrink">Host</th>}
+                {has.ports && <th>Ports</th>}
+                {has.mac && <th className="shrink">MAC</th>}
+                <th className="fill">{has.notes ? "Notes" : ""}</th>
               </tr>
             </thead>
             <tbody>
@@ -119,7 +127,7 @@ function InventoryView() {
                   <td className="w-20">
                     <Dot status={r.status} />
                   </td>
-                  <td>
+                  <td className="shrink">
                     <Link to={servicePath(r.slug)} className="row color-inherit">
                       <ServiceIcon icon={r.icon} name={r.name} />
                       <span>
@@ -128,22 +136,24 @@ function InventoryView() {
                       </span>
                     </Link>
                   </td>
-                  <td className="mono">{r.ip ?? <span className="faint">—</span>}</td>
-                  <td className="mono">{r.host ?? <span className="faint">—</span>}</td>
-                  <td>
-                    <div className="row wrap gap-4">
-                      {r.ports.map((p, i) => {
-                        const clash = r.port_clashes.some((c) => c.port === p.port && c.protocol === (p.protocol ?? "tcp"));
-                        return (
-                          <span key={i} className={`pill ${clash ? "bad" : ""}`} title={p.label ?? undefined}>
-                            {p.port}/{p.protocol ?? "tcp"}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </td>
-                  <td className="mono fs-sm">{r.mac ?? <span className="faint">—</span>}</td>
-                  <td className="subtle fs-sm">
+                  <td className="mono shrink">{r.ip ?? <span className="faint">—</span>}</td>
+                  {has.host && <td className="mono shrink">{r.host ?? <span className="faint">—</span>}</td>}
+                  {has.ports && (
+                    <td>
+                      <div className="row wrap gap-4">
+                        {r.ports.map((p, i) => {
+                          const clash = r.port_clashes.some((c) => c.port === p.port && c.protocol === (p.protocol ?? "tcp"));
+                          return (
+                            <span key={i} className={`pill ${clash ? "bad" : ""}`} title={p.label ?? undefined}>
+                              {p.port}/{p.protocol ?? "tcp"}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </td>
+                  )}
+                  {has.mac && <td className="mono fs-sm shrink">{r.mac ?? <span className="faint">—</span>}</td>}
+                  <td className="subtle fs-sm fill">
                     {r.port_clashes.length > 0 && (
                       <div className="error-text">
                         Port clash with {[...new Set(r.port_clashes.map((c) => `${c.service} (${c.port}/${c.protocol})`))].join(", ")}

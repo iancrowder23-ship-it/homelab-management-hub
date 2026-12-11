@@ -346,6 +346,10 @@ from the Tunnels tab) to get an alert when a tunnel drops.
   date, pages through older entries and exports CSV. Under Account you see your recent
   sign-ins, can **sign out everywhere else**, and can add **passkeys** to use instead of the
   TOTP code (TOTP stays required; passkeys need HTTPS).
+- **Your own look** (Settings → Appearance → Mine): theme, accent, font (Inter, Geist, IBM Plex
+  Sans, Atkinson Hyperlegible or system, all bundled), text size, density, corners, cards or
+  tiles, 12/24-hour clock and presets such as Nord or High contrast. Admins set the hub's
+  defaults under Hub defaults, plus optional custom CSS.
 - **Backgrounds** (Settings → Appearance): upload, drop or paste your own images (or use a
   URL), for the whole hub (admins) or just for yourself, with an optional dark-mode image.
   *Smart* scaling fills the screen around an automatically found focal point, or fits the
