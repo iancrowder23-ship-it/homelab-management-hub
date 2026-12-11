@@ -37,7 +37,7 @@ from ..backup_schedule import (
 )
 from ..db import get_db
 from ..deps import require_role
-from ..models import AppSetting, User
+from ..models import AppSetting, User, UserSession
 from ..proxmox import forget_all_tickets
 from .auth import ReauthIn, reauthenticate
 from .widgets import clear_widget_cache
@@ -95,6 +95,8 @@ def restore(body: RestoreIn, request: Request, db: Session = Depends(get_db), us
     reauthenticate(db, user, body, "backup")
     me = (user.id, user.username, user.session_version)
     used_counter = user.totp_last_counter
+    my_session = db.get(UserSession, getattr(request.state, "sid", None) or "")
+    my_session = {c.name: getattr(my_session, c.name) for c in UserSession.__table__.columns} if my_session else None
     try:
         counts = restore_backup(db, doc, body.recovery_key)
         db.commit()
@@ -111,6 +113,9 @@ def restore(body: RestoreIn, request: Request, db: Session = Depends(get_db), us
         restored_me.totp_last_counter = used_counter  # the code just used must not become replayable
     audit(db, restored_me, "backup.restore", detail={"tables": counts, "created_at": doc.get("created_at")}, request=request)
     still_signed_in = bool(restored_me and restored_me.id == me[0] and restored_me.session_version == me[2] and restored_me.is_active)
+    if still_signed_in and my_session:  # backups don't hold sign-ins: keep this browser's
+        db.add(UserSession(**my_session))
+        db.commit()
     return {"restored": counts, "signed_in": still_signed_in}
 
 

@@ -36,11 +36,13 @@ def verify_password(password_hash: str, password: str) -> bool:
         return False
 
 
-def create_session_token(user_id: int, session_version: int, stage: str) -> tuple[str, int]:
-    """Returns (token, max_age_seconds)."""
+def create_session_token(user_id: int, session_version: int, stage: str, sid: str | None = None) -> tuple[str, int]:
+    """Returns (token, max_age_seconds). Full sessions carry ``sid``, their row in ``sessions``."""
     ttl = STAGE_TTL.get(stage, timedelta(hours=settings.session_hours))
     now = datetime.now(UTC)
     payload = {"sub": str(user_id), "sv": session_version, "stage": stage, "iat": now, "exp": now + ttl}
+    if sid:
+        payload["sid"] = sid
     return jwt.encode(payload, settings.secret_key, algorithm="HS256"), int(ttl.total_seconds())
 
 

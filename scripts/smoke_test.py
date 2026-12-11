@@ -21,6 +21,10 @@ Wake-on-LAN, Docker containers, doc history/links/attachments, per-user layouts,
 and passkeys (with a small software authenticator; needs cryptography and cbor2).
 Recipes (SMOKE_RECIPES, with scripts/recipe-test): command access over the locked-down SSH key,
 runs on containers and a VM, secrets masked, snapshots and rollback, tags, cancel, schedules.
+Phase 7: signed-in devices, durable throttling, personal channels with quiet hours and digests,
+incidents, recurring maintenance windows, heartbeat monitors, vault hygiene and import, hardware,
+wall displays, container image updates, discovery; with the Proxmox mock (SMOKE_RECIPES) also
+backup coverage, node overview, disks, updates, config history, notes and tags, and a new container.
 """
 
 import base64
@@ -289,6 +293,7 @@ def main() -> None:
         cloudflare(viewer, secret)
     if RECIPES:
         recipes(viewer, secret)
+    phase7(viewer, secret)
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -625,7 +630,7 @@ def finishing(viewer, secret: str) -> None:
     chans = {c["name"]: c for c in call("GET", "/api/notifications/channels")}
     log = []
     for _ in range(20):
-        log = call("GET", f"/api/notifications/channels/{chans['alerts']['id']}/deliveries")
+        log = call("GET", f"/api/notifications/channels/{chans['alerts']['id']}/deliveries")["deliveries"]
         if any(d["title"].startswith("hub-maint-dead") for d in log):
             break
         time.sleep(0.5)
@@ -633,7 +638,7 @@ def finishing(viewer, secret: str) -> None:
     assert d["event"] == "monitor.down" and d["attempts"] == 1, d
     assert (d["ok"] and not d["pending"]) if SINK else (not d["ok"] and d["pending"] and d["error"]), d
     call("POST", f"/api/notifications/channels/{chans['hook']['id']}/test")
-    tested = call("GET", f"/api/notifications/channels/{chans['hook']['id']}/deliveries")
+    tested = call("GET", f"/api/notifications/channels/{chans['hook']['id']}/deliveries")["deliveries"]
     assert tested and tested[0]["event"] == "test" and not tested[0]["pending"], tested  # tests aren't retried
     call("GET", f"/api/notifications/channels/{chans['alerts']['id']}/deliveries", via=viewer, expect=403)
     step("delivery log: monitor alert recorded" + ("" if SINK else " and queued for retry") + "; test sends are not retried")
@@ -1351,6 +1356,247 @@ SSH_ORIGINAL_COMMAND='exec 999' /usr/local/sbin/homelab-hub-helper 2>&1 || true"
     actions = [e["action"] for e in call("GET", "/api/audit")["entries"]]
     assert {"recipe.create", "recipe.start", "recipe.run", "recipe.failed", "recipe.cancel", "proxmox.command_access"} <= set(actions)
     step("recipes: SSH key survives key rotation, host key can be re-pinned, everything is audited")
+
+
+def new_opener():
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def wait_for(fn, timeout: float = 20, every: float = 0.5):
+    deadline = time.time() + timeout
+    while True:
+        value = fn()
+        if value or time.time() > deadline:
+            return value
+        time.sleep(every)
+
+
+def wait_job(job_id: str, timeout: float = 90) -> dict:
+    def finished():
+        j = call("GET", f"/api/proxmox/jobs/{job_id}")
+        return j if j["state"] != "running" else None
+
+    return wait_for(finished, timeout)
+
+
+def phase7(viewer, secret: str) -> None:
+    """Phase 7: the gaps list."""
+    # Signed-in devices: each sign-in is its own session and can be signed out alone.
+    other = new_opener()
+    call("POST", "/api/auth/login", {"username": "admin", "password": PASSWORD}, via=other)
+    call("POST", "/api/auth/login/totp", {"code": fresh_code(secret)}, via=other, headers={"User-Agent": "Mozilla/5.0 (iPhone) Safari/1"})
+    mine = call("GET", "/api/auth/sessions")
+    assert sum(1 for x in mine if x["current"]) == 1 and len(mine) >= 2, mine
+    theirs = next(x for x in mine if not x["current"])
+    call("DELETE", "/api/auth/sessions/nope", expect=404)
+    call("DELETE", f"/api/auth/sessions/{theirs['id']}", via=viewer, expect=404)
+    call("DELETE", f"/api/auth/sessions/{theirs['id']}")
+    call("GET", "/api/auth/me", via=other, expect=401)
+    assert call("GET", "/api/auth/me")["username"] == "admin"
+    step("signed-in devices listed; one device signed out on its own")
+
+    stranger = new_opener()
+    for _ in range(10):
+        call("POST", "/api/auth/login", {"username": "nobody-here", "password": "wrong-password"}, via=stranger, expect=401)
+    call("POST", "/api/auth/login", {"username": "nobody-here", "password": "wrong-password"}, via=stranger, expect=429)
+    step("sign-in throttling (kept in the database)")
+
+    # Heartbeat monitors: a check-in URL, down when it reports a failure or goes quiet.
+    svc = call("GET", "/api/services/smoke-test")
+    hb = call("POST", "/api/monitors", {"name": "nightly-job", "type": "push", "target": "push", "service_id": svc["id"],
+                                        "interval_seconds": 3600, "config": {"grace_seconds": 60, "alert_after": 1, "nonce": "mine"}},
+              expect=201)
+    assert hb["push_path"].startswith(f"/api/hooks/push/{hb['id']}/") and hb["config"]["nonce"] != "mine", hb
+    assert "push_path" not in next(m for m in call("GET", "/api/monitors", via=viewer) if m["id"] == hb["id"])
+    call("GET", f"/api/hooks/push/{hb['id']}/wrongtoken", csrf=False, expect=404)
+    call("GET", hb["push_path"], csrf=False)
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == hb["id"])["status"] == "up"
+    call("POST", hb["push_path"] + "?status=down&msg=disk%20full", csrf=False)
+    m = next(m for m in call("GET", "/api/monitors") if m["id"] == hb["id"])
+    assert m["status"] == "down" and m["last_message"] == "disk full" and m["alert_state"] == "down", m
+    step("heartbeat monitor: check-ins by URL, a reported failure alerts")
+
+    # ...which opened an incident, and the recovery resolves it.
+    inc = wait_for(lambda: [i for i in call("GET", f"/api/incidents?service_id={svc['id']}&state=open") if i["monitor_id"] == hb["id"]])
+    assert inc and inc[0]["automatic"] and inc[0]["title"] == "nightly-job went down", inc
+    call("GET", hb["push_path"], csrf=False)
+    done = call("GET", f"/api/incidents?service_id={svc['id']}", via=viewer)
+    assert next(i for i in done if i["id"] == inc[0]["id"])["status"] == "resolved", done
+    renewed = call("POST", f"/api/monitors/{hb['id']}/push-url")
+    assert renewed["push_path"] != hb["push_path"]
+    call("GET", hb["push_path"], csrf=False, expect=404)
+    call("POST", "/api/incidents", {"title": "x"}, via=viewer, expect=403)
+    manual = call("POST", "/api/incidents", {"title": "Power cut", "severity": "down", "started_at": "2026-12-01T10:00:00Z"}, expect=201)
+    upd = call("PUT", f"/api/incidents/{manual['id']}", {**{k: manual[k] for k in ("title", "severity")}, "status": "resolved",
+                                                          "cause": "Storm", "resolved_at": "2026-12-01T11:30:00Z"})
+    assert upd["status"] == "resolved" and upd["minutes"] == 90 and upd["cause"] == "Storm", upd
+    call("PUT", f"/api/incidents/{manual['id']}", {"title": "Power cut", "status": "resolved", "resolved_at": "2026-11-01T00:00:00Z"},
+         expect=400)
+    step("incidents: opened and resolved by the monitor; logged, explained and resolved by hand")
+
+    # Recurring maintenance windows silence one service (or the hub) while they're open.
+    now = time.gmtime(time.time() - 300)
+    window = {"name": "Sunday backups", "days": list(range(7)), "start": f"{now.tm_hour:02d}:{now.tm_min:02d}", "minutes": 60,
+              "timezone": "UTC", "service_ids": [svc["id"]]}
+    call("PUT", "/api/maintenance/windows", {"windows": [window]}, via=viewer, expect=403)
+    call("PUT", "/api/maintenance/windows", {"windows": [{**window, "timezone": "Mars/Base"}]}, expect=400)
+    saved = call("PUT", "/api/maintenance/windows", {"windows": [window]})["windows"]
+    assert saved[0]["open"] and saved[0]["id"], saved
+    assert call("GET", "/api/maintenance", via=viewer)["windows"][0]["name"] == "Sunday backups"
+    quiet = call("POST", "/api/monitors", {"name": "in-window", "type": "tcp", "target": "127.0.0.1:1", "service_id": svc["id"],
+                                           "timeout_seconds": 2, "interval_seconds": 3600, "config": {"alert_after": 1}}, expect=201)
+    assert call("POST", f"/api/monitors/{quiet['id']}/run")["status"] == "down"
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == quiet["id"])["alert_state"] is None
+    call("PUT", "/api/maintenance/windows", {"windows": []})
+    call("POST", f"/api/monitors/{quiet['id']}/run")
+    assert next(m for m in call("GET", "/api/monitors") if m["id"] == quiet["id"])["alert_state"] == "down"
+    call("DELETE", f"/api/monitors/{quiet['id']}", expect=204)
+    step("recurring maintenance window: open now, holds the service's alerts; they flow again after")
+
+    # Personal notification channels: only what the role may see, filtered by service.
+    types = call("GET", "/api/notifications/types", via=viewer)
+    assert "security" not in types["allowed_events"] and "monitor.down" in types["allowed_events"], types
+    hook = SINK or "http://127.0.0.1:9/hook"
+    call("POST", "/api/notifications/mine", {"name": "mine", "type": "webhook", "config": {"url": hook}, "events": ["security"]},
+         via=viewer, expect=403)
+    mine_ch = call("POST", "/api/notifications/mine", {"name": "mine", "type": "webhook", "config": {"url": hook},
+                                                        "events": ["monitor.down", "incident"], "service_ids": [svc["id"]],
+                                                        "quiet": {"enabled": True, "start": "00:00", "end": "00:00", "urgent": False}},
+                   via=viewer, expect=201)
+    assert mine_ch["personal"] and mine_ch["in_quiet_hours"], mine_ch
+    assert all(c["id"] != mine_ch["id"] for c in call("GET", "/api/notifications/channels"))
+    call("PUT", f"/api/notifications/mine/{mine_ch['id']}", {"name": "x", "type": "webhook"}, expect=404)  # not the admin's
+    call("POST", "/api/notifications/channels", {"name": "phone", "type": "webpush", "config": {"subscription": "{}"}}, expect=400)
+    assert len(call("GET", "/api/notifications/push-key", via=viewer)["public_key"]) > 80
+    call("POST", "/api/incidents", {"title": "Held for later", "service_id": svc["id"]}, expect=201)
+    held = wait_for(lambda: call("GET", f"/api/notifications/mine/{mine_ch['id']}/deliveries", via=viewer)["held"])
+    assert held == 1, held  # quiet all day: held, not sent
+    call("DELETE", f"/api/notifications/mine/{mine_ch['id']}", via=viewer, expect=204)
+    step("personal channels: role-limited events, service filter, quiet hours hold events; web push key")
+
+    # Vault: hygiene report and Bitwarden import.
+    for name, pw in (("router", "same-password-123"), ("nas", "same-password-123"), ("printer", "admin")):
+        call("POST", "/api/vault", {"type": "password", "name": name, "secret": pw}, expect=201)
+    h = call("GET", "/api/vault/hygiene")
+    assert any({"router", "nas"} <= {r["name"] for r in group} for group in h["reused"]), h["reused"]
+    assert any(w["name"] == "printer" and "common" in w["reason"] for w in h["weak"]), h["weak"]
+    call("GET", "/api/vault/hygiene", via=viewer, expect=403)
+    export = {"encrypted": False, "folders": [{"id": "f1", "name": "Smoke Test"}], "items": [
+        {"type": 1, "name": "Admin UI", "folderId": "f1", "login": {"username": "root", "password": "Imp0rted!pass", "totp": "JBSWY3DPEHPK3PXP",
+                                                                      "uris": [{"uri": "https://web.example"}]}},
+        {"type": 2, "name": "Wi-Fi", "notes": "ssid: home"},
+    ]}
+    preview = call("POST", "/api/vault/import", {"data": export})
+    assert preview["created"] == 0 and preview["new"] == 3, preview
+    assert next(i for i in preview["items"] if i["name"] == "Admin UI")["service"]["name"] == "Smoke Test", preview
+    done = call("POST", "/api/vault/import", {"data": export, "apply": True})
+    assert done["created"] == 3, done
+    assert call("POST", "/api/vault/import", {"data": export, "apply": True})["created"] == 0  # already there
+    call("POST", "/api/vault/import", {"data": {"encrypted": True, "items": []}}, expect=400)
+    item = next(i for i in call("GET", "/api/vault?q=Admin UI") if i["type"] == "password")
+    assert call("POST", f"/api/vault/{item['id']}/reveal")["secret"] == "Imp0rted!pass"
+    step("vault: reused and weak passwords found; Bitwarden export previewed, imported once, placed by folder")
+
+    # Hardware records.
+    server = call("POST", "/api/assets", {"name": "PVE node", "kind": "server", "serial": "ABC123", "warranty_until": "2099-01-01"},
+                  expect=201)
+    drive = call("POST", "/api/assets", {"name": "Exos 2TB", "kind": "drive", "parent_id": server["id"]}, expect=201)
+    call("PUT", f"/api/assets/{server['id']}", {"name": "PVE node", "kind": "server", "parent_id": drive["id"]}, expect=400)
+    call("POST", "/api/assets", {"name": "x"}, via=viewer, expect=403)
+    assert {a["name"] for a in call("GET", "/api/assets", via=viewer)} >= {"PVE node", "Exos 2TB"}
+    step("hardware: machines and the drives inside them, no loops")
+
+    # Wall displays: paired by an admin with password + 2FA, then status only.
+    display = new_opener()
+    pair = call("POST", "/api/display/pair/start", via=display)
+    assert call("POST", "/api/display/pair/poll", {"code": pair["code"], "poll": pair["poll"]}, via=display)["paired"] is False
+    call("GET", "/api/display/board", via=display, expect=401)
+    call("POST", "/api/display/pair/approve", {"pair_code": pair["code"], "name": "Hall", "password": PASSWORD, "code": "000000"},
+         expect=400)
+    call("POST", "/api/display/pair/approve", {"pair_code": "ZZZZ-ZZZZ", "name": "Hall", "password": PASSWORD, "code": "000000"},
+         expect=404)
+    call("POST", "/api/display/pair/approve", {"pair_code": pair["code"], "name": "Hall", "password": PASSWORD,
+                                               "code": fresh_code(secret)})
+    assert call("POST", "/api/display/pair/poll", {"code": pair["code"], "poll": pair["poll"]}, via=display)["paired"] is True
+    board = call("GET", "/api/display/board", via=display)
+    smoke = next(x for x in board["services"] if x["slug"] == "smoke-test")
+    assert "url" not in smoke and "ip" not in smoke and smoke["monitors"], smoke
+    call("GET", "/api/dashboard", via=display, expect=401)
+    dev = next(d for d in call("GET", "/api/display/devices") if d["name"] == "Hall")
+    call("DELETE", f"/api/display/devices/{dev['id']}", expect=204)
+    call("GET", "/api/display/board", via=display, expect=401)
+    step("wall display: paired with password + 2FA, sees states only, removed at once")
+
+    # Container image updates and discovery work with nothing to find.
+    res = call("POST", "/api/updates/images/check")["result"]
+    assert "sources" in res and call("GET", "/api/updates/images")["result"]["checked_at"], res
+    call("GET", "/api/updates/images", via=viewer, expect=403)
+    assert call("GET", "/api/network/proxy-hosts", via=viewer)["sources"] == []
+    call("POST", "/api/network/scan", {"ip": "8.8.8.8"}, expect=400)
+    assert any(p["port"] == 8000 for p in call("POST", "/api/network/scan", {"ip": "127.0.0.1"})["open"]) or BASE.endswith(":8080")
+    for path in ("/updates", "/hardware", "/status/incidents", "/display", "/network/discover", "/network/proxy"):
+        assert b'<div id="root">' in call("GET", path, csrf=False), path
+    step("image update check, reverse-proxy cross-check and port scan answer; new pages are served")
+
+    if RECIPES:
+        phase7_proxmox(viewer)
+
+
+def phase7_proxmox(viewer) -> None:
+    conn = call("POST", "/api/proxmox/connections", {"name": "health-pve", "base_url": PVE_URL, "token_id": "root@pam!hub",
+                                                    "secret": "x", "verify_tls": False}, expect=201)
+    cid = conn["id"]
+    cov = call("GET", f"/api/proxmox/{cid}/backup-coverage", via=viewer)
+    states = {g["vmid"]: g["state"] for g in cov["guests"]}
+    assert states[101] == "ok" and states[102] == "stale" and states[201] == "never", states
+    assert cov["failed"] and cov["failed"][0]["vmid"] == "102" and cov["jobs"][0]["id"] == "backup-weekly", cov
+    nodes = call("GET", f"/api/proxmox/{cid}/nodes", via=viewer)
+    assert nodes[0]["cpu_model"].startswith("Intel") and any("enterprise" in w for w in nodes[0]["warnings"]), nodes
+    disks = call("GET", f"/api/proxmox/{cid}/pve/disks", via=viewer)
+    assert disks["pools"][0]["used_percent"] == 85.0 and "85% full" in disks["pools"][0]["problems"][0], disks
+    assert disks["disks"][1]["wearout"] == 97 and not disks["disks"][1]["problems"], disks
+    call("GET", f"/api/proxmox/{cid}/pve/updates", via=viewer, expect=403)
+    upd = call("GET", f"/api/proxmox/{cid}/pve/updates")
+    assert upd["source"] == "api" and upd["packages"][0]["package"] == "pve-manager", upd
+    step("Proxmox health: backup coverage, failed backups, node overview with repo warnings, ZFS fill, updates")
+
+    call("PATCH", f"/api/proxmox/{cid}/pve/lxc/101/meta", {"tags": ["Bad Tag"]}, expect=400)
+    call("PATCH", f"/api/proxmox/{cid}/pve/lxc/101/meta", {"tags": ["docker"]}, via=viewer, expect=403)
+    call("PATCH", f"/api/proxmox/{cid}/pve/lxc/101/meta", {"tags": ["debian", "docker", "web"], "description": "Front door"})
+    hist = call("GET", f"/api/proxmox/{cid}/pve/lxc/101/config-history", via=viewer)
+    assert hist[0]["config"]["tags"] == "debian;docker;web" and hist[0]["config"]["description"] == "Front door", hist
+    call("PATCH", f"/api/proxmox/{cid}/pve/lxc/101/meta", {"description": ""})
+    hist = call("GET", f"/api/proxmox/{cid}/pve/lxc/101/config-history")
+    assert len(hist) >= 2 and "description" not in hist[0]["config"], hist
+    step("guest notes and tags edited; config history keeps each version")
+
+    opts = call("GET", f"/api/proxmox/{cid}/pve/create-options")
+    assert opts["templates"][0]["volid"].startswith("local:vztmpl/") and opts["bridges"] == ["vmbr0"], opts
+    call("GET", f"/api/proxmox/{cid}/pve/create-options", via=viewer, expect=403)
+    base = {"hostname": "fresh", "template": opts["templates"][0]["volid"], "storage": "local-zfs", "update": False, "tools": False,
+            "ip": "10.0.0.50/24", "gateway": "10.0.0.1", "tags": ["new"], "service_port": 8080}
+    call("POST", f"/api/proxmox/{cid}/pve/lxc", base, expect=400)  # no password or key
+    call("POST", f"/api/proxmox/{cid}/pve/lxc", {**base, "password": "hunter22", "ip": "10.0.0.50"}, expect=400)
+    job = call("POST", f"/api/proxmox/{cid}/pve/lxc", {**base, "password": "hunter22"}, expect=202)
+    job = wait_job(job["id"])
+    assert job and job["state"] == "ok", job
+    made = call("GET", f"/api/services/{job['service_slug']}")
+    assert made["proxmox"]["vmid"] == job["vmid"] and made["ip"] == "10.0.0.50" and made["url"] == "http://10.0.0.50:8080", made
+    assert any(a["action"] == "proxmox.create" for a in call("GET", "/api/audit?action=proxmox.create")["entries"])
+    step("new container: created from a template, started, with its service page")
+
+    found = call("GET", "/api/network/discover")
+    assert any(g["vmid"] == 201 for g in found["guests"]) and all(g["vmid"] != job["vmid"] for g in found["guests"]), found
+    call("POST", "/api/proxmox/stacks", {"connection_id": cid, "node": "pve", "kind": "lxc", "vmid": 101, "name": "web",
+                                         "compose": "not: [valid"}, expect=400)
+    call("POST", "/api/proxmox/stacks", {"connection_id": cid, "node": "pve", "kind": "lxc", "vmid": 101, "name": "web",
+                                         "compose": "version: '3'\nfoo: bar\n"}, expect=400)
+    rule = call("POST", "/api/automations", {"name": "set up new docker CTs", "kind": "recipe_on_new",
+                                             "config": {"recipe_id": call("GET", "/api/recipes")[0]["id"], "tags": ["docker"]}}, expect=201)
+    assert rule["kind"] == "recipe_on_new"
+    call("DELETE", f"/api/automations/{rule['id']}", expect=204)
+    call("DELETE", f"/api/proxmox/connections/{cid}", expect=204)
+    step("discovery lists unlinked guests; stack files are checked; new-guest recipe rule saved")
 
 
 if __name__ == "__main__":

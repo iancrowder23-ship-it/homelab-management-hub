@@ -7,7 +7,8 @@ its own key. That key is locked down: its authorized_keys line is
 
 so whatever the hub asks for, sshd only ever runs the helper below, which allows a short list of
 verbs on one container at a time (run a script inside it, read its config, and two fixed config
-changes for Docker and Tailscale). It can't open a shell on the node.
+changes for Docker and Tailscale), plus a read-only list of the node's pending updates. It can't open
+a shell on the node.
 
 The key pair is made on first use and kept in the ``ssh`` integrations row (secret purpose
 "integration", so key rotation and hub backups cover it). Each connection pins the node's host
@@ -36,7 +37,7 @@ from .models import Integration, ProxmoxConnection
 
 PURPOSE = "ssh"
 HELPER_PATH = "/usr/local/sbin/homelab-hub-helper"
-HELPER_VERSION = 1
+HELPER_VERSION = 2
 KEY_COMMENT = "homelab-hub"
 HOST_ACTIONS = ("docker-ready", "tun-device")
 
@@ -44,6 +45,7 @@ HELPER = r"""#!/bin/bash
 # homelab-hub-helper: the only program the Homelab Hub's SSH key may run (see the
 # command="..." option on its line in /root/.ssh/authorized_keys). One verb, one guest:
 #   ping                       version check
+#   apt-list                   the node's pending package updates (read-only, from apt's cache)
 #   exec <vmid>                run the script on stdin inside container <vmid>
 #   config <vmid>              print the container's config
 #   docker-ready <vmid> [apparmor]   nesting (+ keyctl when unprivileged); optional AppArmor unconfined
@@ -58,6 +60,11 @@ fail() { echo "homelab-hub-helper: $*" >&2; exit 64; }
 if [ "${verb:-}" = ping ]; then
   echo "homelab-hub-helper $VERSION"
   pveversion 2>/dev/null || true
+  exit 0
+fi
+if [ "${verb:-}" = apt-list ]; then
+  [ -z "${vmid:-}" ] || fail "apt-list takes no arguments"
+  apt list --upgradable 2>/dev/null | tail -n +2
   exit 0
 fi
 case "${vmid:-}" in ''|*[!0-9]*) fail "a numeric guest id is needed" ;; esac

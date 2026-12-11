@@ -6,6 +6,10 @@ guest_backup     runs on a schedule (the same daily/weekly slots as scheduled hu
 recipe           runs a recipe (app/recipes.py) on chosen guests and/or every guest with a
                  Proxmox tag, on the same daily/weekly slots. Secret variable values are in
                  secret_config_enc {"variables": {...}}.
+recipe_on_new    runs a recipe once on each guest that newly carries one of its Proxmox tags (a new
+                 container, or an old one that was just tagged). The health watcher looks every
+                 two minutes; config["seen"] holds the guests already handled, and the first
+                 look only records the guests that are there already.
 monitor_webhook  when a monitor alerts (the same down / warn / recovered events that go to
                  notification channels, so maintenance and alert thresholds apply), POSTs JSON
                  to a URL. ``on_monitor_alert`` is called from monitoring.save_result.
@@ -34,7 +38,7 @@ from .notify import Event
 log = logging.getLogger("hub.automations")
 
 PURPOSE = "automation"
-KINDS = ("guest_backup", "recipe", "monitor_webhook")
+KINDS = ("guest_backup", "recipe", "monitor_webhook", "recipe_on_new")
 SCHEDULED = ("guest_backup", "recipe")
 MONITOR_EVENTS = ("monitor.down", "monitor.warn", "monitor.up")
 SCHEDULE_DEFAULTS = {"frequency": "daily", "hour": 3, "weekday": 0, "timezone": "UTC"}
@@ -209,3 +213,43 @@ def test_webhook(automation_id: int, user=None) -> tuple[bool, str]:
         ok, message = post_webhook(a, event, service)
     _record(automation_id, ok, message, user, {"event": "test"})
     return ok, message
+
+
+# --- recipes on new guests ----------------------------------------------------------------
+
+
+async def run_new_guest_automations() -> None:
+    from .recipes import resolve_targets, run_scheduled
+
+    def load():
+        with SessionLocal() as db:
+            return [(a.id, dict(a.config)) for a in db.scalars(select(Automation).where(Automation.enabled,
+                                                                                         Automation.kind == "recipe_on_new"))]
+
+    rules = await asyncio.to_thread(load)
+    for automation_id, cfg in rules:
+        if automation_id in _running:
+            continue
+        guests = await resolve_targets([], cfg.get("tags") or [])
+        keys = {f"{g.connection_id}:{g.vmid}": g for g in guests}
+        seen = set(cfg.get("seen") or [])
+        new = [g for k, g in keys.items() if k not in seen]
+
+        def save(seen_now: set[str], automation_id: int = automation_id) -> None:
+            with SessionLocal() as db:
+                a = db.get(Automation, automation_id)
+                if a:
+                    a.config = {**(a.config or {}), "seen": sorted(seen_now), "seeded": True}
+                    db.commit()
+
+        if not cfg.get("seeded"):
+            await asyncio.to_thread(save, set(keys))
+            continue
+        # Guests that no longer match are forgotten, so tagging one again later runs it again.
+        await asyncio.to_thread(save, (seen | {f"{g.connection_id}:{g.vmid}" for g in new}) & set(keys))
+        if new:
+            _running.add(automation_id)
+            try:
+                await run_scheduled(automation_id, "new guest", None, new)
+            finally:
+                _running.discard(automation_id)

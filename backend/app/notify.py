@@ -9,11 +9,20 @@ Each channel subscribes to event kinds:
   security       sign-in lockouts, recovery-key views, key rotation, restores, new admins
   proxmox        power actions and backups started from the hub
   grafana        Grafana alerts posted to the hub's webhook, firing and resolved
+  incident       an incident opened or resolved (app/incidents.py)
+  health         backups missing or failed, disk and pool problems, updates, warranties (app/health.py)
 
 Delivery runs on a small thread pool so a slow SMTP server or webhook never blocks a
 request or the monitor scheduler. Every send records ``last_sent_at`` / ``last_error`` on
 the channel, and a row in ``notification_deliveries`` (the last 50 per channel), so the
-settings page can show whether it works. A failed send is retried three times with back-off.
+settings page can show whether it works. A failed send is retried three times with back-off;
+the retry time and the event are on the delivery row, so a restart picks them up again.
+
+Per channel: ``service_ids`` keeps only events about those services; ``quiet`` hours hold
+events (optionally except "down" alerts) and send one summary when they end; ``digest`` holds
+everything and sends one summary a day. Held events wait in ``notification_queue``.
+Personal channels (``owner_id`` set) only get the kinds their owner's role may see
+(ROLE_KINDS), and are the only place "webpush" (the installed app) channels live.
 
 While a hub-wide maintenance window is on, monitor and Grafana alerts are not sent at all
 (see app/maintenance.py); security and Proxmox events still are.
@@ -27,18 +36,19 @@ import logging
 import re
 import smtplib
 import ssl
-import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
+from datetime import time as dtime
 from email.message import EmailMessage
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from .crypto import decrypt_json
 from .db import SessionLocal
-from .models import AppSetting, NotificationChannel, NotificationDelivery
+from .models import AppSetting, NotificationChannel, NotificationDelivery, NotificationQueue, User
 from .widgets.registry import FieldDef
 
 log = logging.getLogger("hub.notify")
@@ -51,8 +61,16 @@ EVENT_KINDS = {
     "security": "Security events",
     "proxmox": "Proxmox actions",
     "grafana": "Grafana alerts",
+    "incident": "Incidents",
+    "health": "Backups, disks and updates",
 }
 DEFAULT_EVENTS = ["monitor.down", "monitor.warn", "monitor.up", "security"]
+# What a personal channel may receive, by its owner's role.
+ROLE_KINDS = {
+    "viewer": {"monitor.down", "monitor.warn", "monitor.up", "incident"},
+    "editor": {"monitor.down", "monitor.warn", "monitor.up", "incident", "proxmox", "grafana", "health"},
+    "admin": set(EVENT_KINDS),
+}
 
 
 @dataclass
@@ -62,7 +80,15 @@ class Event:
     message: str
     severity: str = "info"  # bad | warn | good | info
     path: str | None = None  # hub path to link to, e.g. /status or /services/<slug>
-    data: dict = field(default_factory=dict)
+    data: dict = field(default_factory=dict)  # data["service_id"] lets channels filter by service
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Event:
+        return cls(d.get("kind", "info"), d.get("title", ""), d.get("message", ""), d.get("severity", "info"), d.get("path"),
+                   d.get("data") or {})
 
 
 @dataclass
@@ -71,11 +97,11 @@ class ChannelType:
     name: str
     fields: list[FieldDef]
     description: str = ""
+    personal_only: bool = False  # made by a browser for its own user (web push)
 
     def meta(self) -> dict:
-        from dataclasses import asdict
-
-        return {"key": self.key, "name": self.name, "description": self.description, "fields": [asdict(f) for f in self.fields]}
+        return {"key": self.key, "name": self.name, "description": self.description, "fields": [asdict(f) for f in self.fields],
+                "personal_only": self.personal_only}
 
 
 TYPES: dict[str, ChannelType] = {
@@ -128,6 +154,12 @@ TYPES: dict[str, ChannelType] = {
                 FieldDef("to_addr", "To", placeholder="you@example.com"),
             ],
         ),
+        ChannelType(
+            "webpush", "This device (app notifications)",
+            [FieldDef("subscription", "Browser subscription", secret=True, kind="json")],
+            "Notifications from the installed hub app on this phone or computer. Needs HTTPS (tailscale serve).",
+            personal_only=True,
+        ),
     ]
 }
 
@@ -166,6 +198,9 @@ def send(type_key: str, cfg: dict, event: Event, base_url: str = "") -> None:
 
     if type_key == "email":
         _send_email(cfg, event, text)
+        return
+    if type_key == "webpush":
+        _send_push(cfg, event, link)
         return
 
     with httpx.Client(timeout=10, follow_redirects=True) as c:
@@ -229,6 +264,24 @@ def _send_email(cfg: dict, event: Event, text: str) -> None:
         smtp.send_message(msg)
 
 
+def _send_push(cfg: dict, event: Event, link: str | None) -> None:
+    from . import webpush
+
+    sub = cfg.get("subscription")
+    if isinstance(sub, str):
+        sub = json.loads(sub or "{}")
+    with SessionLocal() as db:
+        key, public = webpush.vapid_keys(db)
+    base = hub_base_url()
+    subject = base if base.startswith("https://") else "mailto:homelab-hub@example.com"
+    message = {"title": event.title, "body": event.message, "url": event.path or "/", "tag": event.kind,
+               "severity": event.severity}
+    try:
+        webpush.send(sub or {}, message, key, public, subject, "high" if event.severity == "bad" else "normal")
+    except webpush.PushError as exc:
+        raise NotifyError(str(exc)) from exc
+
+
 def channel_config(ch: NotificationChannel) -> dict:
     return {**(ch.config or {}), **(decrypt_json(ch.secret_config_enc, PURPOSE, {}) or {})}
 
@@ -238,8 +291,8 @@ def channel_config(ch: NotificationChannel) -> dict:
 # copes with counters that reset on restart.
 FAILED: dict[str, int] = {}
 
-# Seconds to wait before the 2nd, 3rd and 4th attempt. Retries live in memory, so a restart
-# drops any that are pending; the delivery log then shows the event as failed.
+# Seconds to wait before the 2nd, 3rd and 4th attempt. The next attempt's time and the event are
+# stored on the delivery row, and process_due() (called by the monitor runner) sends them.
 RETRY_DELAYS = (10, 60, 300)
 LOG_KEEP = 50  # deliveries kept per channel
 
@@ -268,7 +321,8 @@ def _attempt(channel_id: int, event: Event) -> str | None:
 
 
 def _record(channel_id: int, event: Event, delivery_id: int | None, attempts: int, error: str | None, final: bool) -> int | None:
-    """Create or update the delivery log row; prune the channel's log to LOG_KEEP rows."""
+    """Create or update the delivery log row; prune the channel's log to LOG_KEEP rows. While
+    retries are due the row keeps the event and the next attempt's time."""
     with SessionLocal() as db:
         if not db.get(NotificationChannel, channel_id):
             return None
@@ -279,6 +333,10 @@ def _record(channel_id: int, event: Event, delivery_id: int | None, attempts: in
         row.attempts, row.error, row.ok = attempts, error, error is None
         if final:
             row.finished_at = datetime.now(UTC)
+            row.payload, row.next_attempt_at = None, None
+        else:
+            row.payload = event.to_dict()
+            row.next_attempt_at = datetime.now(UTC) + timedelta(seconds=RETRY_DELAYS[min(attempts, len(RETRY_DELAYS)) - 1])
         db.flush()
         keep = select(NotificationDelivery.id).where(NotificationDelivery.channel_id == channel_id) \
             .order_by(NotificationDelivery.id.desc()).limit(LOG_KEEP)
@@ -296,21 +354,24 @@ def _failed_for_good(channel_id: int) -> None:
 
 
 def deliver(channel_id: int, event: Event, retry: bool = True) -> str | None:
-    """Send to one channel now and log it. A failure is retried in the background (see
-    RETRY_DELAYS) unless ``retry`` is false. Returns the first attempt's error, if any."""
+    """Send to one channel now and log it. A failure is retried later (see RETRY_DELAYS) unless
+    ``retry`` is false. Returns the first attempt's error, if any."""
     error = _attempt(channel_id, event)
     if error == "channel not found":
         return error
     final = error is None or not retry
-    delivery_id = _record(channel_id, event, None, 1, error, final)
+    _record(channel_id, event, None, 1, error, final)
     if error and final:
         _failed_for_good(channel_id)
-    elif error and delivery_id:
-        _schedule_retry(channel_id, event, delivery_id, 2)
     return error
 
 
-def _retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> None:
+def _retry(delivery_id: int) -> None:
+    with SessionLocal() as db:
+        row = db.get(NotificationDelivery, delivery_id)
+        if not row or row.finished_at or not row.payload:
+            return
+        channel_id, event, attempt = row.channel_id, Event.from_dict(row.payload), row.attempts + 1
     error = _attempt(channel_id, event)
     if error == "channel not found":
         return
@@ -319,31 +380,77 @@ def _retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> Non
         return
     if error and final:
         _failed_for_good(channel_id)
-    elif error:
-        _schedule_retry(channel_id, event, delivery_id, attempt + 1)
-
-
-def _schedule_retry(channel_id: int, event: Event, delivery_id: int, attempt: int) -> None:
-    def fire() -> None:
-        with contextlib.suppress(RuntimeError):  # pool shut down during exit
-            _pool.submit(_retry, channel_id, event, delivery_id, attempt)
-
-    timer = threading.Timer(RETRY_DELAYS[attempt - 2], fire)
-    timer.daemon = True
-    timer.start()
 
 
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="notify")
 
 
+# --- routing: filters, quiet hours and digests ----------------------------------------------
+
+
+def _zone(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
+
+
+def _hm(v: str | None, default: str) -> dtime:
+    try:
+        h, m = (v or default).split(":")
+        return dtime(int(h) % 24, int(m) % 60)
+    except ValueError:
+        h, m = default.split(":")
+        return dtime(int(h), int(m))
+
+
+def in_quiet_hours(quiet: dict | None, now: datetime | None = None) -> bool:
+    q = quiet or {}
+    if not q.get("enabled"):
+        return False
+    local = (now or datetime.now(UTC)).astimezone(_zone(q.get("timezone"))).time()
+    start, end = _hm(q.get("start"), "22:00"), _hm(q.get("end"), "07:00")
+    if start == end:
+        return True
+    return start <= local < end if start < end else (local >= start or local < end)
+
+
+def allowed_kinds(ch: NotificationChannel, owner: User | None) -> set[str]:
+    kinds = set(ch.events or [])
+    if ch.owner_id:
+        kinds &= ROLE_KINDS.get(owner.role if owner and owner.is_active else "", set())
+    return kinds
+
+
+def wants(ch: NotificationChannel, owner: User | None, event: Event) -> bool:
+    if event.kind not in allowed_kinds(ch, owner):
+        return False
+    sid = (event.data or {}).get("service_id")
+    return not (ch.service_ids and sid is not None and int(sid) not in {int(x) for x in ch.service_ids})
+
+
+def _held(ch: NotificationChannel, event: Event, now: datetime) -> bool:
+    if (ch.digest or {}).get("enabled"):
+        return True
+    if in_quiet_hours(ch.quiet, now):
+        return not ((ch.quiet or {}).get("urgent", True) and event.kind == "monitor.down")
+    return False
+
+
 def _fan_out(event: Event) -> None:
+    now = datetime.now(UTC)
+    send_now: list[int] = []
     with SessionLocal() as db:
-        ids = [
-            ch.id
-            for ch in db.scalars(select(NotificationChannel).where(NotificationChannel.enabled))
-            if event.kind in (ch.events or [])
-        ]
-    for cid in ids:
+        owners = {u.id: u for u in db.scalars(select(User))}
+        for ch in db.scalars(select(NotificationChannel).where(NotificationChannel.enabled)):
+            if not wants(ch, owners.get(ch.owner_id) if ch.owner_id else None, event):
+                continue
+            if _held(ch, event, now):
+                db.add(NotificationQueue(channel_id=ch.id, payload=event.to_dict()))
+            else:
+                send_now.append(ch.id)
+        db.commit()
+    for cid in send_now:
         deliver(cid, event)
 
 
@@ -351,3 +458,84 @@ def dispatch(event: Event) -> None:
     """Queue an event for every enabled channel subscribed to its kind. Never raises."""
     with contextlib.suppress(RuntimeError):  # pool shut down during exit
         _pool.submit(_fan_out, event)
+
+
+def summary(events: list[Event], why: str) -> Event:
+    worst = "bad" if any(e.severity == "bad" for e in events) else "warn" if any(e.severity == "warn" for e in events) else "info"
+    lines = [f"• {e.title}" for e in events[:40]]
+    if len(events) > 40:
+        lines.append(f"…and {len(events) - 40} more")
+    n = len(events)
+    return Event("digest", f"{n} notification{'s' if n != 1 else ''} {why}", "\n".join(lines), worst, "/status",
+                 {"count": n})
+
+
+def _digest_due(ch: NotificationChannel, now: datetime) -> bool:
+    d = ch.digest or {}
+    local = now.astimezone(_zone(d.get("timezone")))
+    hour = int(d.get("hour", 8)) % 24
+    slot = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if local < slot:
+        slot -= timedelta(days=1)
+    last = d.get("last_sent")
+    return not last or datetime.fromisoformat(last) < slot
+
+
+def _flush_held(now: datetime) -> list[tuple[int, Event]]:
+    """Channels whose held events are due: quiet hours over, or the digest hour reached."""
+    out: list[tuple[int, Event]] = []
+    with SessionLocal() as db:
+        held_ids = set(db.scalars(select(NotificationQueue.channel_id).distinct()))
+        for ch in db.scalars(select(NotificationChannel).where(NotificationChannel.id.in_(held_ids))):
+            digest = (ch.digest or {}).get("enabled")
+            if digest:
+                if not _digest_due(ch, now):
+                    continue
+                why = "today"
+            elif in_quiet_hours(ch.quiet, now):
+                continue
+            else:
+                why = "during quiet hours"
+            rows = list(db.scalars(select(NotificationQueue).where(NotificationQueue.channel_id == ch.id).order_by(NotificationQueue.id)))
+            events = [Event.from_dict(r.payload) for r in rows]
+            db.execute(delete(NotificationQueue).where(NotificationQueue.id.in_([r.id for r in rows])))
+            if digest:
+                ch.digest = {**(ch.digest or {}), "last_sent": now.isoformat()}
+            if ch.enabled and events:
+                out.append((ch.id, events[0] if len(events) == 1 else summary(events, why)))
+        # A digest with nothing held still moves its slot, so an event right after the hour
+        # waits for the next day instead of going out alone.
+        for ch in db.scalars(select(NotificationChannel).where(NotificationChannel.id.not_in(held_ids))):
+            if (ch.digest or {}).get("enabled") and _digest_due(ch, now):
+                ch.digest = {**(ch.digest or {}), "last_sent": now.isoformat()}
+        db.commit()
+    return out
+
+
+def process_due() -> None:
+    """Called every monitor tick (in a thread): due retries, then held events that are due."""
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        # Claim them (next_attempt_at -> null) before handing them to the pool; _record sets the next one.
+        due = list(db.scalars(update(NotificationDelivery).where(
+            NotificationDelivery.finished_at.is_(None), NotificationDelivery.next_attempt_at.is_not(None),
+            NotificationDelivery.next_attempt_at <= now).values(next_attempt_at=None).returning(NotificationDelivery.id)))
+        db.commit()
+    for delivery_id in due:
+        with contextlib.suppress(RuntimeError):
+            _pool.submit(_retry, delivery_id)
+    for channel_id, event in _flush_held(now):
+        with contextlib.suppress(RuntimeError):
+            _pool.submit(deliver, channel_id, event)
+
+
+def recover_on_start() -> None:
+    """Retries that were claimed when the API stopped are due again; rows from before retries
+    were stored (no event kept) can't be retried and are closed."""
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        db.execute(update(NotificationDelivery).where(NotificationDelivery.finished_at.is_(None), NotificationDelivery.payload.is_not(None),
+                                                      NotificationDelivery.next_attempt_at.is_(None)).values(next_attempt_at=now))
+        db.execute(update(NotificationDelivery).where(NotificationDelivery.finished_at.is_(None), NotificationDelivery.payload.is_(None))
+                   .values(finished_at=now))
+        db.commit()

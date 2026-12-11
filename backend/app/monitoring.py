@@ -13,6 +13,8 @@ Types:
           config.above (default 0), down when one isn't or it returns nothing.
   cf_tunnel  a Cloudflare Tunnel (the target is its name or id) through the Cloudflare
           connection: up when healthy, warn when degraded, down when down or inactive.
+  push    a heartbeat: something calls the monitor's URL (app/heartbeat.py); down when the
+          check-in is overdue, otherwise whatever the last check-in said.
 """
 
 from __future__ import annotations
@@ -33,15 +35,18 @@ import httpx
 from sqlalchemy import delete, select
 
 from . import cloudflare as cf
+from . import heartbeat
 from .automations import on_monitor_alert
 from .automations import run_due as run_due_automations
 from .backup_schedule import run_scheduled_backup_if_due
 from .config import settings
 from .db import SessionLocal
 from .grafana import GrafanaError, fill, load_conn, prom_query, service_vars
-from .maintenance import end_expired_hub_maintenance, hub_quiet
+from .health import tick as health_tick
+from .maintenance import end_expired_hub_maintenance, quiet_scope
 from .models import AuditLog, Monitor, MonitorResult, Service
 from .notify import Event, dispatch
+from .notify import process_due as process_notifications
 
 log = logging.getLogger("hub.monitor")
 
@@ -269,8 +274,20 @@ async def check_cf_tunnel(m: Snapshot) -> Result:
 
 CHECKS = {
     "http": check_http, "tcp": check_tcp, "tls": check_tls, "domain": check_domain, "ping": check_ping,
-    "promql": check_promql, "cf_tunnel": check_cf_tunnel,
+    "promql": check_promql, "cf_tunnel": check_cf_tunnel, "push": None,
 }
+
+
+async def check_push(m: Snapshot) -> Result:
+    v = m.values or {}
+    last = v.get("last_push")
+    due = heartbeat.deadline(last, datetime.fromisoformat(v["created_at"]), int(v.get("interval", 60)), m.config.get("grace_seconds"))
+    if datetime.now(UTC) >= due:
+        return Result("down", None, heartbeat.overdue_message(last))
+    return Result(last.get("status", "up"), last.get("latency_ms"), last.get("message") or "checked in")
+
+
+CHECKS["push"] = check_push
 
 
 async def run_check(m: Snapshot) -> Result:
@@ -289,6 +306,8 @@ def snapshot(m: Monitor) -> Snapshot:
     values = None
     if m.type == "promql":
         values = service_vars(m.service)
+    elif m.type == "push":
+        values = {"last_push": m.last_push, "created_at": m.created_at.isoformat(), "interval": m.interval_seconds}
     return Snapshot(m.id, m.type, m.target, m.timeout_seconds, m.expected_status, m.config or {}, values)
 
 
@@ -328,11 +347,13 @@ def alert_for(m: Monitor, res: Result, hub_quiet: bool = False) -> Event | None:
         severity={"down": "bad", "warn": "warn", "up": "good"}[res.status],
         path=f"/services/{m.service.slug}" if m.service else "/status",
         data={"monitor_id": m.id, "name": m.name, "target": m.target, "status": res.status, "previous": previous,
-              "latency_ms": res.latency_ms},
+              "latency_ms": res.latency_ms, "service_id": m.service_id},
     )
 
 
 def save_result(monitor_id: int, res: Result) -> None:
+    from .incidents import on_alert_change
+
     now = datetime.now(UTC)
     with SessionLocal() as db:
         m = db.get(Monitor, monitor_id)
@@ -340,12 +361,15 @@ def save_result(monitor_id: int, res: Result) -> None:
             return
         before = m.alert_state
         service_id = m.service_id
-        event = alert_for(m, res, hub_quiet(db))
+        hub_quiet, quiet_services = quiet_scope(db)
+        event = alert_for(m, res, hub_quiet or (service_id is not None and service_id in quiet_services))
         # Outages and recoveries go on the service's Activity tab. A new monitor settling into
         # "up" is not news.
         if m.alert_state != before and (before is not None or m.alert_state != "up"):
             db.add(AuditLog(action=f"monitor.{m.alert_state}", target=m.name, service_id=m.service_id,
                             detail={"monitor_id": m.id, "previous": before, "message": res.message}))
+            if before is not None:
+                on_alert_change(db, m, before, res.message)
         m.status, m.last_latency_ms, m.last_message, m.last_checked = res.status, res.latency_ms, res.message, now
         db.add(MonitorResult(monitor_id=monitor_id, checked_at=now, status=res.status, latency_ms=res.latency_ms, message=res.message))
         if random.random() < 0.02:  # occasional pruning keeps the history uptime needs
@@ -375,11 +399,17 @@ def _due() -> list[Snapshot]:
     now = datetime.now(UTC)
     with SessionLocal() as db:
         monitors = db.scalars(select(Monitor).where(Monitor.enabled)).all()
-        return [
-            snapshot(m)
-            for m in monitors
-            if m.last_checked is None or m.last_checked + timedelta(seconds=max(m.interval_seconds, 10)) <= now
-        ]
+        out = []
+        for m in monitors:
+            interval_passed = m.last_checked is None or m.last_checked + timedelta(seconds=max(m.interval_seconds, 10)) <= now
+            if m.type == "push":
+                # Check-ins save their own results; the scheduler only marks an overdue one down.
+                overdue = now >= heartbeat.deadline(m.last_push, m.created_at, m.interval_seconds, (m.config or {}).get("grace_seconds"))
+                if overdue and (interval_passed or m.status != "down"):
+                    out.append(snapshot(m))
+            elif interval_passed:
+                out.append(snapshot(m))
+        return out
 
 
 class MonitorRunner:
@@ -390,6 +420,7 @@ class MonitorRunner:
         self._task: asyncio.Task | None = None
         self._backup: asyncio.Task | None = None
         self._automations: asyncio.Task | None = None
+        self._health: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()  # strong refs so checks are not garbage-collected
 
     def start(self) -> None:
@@ -414,6 +445,9 @@ class MonitorRunner:
             try:
                 await asyncio.to_thread(end_expired_maintenance)
                 await asyncio.to_thread(end_expired_hub_maintenance)
+                await asyncio.to_thread(process_notifications)
+                if not (self._health and not self._health.done()):  # app/health.py: slow, beside the checks
+                    self._health = asyncio.create_task(health_tick())
                 if not (self._backup and not self._backup.done()):  # a backup runs beside the checks
                     self._backup = asyncio.create_task(asyncio.to_thread(run_scheduled_backup_if_due))
                 if not (self._automations and not self._automations.done()):

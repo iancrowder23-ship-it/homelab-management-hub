@@ -4,22 +4,23 @@ Every account must have 2FA. A user without it gets an "enroll" session that can
 reach the enrolment endpoints below.
 """
 
+import random
 import time
-from collections import defaultdict, deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from .. import sessions
 from ..audit import audit
 from ..config import settings
 from ..crypto import decrypt_str, encrypt_str, recovery_key
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..deps import client_ip, get_current_user, get_session
 from ..keys import rotate_vault_key
-from ..models import AuditLog, Passkey, ServiceGroup, User, Widget
+from ..models import AuditLog, LoginAttempt, Passkey, ServiceGroup, User, Widget
 from ..notify import Event, dispatch
 from ..security import (
     DUMMY_HASH,
@@ -36,30 +37,41 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 TOTP_PURPOSE = "user-totp"
 
-# --- simple in-memory throttle (single API process) --------------------------
-_ATTEMPTS: dict[str, deque] = defaultdict(deque)
+# --- throttle -------------------------------------------------------------------------
+# Attempts are rows in login_attempts, so restarting the API doesn't reset a lockout.
 _WINDOW, _MAX = 300, 10
-_LOCKOUT_NOTIFIED: dict[str, float] = {}
+_LOCKOUT_NOTIFIED: dict[str, float] = {}  # only rate-limits the alert, so memory is fine
 
 
 def _throttle(*keys: str) -> None:
-    now = time.monotonic()
-    for key in keys:
-        q = _ATTEMPTS[key]
-        while q and now - q[0] > _WINDOW:
-            q.popleft()
-        if len(q) >= _MAX:
-            if now - _LOCKOUT_NOTIFIED.get(key, -_WINDOW) >= _WINDOW:  # at most one alert per window and key
-                _LOCKOUT_NOTIFIED[key] = now
-                dispatch(Event("security", "Sign-in attempts throttled", f"{_MAX} attempts in 5 minutes for {key}", "bad",
-                               "/settings/audit", {"action": "auth.lockout", "key": key}))
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many attempts, wait a few minutes")
-    for key in keys:
-        _ATTEMPTS[key].append(now)
+    keys = tuple(k[:160] for k in keys)
+    with SessionLocal() as db:
+        since = datetime.now(UTC) - timedelta(seconds=_WINDOW)
+        for key in keys:
+            n = db.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.key == key, LoginAttempt.at > since)) or 0
+            if n >= _MAX:
+                now = time.monotonic()
+                if now - _LOCKOUT_NOTIFIED.get(key, -_WINDOW) >= _WINDOW:  # at most one alert per window and key
+                    _LOCKOUT_NOTIFIED[key] = now
+                    dispatch(Event("security", "Sign-in attempts throttled", f"{_MAX} attempts in 5 minutes for {key}", "bad",
+                                   "/settings/audit", {"action": "auth.lockout", "key": key}))
+                raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many attempts, wait a few minutes")
+        db.add_all(LoginAttempt(key=key) for key in keys)
+        if random.random() < 0.05:
+            db.execute(delete(LoginAttempt).where(LoginAttempt.at < since))
+        db.commit()
 
 
-def _set_session(request: Request, response: Response, user: User, stage: str) -> None:
-    token, max_age = create_session_token(user.id, user.session_version, stage)
+def _set_session(request: Request, response: Response, user: User, stage: str, db: Session | None = None) -> None:
+    """Set the cookie for a sign-in stage. A full session also gets its row in ``sessions``."""
+    sid = None
+    if stage == "full":
+        if db is None:
+            with SessionLocal() as own:
+                sid = sessions.start(own, user.id, request)
+        else:
+            sid = sessions.start(db, user.id, request)
+    token, max_age = create_session_token(user.id, user.session_version, stage, sid)
     # uvicorn runs with --proxy-headers, so the scheme reflects X-Forwarded-Proto from nginx.
     secure = settings.cookie_secure or request.url.scheme == "https"
     response.set_cookie(
@@ -175,7 +187,7 @@ def login_totp(body: CodeIn, request: Request, response: Response, db: Session =
     user.last_login_at = datetime.now(UTC)
     db.commit()
     audit(db, user, "auth.login", request=request)
-    _set_session(request, response, user, "full")
+    _set_session(request, response, user, "full", db)
     return {"user": user_out(user)}
 
 
@@ -209,12 +221,14 @@ def totp_enable(body: CodeIn, request: Request, response: Response, db: Session 
     user.last_login_at = datetime.now(UTC)
     db.commit()
     audit(db, user, "auth.totp_enabled", request=request)
-    _set_session(request, response, user, "full")
+    _set_session(request, response, user, "full", db)
     return {"user": user_out(user)}
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response, db: Session = Depends(get_db), session=Depends(get_session)):
+    if session:
+        sessions.end(db, getattr(request.state, "sid", None))
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 
@@ -236,9 +250,10 @@ def change_password(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "current password is wrong")
     user.password_hash = hash_password(body.new_password)
     user.session_version += 1  # sign out other sessions
+    sessions.end_all(db, user.id)
     db.commit()
     audit(db, user, "auth.password_changed", request=request)
-    _set_session(request, response, user, "full")
+    _set_session(request, response, user, "full", db)
     return {"ok": True}
 
 
@@ -247,9 +262,38 @@ def sign_out_everywhere(request: Request, response: Response, db: Session = Depe
     """Sign out every other browser and device. Bumping session_version invalidates every cookie
     issued so far; this browser gets a new one and stays signed in."""
     user.session_version += 1
+    sessions.end_all(db, user.id)
     db.commit()
     audit(db, user, "auth.sessions_revoked", request=request)
-    _set_session(request, response, user, "full")
+    _set_session(request, response, user, "full", db)
+    return {"ok": True}
+
+
+@router.get("/sessions")
+def list_sessions(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Your signed-in browsers and devices, most recently used first."""
+    current = getattr(request.state, "sid", None)
+    return [
+        {"id": s.id, "device": sessions.describe(s.user_agent), "user_agent": s.user_agent, "ip": s.ip,
+         "created_at": s.created_at, "last_seen_at": s.last_seen_at, "current": s.id == current}
+        for s in sessions.list_for(db, user.id)
+    ]
+
+
+@router.delete("/sessions/{sid}")
+def sign_out_session(sid: str, request: Request, response: Response, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    """Sign out one device. Signing out this one also clears its cookie."""
+    from ..models import UserSession
+
+    row = db.get(UserSession, sid)
+    if not row or row.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "session not found")
+    device = sessions.describe(row.user_agent)
+    sessions.end(db, sid)
+    audit(db, user, "auth.session_revoked", device, {"ip": row.ip}, request)
+    if sid == getattr(request.state, "sid", None):
+        response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 
 
@@ -281,6 +325,7 @@ def reset_own_totp(
     user.totp_secret_enc = None
     user.totp_last_counter = None
     user.session_version += 1
+    sessions.end_all(db, user.id)
     db.commit()
     audit(db, user, "auth.totp_reset", request=request)
     _set_session(request, response, user, "enroll")

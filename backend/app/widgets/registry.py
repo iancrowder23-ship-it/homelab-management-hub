@@ -428,6 +428,77 @@ DEFS: list[WidgetDef] = [
         requests={"counters": "/v1/feeds/counters", "feeds": "/v1/feeds"},
         stats=[Stat("Unread", "counters.unreads", "sum"), Stat("Feeds", "feeds", "count")],
     ),
+    WidgetDef(
+        "metube", "MeTube", "downloads", icon="metube",
+        description="Queued, waiting and finished YouTube downloads.",
+        fields=[URL, INSECURE],
+        requests={"history": "/history"},
+        stats=[
+            Stat("Downloading", "history.queue", "count"),
+            Stat("Waiting", "history.pending", "count"),
+            Stat("Done", "history.done", "count"),
+            Stat("Failed", "history.done", "count_where:status=error"),
+        ],
+    ),
+    WidgetDef(
+        "flaresolverr", "FlareSolverr", "media", icon="flaresolverr",
+        description="Whether FlareSolverr is up, and its version.",
+        fields=[URL, INSECURE],
+        requests={"index": "/", "health": "/health"},
+        stats=[Stat("Status", "health.status", fmt="text"), Stat("Version", "index.version", fmt="text")],
+    ),
+    WidgetDef(
+        "vaultwarden", "Vaultwarden", "info", icon="vaultwarden",
+        description="Health only: Vaultwarden's /alive also checks its database. It has no stats API without an admin token.",
+        fields=[URL, INSECURE],
+        requests={"alive": "/alive"},
+        stats=[Stat("Alive since", "alive", fmt="text")],
+    ),
+    WidgetDef(
+        "mailcow", "Mailcow", "info", icon="mailcow",
+        description="Domains, mailboxes and messages. Make a read-only API key in Mailcow (System → Configuration → Access → API).",
+        fields=[URL, api_key("API key (read-only)"), INSECURE],
+        auth={"type": "header", "name": "X-API-Key", "field": "key"},
+        requests={"domains": "/api/v1/get/domain/all"},
+        stats=[
+            Stat("Domains", "domains", "count"),
+            Stat("Mailboxes", "domains", "sum:mboxes_in_domain"),
+            Stat("Messages", "domains", "sum:msgs_total"),
+        ],
+    ),
+    WidgetDef(
+        "wallos", "Wallos", "info", icon="wallos",
+        description="Active subscriptions and the next one to renew. The API key is in Wallos's Profile page.",
+        fields=[URL, api_key(), INSECURE],
+        auth={"type": "query", "name": "api_key", "field": "key"},
+        requests={"subs": "/api/subscriptions/get_subscriptions.php?state=0&sort=next_payment"},
+        stats=[
+            Stat("Active", "subs.subscriptions", "count"),
+            Stat("Next renewal", "subs.subscriptions.0.name", fmt="text"),
+            Stat("On", "subs.subscriptions.0.next_payment", fmt="text"),
+        ],
+    ),
+    WidgetDef(
+        "actual", "Actual Budget", "info", icon="actual-budget",
+        description="Health only: Actual's server has no stats API of its own.",
+        fields=[URL, INSECURE],
+        requests={"health": "/health"},
+        stats=[Stat("Server", "health.status", fmt="text")],
+    ),
+    WidgetDef(
+        "amp", "AMP (game servers)", "infrastructure", icon="amp",
+        description="CubeCoders AMP 2.4 or newer: point it at an instance (a Minecraft or Arma server) or at the controller. "
+                    "Use an AMP user without 2FA; a read-only role is enough.",
+        fields=[URL, FieldDef("username", "Username"), FieldDef("password", "Password", secret=True), INSECURE],
+        auth={"type": "amp"}, headers={"Accept": "application/json"},
+        requests={"status": {"path": "/API/Core/GetStatus", "method": "POST", "json": {"SESSIONID": "{_session}"}}},
+        stats=[
+            Stat("Players", "status.Metrics.Active Users.RawValue"),
+            Stat("Max players", "status.Metrics.Active Users.MaxValue"),
+            Stat("CPU", "status.Metrics.CPU Usage.Percent", fmt="percent"),
+            Stat("Uptime", "status.Uptime", fmt="text"),
+        ],
+    ),
     # --- infrastructure ----------------------------------------------------------
     WidgetDef(
         "docker", "Docker containers", "infrastructure", icon="docker",
