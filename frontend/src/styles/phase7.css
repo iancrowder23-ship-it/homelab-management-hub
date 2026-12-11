@@ -137,3 +137,11 @@
 .max-h-320 {
   max-height: 320px;
 }
+
+.center-self {
+  align-self: center;
+}
+.display-screen > .panel {
+  max-width: 640px;
+  align-items: center;
+}

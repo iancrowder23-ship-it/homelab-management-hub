@@ -22,6 +22,7 @@ import { GrafanaProvider } from "./lib/grafana";
 import { CloudflareProvider } from "./lib/cloudflare";
 import CloudflarePage from "./pages/CloudflarePage";
 import NotFound from "./pages/NotFound";
+import DisplayPage from "./pages/DisplayPage";
 import UpdatesPage from "./pages/UpdatesPage";
 import HardwarePage from "./pages/HardwarePage";
 
@@ -43,6 +44,16 @@ function KeepQueryRedirect({ to }: { to: string }) {
 
 export default function App() {
   const { status, user } = useAuth();
+  const { pathname } = useLocation();
+
+  // A paired wall display has no account: it never goes through sign-in.
+  if (pathname === "/display")
+    return (
+      <ThemeProvider enabled={false}>
+        <Wallpaper />
+        <DisplayPage />
+      </ThemeProvider>
+    );
 
   if (!status)
     return (
