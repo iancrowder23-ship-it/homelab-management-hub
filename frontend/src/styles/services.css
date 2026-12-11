@@ -1,0 +1,227 @@
+/* --- Phase 1: navigation, Services page -------------------------------------------- */
+.card-link {
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.card-link:hover {
+  text-decoration: none;
+}
+/* Stretched link: the whole card (or row) is the click target; buttons sit above it. */
+.card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.card.clickable:hover {
+  transform: translateY(-2px);
+}
+.card.clickable:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.card-actions {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  display: flex;
+  gap: 2px;
+  z-index: 1;
+}
+.card-actions .btn,
+.card-actions button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+.card-actions svg {
+  width: 15px;
+  height: 15px;
+}
+.card .card-actions > * {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.card:hover .card-actions > *,
+.card:focus-within .card-actions > *,
+.card .card-actions .pin.on {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .card .card-actions > * {
+    opacity: 1;
+  }
+}
+.pin.on svg {
+  fill: var(--warn);
+  color: var(--warn);
+}
+
+.svc-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.svc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.svc-row:last-child {
+  border-bottom: 0;
+}
+.svc-row:hover {
+  background: var(--fill);
+}
+.svc-row .svc-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-2xs);
+}
+.svc-row-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.svc-row-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svc-row-meta {
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.svc-row .card-actions {
+  position: static;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.toolbar input[type="search"] {
+  width: 200px;
+}
+.toolbar select {
+  width: auto;
+}
+.toolbar .grow {
+  flex: 1;
+}
+.status-summary {
+  display: inline-flex;
+  gap: 6px;
+}
+.status-summary button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-md);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+}
+.status-summary button.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.toggle-btn.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.group-head .collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: inherit;
+  box-shadow: none;
+}
+.group-head .collapse-btn svg.chev {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s ease;
+  color: var(--text-3);
+}
+.group-head .collapse-btn.collapsed svg.chev {
+  transform: rotate(-90deg);
+}
+.group-head .group-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: calc(5px * var(--radius-scale));
+  font-size: var(--fs-glyph);
+}
+.group.dragging {
+  opacity: 0.5;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.breadcrumbs a {
+  color: var(--text-2);
+}
+.breadcrumbs svg {
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+}
+.breadcrumbs [aria-current] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.sidebar .pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.sidebar .pinned .nav-link {
+  font-weight: 500;
+  font-size: var(--fs-body);
+}
+.sidebar .pinned .svc-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: calc(5px * var(--radius-scale));
+  font-size: var(--fs-glyph);
+}
+.sidebar .pinned .nav-link .dot {
+  margin-left: auto;
+}
+.sidebar .pinned .name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette .kind {
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+}

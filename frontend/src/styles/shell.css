@@ -1,0 +1,128 @@
+/* --- app shell ---------------------------------------------------------------- */
+.shell {
+  display: flex;
+  height: 100%;
+}
+.sidebar {
+  width: 232px;
+  flex-shrink: 0;
+  margin: 12px 0 12px 12px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 16px;
+  font-weight: 600;
+  font-size: var(--fs-lg);
+}
+.sidebar .brand img {
+  width: 26px;
+  height: 26px;
+}
+.sidebar .section-label {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 12px 10px 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(7px * var(--density)) 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-weight: 500;
+}
+.nav-link:hover {
+  background: var(--fill);
+  text-decoration: none;
+}
+.nav-link.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.nav-link svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+.sidebar .spacer {
+  flex: 1;
+}
+.sidebar .me {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+}
+
+.main {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 28px 60px;
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.page-head .grow {
+  flex: 1;
+}
+.subtle {
+  color: var(--text-2);
+}
+.faint {
+  color: var(--text-3);
+}
+
+.tabbar {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .sidebar {
+    display: none;
+  }
+  .main {
+    padding: 16px 14px 96px;
+  }
+  .tabbar {
+    display: flex;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    padding: 6px;
+    justify-content: space-around;
+    z-index: 20;
+  }
+  .tabbar a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: var(--fs-2xs);
+    color: var(--text-2);
+    padding: 4px 14px;
+    border-radius: var(--radius-md);
+  }
+  .tabbar a.active {
+    color: var(--accent);
+  }
+  .desktop-only {
+    display: none !important;
+  }
+}

@@ -101,7 +101,7 @@ export default function VaultPage() {
         <input
           type="search"
           className="w-240"
-          placeholder="Filter by name, username, URL…"
+          placeholder="Search the vault…"
           aria-label="Filter the vault"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -164,23 +164,28 @@ export default function VaultPage() {
             <tbody>
               {shown.map((it) => (
                 <tr key={it.id}>
-                  <td className="subtle">{icon(it.type)}</td>
+                  <td>
+                    <span className="type-chip" aria-hidden>
+                      {icon(it.type)}
+                    </span>
+                  </td>
                   <td>
                     <div className="strong">{it.name}</div>
                     <div className="faint fs-sm">
                       {it.username && (
                         <>
-                          {it.username}{" "}
-                          <a
-                            href="#"
-                            onClick={async (e) => {
-                              e.preventDefault();
+                          {it.username}
+                          <button
+                            className="ghost icon xs inline-copy"
+                            aria-label={`Copy username ${it.username}`}
+                            data-tip="Copy username"
+                            onClick={async () => {
                               await copyText(it.username!);
                               toast.success("Username copied");
                             }}
                           >
-                            copy
-                          </a>
+                            <Copy />
+                          </button>
                         </>
                       )}
                       {it.url && (

@@ -1,0 +1,169 @@
+/* --- look: fonts, palettes, density, card layout --------------------------------------------
+   theme.tsx sets data-font, data-palette, data-density and data-layout on <html> from the
+   hub's defaults and the user's own choices (Settings › Appearance). */
+
+/* Fonts. Each file is self-hosted and loaded on demand by src/lib/fonts.ts. */
+:root[data-font="system"] {
+  --font: var(--font-system);
+}
+:root[data-font="geist"] {
+  --font: "Geist Variable", var(--font-system);
+}
+:root[data-font="plex"] {
+  --font: "IBM Plex Sans Variable", var(--font-system);
+}
+:root[data-font="atkinson"] {
+  --font: "Atkinson Hyperlegible Next Variable", var(--font-system);
+}
+
+/* Inter reads better at UI sizes with its alternate digits and the open "l". */
+:root[data-font="inter"] body {
+  font-feature-settings:
+    "cv11" 1,
+    "ss01" 1;
+}
+
+/* Palettes: neutral colours for each theme. The default palette is in tokens.css. */
+:root[data-palette="nord"][data-theme="dark"] {
+  --text: #eceff4;
+  --text-2: rgba(236, 239, 244, 0.76);
+  --text-3: rgba(236, 239, 244, 0.6);
+  --glass-rgb: 46, 52, 64;
+  --page-bg: #242933;
+  --solid-surface: #2e3440;
+  --hairline: rgba(216, 222, 233, 0.1);
+  --fill: rgba(216, 222, 233, 0.06);
+  --fill-2: rgba(216, 222, 233, 0.11);
+  --input-bg: rgba(36, 41, 51, 0.6);
+  --good: #a3be8c;
+  --warn: #ebcb8b;
+  --bad: #bf616a;
+  --muted-dot: #7b88a1;
+}
+:root[data-palette="nord"][data-theme="light"] {
+  --text: #2e3440;
+  --text-2: rgba(46, 52, 64, 0.78);
+  --text-3: rgba(46, 52, 64, 0.64);
+  --glass-rgb: 236, 239, 244;
+  --page-bg: #e5e9f0;
+  --solid-surface: #eceff4;
+  --good: #5e8a4a;
+  --warn: #b98b1d;
+  --bad: #bf616a;
+}
+
+:root[data-palette="catppuccin"][data-theme="dark"] {
+  --text: #cdd6f4;
+  --text-2: rgba(205, 214, 244, 0.78);
+  --text-3: rgba(205, 214, 244, 0.6);
+  --glass-rgb: 30, 30, 46;
+  --page-bg: #11111b;
+  --solid-surface: #1e1e2e;
+  --hairline: rgba(205, 214, 244, 0.08);
+  --fill: rgba(205, 214, 244, 0.05);
+  --fill-2: rgba(205, 214, 244, 0.1);
+  --input-bg: rgba(17, 17, 27, 0.55);
+  --good: #a6e3a1;
+  --warn: #f9e2af;
+  --bad: #f38ba8;
+  --muted-dot: #7f849c;
+}
+:root[data-palette="catppuccin"][data-theme="light"] {
+  --text: #4c4f69;
+  --text-2: rgba(76, 79, 105, 0.82);
+  --text-3: rgba(76, 79, 105, 0.7);
+  --glass-rgb: 239, 241, 245;
+  --page-bg: #e6e9ef;
+  --solid-surface: #eff1f5;
+  --good: #40a02b;
+  --warn: #df8e1d;
+  --bad: #d20f39;
+}
+
+:root[data-palette="solarized"][data-theme="dark"] {
+  --text: #eee8d5;
+  --text-2: rgba(238, 232, 213, 0.76);
+  --text-3: rgba(238, 232, 213, 0.6);
+  --glass-rgb: 0, 43, 54;
+  --page-bg: #00212b;
+  --solid-surface: #002b36;
+  --hairline: rgba(147, 161, 161, 0.14);
+  --fill: rgba(147, 161, 161, 0.08);
+  --fill-2: rgba(147, 161, 161, 0.14);
+  --input-bg: rgba(0, 33, 43, 0.6);
+  --good: #859900;
+  --warn: #b58900;
+  --bad: #dc322f;
+  --muted-dot: #657b83;
+}
+:root[data-palette="solarized"][data-theme="light"] {
+  --text: #073642;
+  --text-2: rgba(7, 54, 66, 0.8);
+  --text-3: rgba(7, 54, 66, 0.66);
+  --glass-rgb: 253, 246, 227;
+  --page-bg: #eee8d5;
+  --solid-surface: #fdf6e3;
+  --good: #6c7d00;
+  --warn: #9a7400;
+  --bad: #dc322f;
+}
+
+/* High contrast: opaque panels, full-strength text and visible borders. */
+:root[data-palette="contrast"] {
+  --glass-opacity: 0.97 !important;
+  --glass-blur: 0px !important;
+}
+:root[data-palette="contrast"][data-theme="dark"] {
+  --text: #ffffff;
+  --text-2: rgba(255, 255, 255, 0.9);
+  --text-3: rgba(255, 255, 255, 0.8);
+  --glass-rgb: 0, 0, 0;
+  --glass-border: rgba(255, 255, 255, 0.45);
+  --glass-edge: rgba(255, 255, 255, 0.2);
+  --page-bg: #000;
+  --solid-surface: #000;
+  --hairline: rgba(255, 255, 255, 0.32);
+  --fill: rgba(255, 255, 255, 0.1);
+  --fill-2: rgba(255, 255, 255, 0.18);
+  --input-bg: #000;
+  --good: #4ade80;
+  --warn: #fde047;
+  --bad: #ff6b6b;
+}
+:root[data-palette="contrast"][data-theme="light"] {
+  --text: #000;
+  --text-2: rgba(0, 0, 0, 0.88);
+  --text-3: rgba(0, 0, 0, 0.78);
+  --glass-rgb: 255, 255, 255;
+  --glass-border: rgba(0, 0, 0, 0.55);
+  --glass-edge: rgba(0, 0, 0, 0.1);
+  --page-bg: #fff;
+  --solid-surface: #fff;
+  --hairline: rgba(0, 0, 0, 0.3);
+  --fill: rgba(0, 0, 0, 0.07);
+  --fill-2: rgba(0, 0, 0, 0.14);
+  --input-bg: #fff;
+  --good: #0f7b32;
+  --warn: #8a6100;
+  --bad: #c0001a;
+}
+:root[data-palette="contrast"] a:not(.card):not(.nav-link) {
+  text-decoration: underline;
+}
+
+/* Density. Comfortable is the baseline; the others scale --density, which card, panel, row and
+   nav padding multiply. */
+:root[data-density="compact"] {
+  --density: 0.72;
+}
+:root[data-density="spacious"] {
+  --density: 1.3;
+}
+/* Readable line length for help and body text. */
+.field-help,
+.panel-head + p,
+.markdown p,
+.markdown li,
+.empty p {
+  max-width: 72ch;
+}

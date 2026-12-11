@@ -1089,10 +1089,22 @@ guest's Proxmox tasks appear in the service's Activity.
 
 Code: [`routers/settings.py`](../backend/app/routers/settings.py).
 
-- **Appearance** (`app_settings["appearance"]`): title, theme (auto/light/dark), accent
-  colour, wallpaper, glass blur and opacity, card density, show descriptions. Readable by
-  everyone, editable by admins. Unknown keys are dropped. The frontend applies changes live as
-  a preview before saving.
+- **Appearance** (`app_settings["appearance"]`): title, wallpaper, glass blur and opacity,
+  show descriptions, admin `custom_css` (at most 20,000 characters, applied in a `<style>` after
+  the built-in styles), and the hub's **look defaults**. Readable by everyone, editable by
+  admins. Unknown keys are dropped. The frontend applies changes live as a preview before saving.
+- **Look** ([`app/look.py`](../backend/app/look.py), [`lib/look.ts`](../frontend/src/lib/look.ts)):
+  `theme`, `accent`, `accent_dark` ("" = same as accent), `palette` (default, nord, catppuccin,
+  solarized, contrast), `font` (inter, geist, plex, atkinson, system), `text_size` (s/m/l/xl),
+  `card_style` (density: compact/comfortable/spacious), `corners` (rounded/soft/sharp),
+  `card_layout` (card/tile) and `time_format` (auto/12/24). The appearance holds the hub's
+  values; each user can override any key in `preferences.look` (`LookIn`, null = the hub's).
+  `ThemeProvider` merges them (`effectiveLook`) and sets `data-theme`, `data-palette`,
+  `data-font`, `data-density`, `data-layout`, `--accent`, `--text-scale` and `--radius-scale`
+  on `<html>`; `styles/themes.css` and the tokens do the rest. Fonts are self-hosted Fontsource
+  packages ([`lib/fonts.ts`](../frontend/src/lib/fonts.ts)): Inter and JetBrains Mono load up front, the
+  others on demand. Settings › Appearance has **Mine** (the user's look, background, panels)
+  and **Hub defaults** tabs, with a live preview.
 - **Backgrounds** ([`routers/backgrounds.py`](../backend/app/routers/backgrounds.py),
   [`lib/background.ts`](../frontend/src/lib/background.ts), [`components/Wallpaper.tsx`](../frontend/src/components/Wallpaper.tsx)).
   A background source is a preset name, `bg:<id>` (an uploaded image) or an http(s) image URL;
@@ -1218,7 +1230,8 @@ src/
   App.tsx           unauthenticated → AuthScreen; otherwise ThemeProvider + Shell + routes (404 for anything unknown)
   auth.tsx          AuthProvider: GET /auth/status, re-checks on any 401 ("hub:unauthorized" event) and
                     then flags `expired` so the sign-in screen says so; prefs + savePrefs (optimistic PUT /me/preferences)
-  theme.tsx         ThemeProvider: loads appearance, sets CSS variables, light/dark, data-surfaces; Wallpaper
+  theme.tsx         ThemeProvider: loads appearance, merges the user's look, sets CSS variables and
+                    data attributes (theme, palette, font, density, layout, surfaces), custom CSS; Wallpaper
   ui/               the component kit (below): Dialog, ConfirmDialog + useConfirm, Toast + useToast, Tabs,
                     Menu, Tooltip + IconButton + TooltipLayer, Kbd, Skeleton/PageSkeleton, EmptyState,
                     ErrorState, TimeAgo/DateTime
@@ -1252,7 +1265,13 @@ src/
   pages/settings/   one file per Settings section: Appearance, Account, Users, Proxmox, Integrations,
                     Notifications, Automations, Import & export, Backup, Audit
   lib/searchActions.ts  the search palette's actions
-  styles.css        design tokens, theme variables, glass surfaces, layout, utilities, kit and device rules
+  lib/look.ts       look options, presets, effectiveLook(), hour12()
+  lib/fonts.ts      self-hosted fonts, loadFont()
+  lib/errors.ts     friendlyMessage(): plain-language monitor errors (MonitorMessage shows them)
+  components/LookEditor.tsx  the look editor and live preview (Settings › Appearance)
+  styles.css        imports styles/*.css in cascade order: tokens (design tokens, theme variables),
+                    surfaces, shell, controls, dashboard, content, overlays, … pages …, utilities,
+                    ui-kit, responsive, system, themes (fonts, palettes, density), refinements
 e2e/visual.spec.ts  Playwright visual checks (see §16)
 ```
 
@@ -1320,13 +1339,17 @@ same few components instead of browser popups or one-off markup:
 ESLint enforces it: `no-alert` and `no-restricted-globals` ban `alert`/`confirm`/`prompt`, a
 `no-restricted-syntax` rule bans the Mac key symbols outside `lib/platform.ts`, and a few
 jsx-a11y rules require names on controls. Inline `style={{…}}` is only used for computed
-values (meter widths, chart heights, drag transforms, the accent swatches); everything else is
-a class built on the design tokens.
+values (meter widths, chart heights, drag transforms, the accent swatches, slider fill); everything
+else is a class built on the design tokens. `Range` is the kit's slider (accent-filled track).
 
-**Design tokens** live at the top of `styles.css`: a spacing scale (`--space-4` … `--space-32`,
-used by utilities such as `.mt-12` and `.gap-6`), a type scale (`--fs-2xs` … `--fs-3xl`, `.fs-sm`
-etc.), icon sizes (`--icon-*`), radii (`--radius-xs` … `--radius-pill`) and the touch target
-(`--tap`, 44 px).
+**Design tokens** live in `styles/tokens.css`: a spacing scale (`--space-4` … `--space-32`,
+used by utilities such as `.mt-12` and `.gap-6`), a six-step type scale (`--fs-caption` 12,
+`--fs-small` 13, `--fs-body` 14, `--fs-title` 16, `--fs-heading` 20, `--fs-display` 28 px, each
+times `--text-scale`; the older `--fs-2xs` … `--fs-3xl` names alias them), four weights
+(`--fw-*`), icon sizes (`--icon-*`), radii (`--radius-xs` … `--radius-pill`, times
+`--radius-scale`), `--density` (padding multiplier), colours for text on accent fills
+(`--on-accent`), the page background (`--page-bg`) and the touch target (`--tap`, 44 px). Use
+tokens, not raw px sizes or hex colours, so palettes, text size and corners apply everywhere.
 
 **Keyboard shortcuts** go through `useShortcut()` ([`lib/shortcuts.ts`](../frontend/src/lib/shortcuts.ts)):
 `mod+k` (Cmd on Apple devices, Ctrl elsewhere) and `/` search, `?` the shortcut sheet,

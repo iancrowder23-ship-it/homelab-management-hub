@@ -9,7 +9,10 @@ interface ResultRow {
   latency_ms: number | null;
 }
 
-/** Bars for the last 40 checks: height is latency, colour is status. */
+const SLOTS = 40;
+
+/** Bars for the last 40 checks: height is latency, colour is status. Slots with no check yet are
+ * drawn empty on the left, so a short history reads as short. */
 export default function MonitorHistory({ id, refreshKey }: { id: number; refreshKey?: unknown }) {
   const [rows, setRows] = useState<ResultRow[]>([]);
   usePoll(
@@ -24,8 +27,14 @@ export default function MonitorHistory({ id, refreshKey }: { id: number; refresh
   );
   const max = Math.max(1, ...rows.map((r) => r.latency_ms ?? 0));
   return (
-    <div className="sparkline w-160" title="Last 40 checks">
-      {rows.map((r, i) => (
+    <div
+      className="sparkline w-160"
+      title={rows.length < SLOTS ? `${rows.length} of the last ${SLOTS} checks so far` : `Last ${SLOTS} checks`}
+    >
+      {Array.from({ length: Math.max(0, SLOTS - rows.length) }, (_, i) => (
+        <span key={`e${i}`} className="no-check" />
+      ))}
+      {rows.slice(-SLOTS).map((r, i) => (
         <span
           key={i}
           className={r.status}

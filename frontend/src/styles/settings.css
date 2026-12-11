@@ -1,0 +1,61 @@
+/* --- Settings: a list of sections on the left, like macOS System Settings ---------------- */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--radius);
+  position: sticky;
+  top: 0;
+}
+.settings-body > .glass.panel:first-child,
+.settings-body > .stack > .glass.panel:first-child {
+  margin-top: 0;
+}
+@media (max-width: 760px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+  .settings-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    position: static;
+  }
+  .settings-nav .nav-link {
+    white-space: nowrap;
+  }
+}
+
+/* Hub-wide maintenance banner */
+.hub-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--maint) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--maint) 45%, transparent);
+}
+.hub-banner svg {
+  color: var(--maint);
+  flex: none;
+}
+
+/* Search palette actions (Phase 4) */
+.palette li.armed,
+.palette li.armed.on {
+  background: var(--bad, #ff453a);
+  color: var(--on-accent);
+}
+.palette-result {
+  padding: 10px 18px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--fs-ui);
+}

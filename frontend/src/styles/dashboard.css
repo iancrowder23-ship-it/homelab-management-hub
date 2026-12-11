@@ -1,0 +1,221 @@
+/* --- dashboard ---------------------------------------------------------------------- */
+.header-widgets {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.header-widgets > * {
+  flex: 1 1 220px;
+}
+
+.group {
+  margin-bottom: 26px;
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 10px;
+}
+.group-head h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.18);
+}
+.group-head .count {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.group-head .grow {
+  flex: 1;
+}
+.cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+  min-height: 40px;
+}
+@media (max-width: 1300px) {
+  .cards {
+    grid-template-columns: repeat(min(var(--cols, 4), 3), minmax(0, 1fr));
+  }
+}
+@media (max-width: 1000px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
+}
+.cards.editing {
+  outline: 1.5px dashed var(--hairline);
+  outline-offset: 6px;
+  border-radius: var(--radius-md);
+}
+
+.card {
+  position: relative;
+  padding: calc(12px * var(--density)) calc(14px * var(--density));
+  display: flex;
+  flex-direction: column;
+  gap: calc(10px * var(--density));
+  border-radius: var(--radius);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+  color: var(--text);
+}
+a.card:hover {
+  text-decoration: none;
+  transform: translateY(-2px);
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.card-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-desc {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-text {
+  min-width: 0;
+  flex: 1;
+}
+.card .status-corner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.card.dragging {
+  opacity: 0.5;
+}
+.card .edit-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+}
+.card .drag-handle {
+  cursor: grab;
+}
+
+.svc-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: calc(10px * var(--radius-scale));
+  flex-shrink: 0;
+  object-fit: contain;
+}
+.svc-icon.letter {
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: var(--fs-xl);
+  color: var(--on-accent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent));
+}
+.svc-icon.lg {
+  width: 64px;
+  height: 64px;
+  border-radius: calc(16px * var(--radius-scale));
+  font-size: var(--fs-display);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 6px;
+}
+.stat {
+  background: var(--fill);
+  border-radius: calc(9px * var(--radius-scale));
+  padding: 5px 8px;
+  text-align: center;
+  min-width: 0;
+}
+.stat .v {
+  font-weight: 600;
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat .l {
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat.good .v {
+  color: var(--good);
+}
+.stat.warn .v {
+  color: var(--warn);
+}
+.stat.bad .v {
+  color: var(--bad);
+}
+.widget-error {
+  font-size: var(--fs-sm);
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  padding: 5px 8px;
+  border-radius: calc(8px * var(--radius-scale));
+}
+
+.info-widget {
+  padding: 14px 16px;
+}
+/* The clock: time on the left, greeting and date beside it, so it needs one short row. */
+.clock {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.clock-text {
+  min-width: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--hairline);
+}
+.clock-text > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header-widgets > .info-widget:has(.clock) {
+  flex: 0 1 auto;
+  min-width: 280px;
+}
+.clock .time {
+  font-size: var(--fs-display);
+  line-height: 1.1;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}

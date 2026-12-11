@@ -15,8 +15,26 @@ export function byCategory(items: Bookmark[]): [string, Bookmark[]][] {
   return [...cats.entries()];
 }
 
+/** The site's own favicon, loaded by the browser straight from the bookmarked site. */
+function faviconUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? `${u.origin}/favicon.ico` : null;
+  } catch {
+    return null;
+  }
+}
+
 function BookmarkIcon({ b }: { b: Bookmark }) {
+  const [failed, setFailed] = useState(false);
   if (b.icon) return <ServiceIcon icon={b.icon} name={b.name} />;
+  const favicon = b.abbr ? null : faviconUrl(b.url);
+  if (favicon && !failed)
+    return (
+      <div className="svc-icon favicon">
+        <img src={favicon} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      </div>
+    );
   return <div className="svc-icon letter">{(b.abbr || b.name.slice(0, 2)).toUpperCase()}</div>;
 }
 

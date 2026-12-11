@@ -1,0 +1,93 @@
+/* Network page */
+.segmented a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: calc(8px * var(--radius-scale));
+  font-size: var(--fs-ui);
+  color: var(--text);
+  text-decoration: none;
+}
+.segmented a.on {
+  background: rgba(var(--glass-rgb), 0.95);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+}
+.days-left {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.days-left.good {
+  color: var(--good);
+}
+.days-left.warn {
+  color: var(--warn);
+}
+.days-left.bad {
+  color: var(--bad);
+}
+
+/* Dependency map */
+.dep-map svg {
+  display: block;
+}
+.dep-edge {
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.6;
+}
+.dep-edge.runs-on {
+  stroke-dasharray: 5 4;
+}
+.dep-edge.down {
+  stroke: var(--bad);
+}
+.dep-arrow {
+  fill: var(--text-3);
+}
+.dep-node rect {
+  fill: rgba(var(--glass-rgb), 0.9);
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+.dep-node text {
+  fill: var(--text);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+}
+.dep-node circle {
+  fill: var(--muted-dot);
+}
+.dep-node.up circle {
+  fill: var(--good);
+}
+.dep-node.warn circle {
+  fill: var(--warn);
+}
+.dep-node.down circle {
+  fill: var(--bad);
+}
+.dep-node.down rect {
+  stroke: var(--bad);
+  stroke-width: 1.5;
+}
+.dep-node.warn rect {
+  stroke: var(--warn);
+}
+.dep-node:hover rect {
+  stroke: var(--accent);
+}
+.dep-legend {
+  display: inline-block;
+  width: 22px;
+  border-top: 2px solid var(--text-3);
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.dep-legend.dashed {
+  border-top-style: dashed;
+}

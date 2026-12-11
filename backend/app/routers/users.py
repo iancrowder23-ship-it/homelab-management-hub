@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..deps import get_current_user, require_role
+from ..look import LookIn
 from ..models import ROLES, User
 from ..security import hash_password
 from .auth import user_out
@@ -135,6 +136,8 @@ class PreferencesIn(BaseModel):
     # hub's right-click menu replaces the browser's.
     background: BackgroundPref | None = None
     context_menu: bool | None = None
+    # Their own look on top of the hub's (each key None = the hub's default).
+    look: LookIn | None = None
 
 
 @router.put("/me/preferences")

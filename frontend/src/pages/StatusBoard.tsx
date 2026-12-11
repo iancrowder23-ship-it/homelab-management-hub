@@ -7,6 +7,7 @@ import { useTheme } from "../theme";
 import { isDegraded, useServices, worstStatus } from "../lib/services";
 import { ServiceIcon } from "../components/common";
 import { usePageTitle } from "../lib/title";
+import { hour12 } from "../lib/look";
 
 const RANK = { down: 0, warn: 1, unknown: 2, up: 3, none: 4 } as const;
 type Tone = keyof typeof RANK;
@@ -29,7 +30,7 @@ const LABEL: Record<Tone, string> = { down: "Down", warn: "Warning", unknown: "U
 export default function StatusBoard() {
   const { data } = useServices();
   const { prefs } = useAuth();
-  const { appearance } = useTheme();
+  const { appearance, look } = useTheme();
   const [now, setNow] = useState(new Date());
   usePageTitle("Status board");
 
@@ -70,7 +71,9 @@ export default function StatusBoard() {
       <header className="board-head">
         <div>
           <div className="board-title">{appearance.title}</div>
-          <div className="board-time">{now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div>
+          <div className="board-time">
+            {now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: hour12(look.time_format) })}
+          </div>
         </div>
         <div className={`board-summary ${counts.down ? "down" : counts.warn ? "warn" : "up"}`}>
           {!data

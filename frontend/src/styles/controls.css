@@ -1,0 +1,234 @@
+/* --- controls --------------------------------------------------------------------- */
+button,
+.btn {
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--fill);
+  color: var(--text);
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    transform 0.05s;
+}
+button:hover,
+.btn:hover {
+  background: var(--fill-2);
+  text-decoration: none;
+}
+button:active {
+  transform: scale(0.98);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary,
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+button.primary:hover {
+  filter: brightness(1.08);
+}
+button.danger {
+  color: var(--bad);
+}
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+}
+button.ghost:hover {
+  background: var(--fill);
+}
+button.icon {
+  padding: 6px;
+}
+button svg,
+.btn svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--input-bg);
+  outline: none;
+  transition:
+    box-shadow 0.15s,
+    border-color 0.15s;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--accent);
+}
+input[type="color"] {
+  padding: 2px;
+  height: 32px;
+  width: 48px;
+}
+input[type="range"] {
+  padding: 0;
+  accent-color: var(--accent);
+}
+textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+textarea.code {
+  font-family: var(--mono);
+  font-size: var(--fs-md);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text-2);
+}
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-ui);
+}
+.logo-field .row input {
+  flex: 1;
+}
+.logo-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.logo-options button {
+  padding: 2px;
+}
+.logo-options button.selected {
+  outline: 2px solid var(--accent);
+}
+.logo-options .svc-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: calc(7px * var(--radius-scale));
+}
+
+.field-help {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 400;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.form-grid .full {
+  grid-column: 1 / -1;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row.end {
+  justify-content: flex-end;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.error-text {
+  color: var(--bad);
+  font-size: var(--fs-ui);
+}
+
+.segmented {
+  display: inline-flex;
+  background: var(--fill);
+  padding: 2px;
+  border-radius: calc(10px * var(--radius-scale));
+  gap: 2px;
+}
+.segmented button {
+  border: 0;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: calc(8px * var(--radius-scale));
+  font-size: var(--fs-ui);
+}
+.segmented button.on {
+  background: rgba(var(--glass-rgb), 0.95);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  background: var(--fill);
+  color: var(--text-2);
+}
+.kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  padding: 1px 6px;
+  border-radius: calc(5px * var(--radius-scale));
+  border: 1px solid var(--hairline);
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted-dot);
+  flex-shrink: 0;
+}
+.dot.up,
+.dot.running,
+.dot.online {
+  background: var(--good);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--good) 70%, transparent);
+}
+.dot.warn,
+.dot.paused,
+.dot.suspended {
+  background: var(--warn);
+}
+.dot.down,
+.dot.stopped,
+.dot.offline {
+  background: var(--bad);
+}
+.dot.degraded {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--warn);
+}

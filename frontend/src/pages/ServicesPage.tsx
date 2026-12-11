@@ -44,7 +44,6 @@ import {
 import { api, canEdit, servicePath, type Group, type LogoFillResult, type Service, type WidgetT } from "../lib/api";
 import { isDegraded, statusRank, useServices, worstStatus } from "../lib/services";
 import { useAuth } from "../auth";
-import { useTheme } from "../theme";
 import ServiceCard, { ServiceRow } from "../components/ServiceCard";
 import ServiceEditor from "../components/ServiceEditor";
 import GroupEditor from "../components/GroupEditor";
@@ -114,7 +113,6 @@ function SortableGroup({ id, children }: { id: number; children: (handle: ReactN
 export default function ServicesPage() {
   const nav = useNavigate();
   const { user, prefs, savePrefs } = useAuth();
-  const { appearance } = useTheme();
   const { data, reload, error: loadError } = useServices();
   const toast = useToast();
   const [findingLogos, setFindingLogos] = useState(false);
@@ -469,12 +467,12 @@ export default function ServicesPage() {
   );
 
   return (
-    <div className={appearance.card_style === "compact" ? "compact" : ""}>
+    <div>
       <div className="page-head">
         <h1>Services</h1>
         {!editing && counts.up + counts.warn + counts.down > 0 && (
           <div className="status-summary">
-            {summaryBtn("up", counts.up)}
+            {counts.up > 0 && summaryBtn("up", counts.up)}
             {counts.warn > 0 && summaryBtn("warn", counts.warn)}
             {counts.down > 0 && summaryBtn("down", counts.down)}
           </div>

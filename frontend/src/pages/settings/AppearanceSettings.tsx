@@ -1,8 +1,10 @@
-import { api, isAdmin, type Appearance } from "../../lib/api";
+import { api, isAdmin, type Appearance, type LookPref } from "../../lib/api";
 import { useAuth } from "../../auth";
 import { useEffect, useState } from "react";
 import { useTheme } from "../../theme";
-import { useToast } from "../../ui";
+import { Range, Tabs, useToast } from "../../ui";
+import LookEditor, { LookPreview } from "../../components/LookEditor";
+import { LOOK_KEYS, effectiveLook } from "../../lib/look";
 import BackgroundEditor, { type BgValue } from "../../components/BackgroundEditor";
 import { withDefaults } from "../../lib/background";
 import type { BackgroundPref } from "../../lib/api";
@@ -20,7 +22,7 @@ function PersonalDisplay() {
   return (
     <div className="glass panel">
       <div className="panel-head">
-        <h3>Just for you</h3>
+        <h3>Panels and menus</h3>
         <span className="faint fs-xs">Saved to your account, on every device</span>
       </div>
       <div className="field">
@@ -117,11 +119,79 @@ function PersonalBackground() {
 }
 
 export default function AppearanceSettings() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<"mine" | "hub">("mine");
   return (
     <div className="stack">
-      <HubAppearance />
-      <PersonalBackground />
-      <PersonalDisplay />
+      <Tabs
+        label="Appearance"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: "mine", label: "Mine" },
+          { id: "hub", label: isAdmin(user) ? "Hub defaults" : "Hub defaults (admins)" },
+        ]}
+      />
+      {tab === "mine" ? (
+        <>
+          <PersonalLook />
+          <PersonalBackground />
+          <PersonalDisplay />
+        </>
+      ) : (
+        <HubAppearance />
+      )}
+    </div>
+  );
+}
+
+const pickLook = (p: LookPref | null | undefined): LookPref => Object.fromEntries(LOOK_KEYS.map((k) => [k, p?.[k] ?? null])) as LookPref;
+
+/** The user's own look on top of the hub's defaults. Previews live; saved to their account. */
+function PersonalLook() {
+  const { prefs, savePrefs } = useAuth();
+  const { appearance, setLookPreview } = useTheme();
+  const toast = useToast();
+  const [draft, setDraft] = useState<LookPref>(() => pickLook(prefs.look));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(pickLook(prefs.look));
+  const hub = effectiveLook(appearance, null);
+  useEffect(() => () => setLookPreview(null), [setLookPreview]);
+  const change = (v: LookPref) => {
+    setDraft(v);
+    setLookPreview(v);
+  };
+  return (
+    <div className="glass panel">
+      <div className="panel-head">
+        <h3>Your look</h3>
+        <span className="faint fs-xs">Only you see it, on every device</span>
+      </div>
+      <div className="look-layout">
+        <LookEditor value={draft} onChange={change} hub={hub} />
+        <LookPreview />
+      </div>
+      <div className="row end mt-16">
+        <button disabled={Object.values(draft).every((v) => v == null)} onClick={() => change(pickLook(null))} className="ghost">
+          Use the hub's look
+        </button>
+        <button disabled={!dirty} onClick={() => change(pickLook(prefs.look))}>
+          Revert
+        </button>
+        <button
+          className="primary"
+          disabled={!dirty}
+          onClick={() =>
+            savePrefs({ look: draft })
+              .then(() => {
+                setLookPreview(null);
+                toast.success("Your look is saved");
+              })
+              .catch(toast.error)
+          }
+        >
+          Save
+        </button>
+      </div>
     </div>
   );
 }
@@ -142,7 +212,7 @@ function HubAppearance() {
   return (
     <div className="glass panel">
       <div className="panel-head">
-        <h3>Appearance</h3>
+        <h3>Hub defaults</h3>
         <span className="faint fs-sm">Applies to everyone{admin ? "" : " · admins only"}</span>
       </div>
       <fieldset className="bare-fieldset" disabled={!admin}>
@@ -152,46 +222,12 @@ function HubAppearance() {
             <input value={appearance.title} onChange={(e) => set("title", e.target.value)} />
           </label>
           <label className="field">
-            Theme
-            <div className="segmented">
-              {(["auto", "light", "dark"] as const).map((t) => (
-                <button type="button" key={t} className={appearance.theme === t ? "on" : ""} onClick={() => set("theme", t)}>
-                  {t[0].toUpperCase() + t.slice(1)}
-                </button>
-              ))}
-            </div>
-          </label>
-          <label className="field">
-            Accent
-            <div className="row wrap">
-              <input type="color" value={appearance.accent} onChange={(e) => set("accent", e.target.value)} />
-              {["#0a84ff", "#5e5ce6", "#bf5af2", "#ff375f", "#ff9f0a", "#30d158", "#64d2ff"].map((c) => (
-                <button
-                  type="button"
-                  key={c}
-                  onClick={() => set("accent", c)}
-                  className="swatch"
-                  style={{ backgroundColor: c }}
-                  aria-label={`Accent ${c}`}
-                  data-tip={c}
-                />
-              ))}
-            </div>
-          </label>
-          <label className="field">
             Glass blur · {appearance.glass_blur}px
-            <input
-              type="range"
-              min={0}
-              max={60}
-              value={appearance.glass_blur}
-              onChange={(e) => set("glass_blur", Number(e.target.value))}
-            />
+            <Range min={0} max={60} value={appearance.glass_blur} onChange={(e) => set("glass_blur", Number(e.target.value))} />
           </label>
           <label className="field">
             Glass opacity · {Math.round(appearance.glass_opacity * 100)}%
-            <input
-              type="range"
+            <Range
               min={0.1}
               max={0.95}
               step={0.05}
@@ -199,20 +235,16 @@ function HubAppearance() {
               onChange={(e) => set("glass_opacity", Number(e.target.value))}
             />
           </label>
-          <label className="field">
-            Card density
-            <div className="segmented">
-              {(["comfortable", "compact"] as const).map((t) => (
-                <button type="button" key={t} className={appearance.card_style === t ? "on" : ""} onClick={() => set("card_style", t)}>
-                  {t[0].toUpperCase() + t.slice(1)}
-                </button>
-              ))}
-            </div>
-          </label>
           <label className="check self-end">
             <input type="checkbox" checked={appearance.show_descriptions} onChange={(e) => set("show_descriptions", e.target.checked)} />{" "}
             Show descriptions on cards
           </label>
+        </div>
+        <h4 className="mt-16">Look</h4>
+        <p className="faint fs-sm mt-4">The defaults for everyone. Each person can change these for themselves under Mine.</p>
+        <div className="look-layout mt-8">
+          <LookEditor value={appearance} onChange={(v) => preview(v as Partial<Appearance>)} />
+          <LookPreview />
         </div>
         <h4 className="mt-16">Background</h4>
         <BackgroundEditor
@@ -221,6 +253,22 @@ function HubAppearance() {
           onChange={(v) => preview({ wallpaper: v.src || "aurora", wallpaper_dark: v.srcDark, background: v.style })}
           onAccent={(c) => set("accent", c)}
         />
+        <h4 className="mt-16">Custom CSS</h4>
+        <label className="field mt-4">
+          <span className="faint fs-sm">
+            Applied after the built-in styles, for everyone. Use the CSS variables (such as --accent, --radius, --font) to stay in step with
+            the theme.
+          </span>
+          <textarea
+            className="code"
+            rows={6}
+            spellCheck={false}
+            maxLength={20000}
+            placeholder={":root {\n  --radius: 4px;\n}"}
+            value={appearance.custom_css}
+            onChange={(e) => set("custom_css", e.target.value)}
+          />
+        </label>
         {admin && (
           <div className="row end mt-16">
             <button onClick={reload}>Revert</button>

@@ -1,0 +1,56 @@
+/* --- right-click menu ------------------------------------------------------------------------ */
+.ctx-menu {
+  z-index: 90;
+  min-width: 220px;
+  outline: none;
+  user-select: none;
+}
+.ctx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline);
+}
+.ctx-title {
+  padding: 4px 10px 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+}
+.ctx-title .service-icon,
+.ctx-title img {
+  width: 14px;
+  height: 14px;
+}
+.ctx-menu [role="menuitem"] {
+  padding: 5px 10px;
+  font-size: var(--fs-ui);
+}
+.ctx-menu [role="menuitem"].open {
+  background: var(--fill-2);
+}
+.ctx-icon {
+  display: inline-flex;
+  width: 16px;
+  flex: none;
+}
+.ctx-icon svg,
+.ctx-chevron {
+  width: 15px;
+  height: 15px;
+}
+.ctx-chevron {
+  margin-right: -4px;
+  opacity: 0.6;
+}
+.ctx-hint {
+  font-size: var(--fs-xs);
+  margin-left: 12px;
+}
+.ctx-hint kbd {
+  font-size: var(--fs-2xs);
+}

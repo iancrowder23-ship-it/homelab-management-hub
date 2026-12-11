@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { friendlyMessage } from "../lib/errors";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Link } from "react-router-dom";
@@ -150,5 +151,17 @@ export function Breadcrumbs({ items }: { items: Crumb[] }) {
         );
       })}
     </nav>
+  );
+}
+
+/** A monitor message in plain language, with the raw text one hover away when they differ. */
+export function MonitorMessage({ message, target }: { message?: string | null; target?: string | null }) {
+  if (!message) return null;
+  const friendly = friendlyMessage(message, target);
+  if (friendly === message) return <>{message}</>;
+  return (
+    <span className="raw-hint" data-tip={message}>
+      {friendly}
+    </span>
   );
 }

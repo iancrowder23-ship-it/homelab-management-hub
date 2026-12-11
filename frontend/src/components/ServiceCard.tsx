@@ -8,6 +8,7 @@ import { Dot, ServiceIcon } from "./common";
 import { StatsWidget } from "./WidgetView";
 import { useTheme } from "../theme";
 import { formatDateTime } from "../lib/format";
+import { friendlyMessage } from "../lib/errors";
 import { useContextMenu } from "../ui";
 import { useServiceMenu } from "./HubContextMenu";
 
@@ -27,7 +28,10 @@ export function serviceStatus(s: Service): { status: string; title: string } | n
   const worst = s.monitors.find((m) => m.status === status) ?? s.monitors[0];
   if (!worst) return { status, title: status + extra };
   const latency = worst.last_latency_ms != null ? ` · ${worst.last_latency_ms} ms` : "";
-  return { status, title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${worst.last_message}` : ""}${extra}` };
+  return {
+    status,
+    title: `${worst.name}: ${worst.status}${latency}${worst.last_message ? `\n${friendlyMessage(worst.last_message)}` : ""}${extra}`,
+  };
 }
 
 /** Small "Maintenance" badge for cards, rows and the site header. */
@@ -97,6 +101,8 @@ interface Props {
  */
 export default function ServiceCard({ service: s, editing, onEdit, dragHandle }: Props) {
   const { appearance } = useTheme();
+  const { prefs } = useAuth();
+  const pinned = (prefs.pinned ?? []).includes(s.id);
   const st = serviceStatus(s);
   // Cards show one stats widget. Grafana panels are iframes, too heavy for a grid of cards.
   const cardWidgets = s.widgets.filter((w) => w.type !== "markdown" && w.type !== "grafana_panel");
@@ -136,13 +142,17 @@ export default function ServiceCard({ service: s, editing, onEdit, dragHandle }:
   }
 
   return (
-    <div className="card glass clickable" onContextMenu={menu(serviceMenu(s))}>
+    <div
+      className={`card glass clickable ${st?.status === "down" || st?.status === "warn" ? st.status : ""}`}
+      onContextMenu={menu(serviceMenu(s))}
+    >
       <Link to={servicePath(s.slug)} className="card-link" aria-label={s.name}>
         {body}
       </Link>
       <div className="status-corner">
         <MaintenanceBadge service={s} />
-        {latency != null && !s.maintenance && <span>{latency} ms</span>}
+        {latency != null && !s.maintenance && <span className="latency">{latency} ms</span>}
+        {pinned && <Star className="pinned-mark" aria-label="Pinned" />}
         {st && <Dot status={st.status} title={st.title} />}
       </div>
       <div className="card-actions">
