@@ -3,6 +3,24 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-12 — Turn off 2FA for one account
+
+### Added
+- **Require 2FA** switch per user (Settings → Users → edit a user). Turn it off and that
+  viewer or editor signs in with just their password: no code, no authenticator setup. Good
+  for family accounts that only look at the dashboard. The Users list shows *Not required*.
+- Turning it off or back on is audited (`user.totp_exempted` / `user.totp_required`) and sent
+  to notification channels subscribed to security events.
+
+### Changed
+- Admins always need 2FA: the switch is greyed out for them, and making an exempt user an
+  admin turns the requirement back on. Turning it back on signs that user out, and their next
+  sign-in asks for a code (or to set up their authenticator if they never did). Any 2FA they
+  already set up is kept while it's off.
+
+### Upgrade
+- Database migration `0013` runs by itself on start. Every existing account keeps requiring 2FA.
+
 ## 2026-12-12 — Documents and Passwords with tags
 
 ### Added

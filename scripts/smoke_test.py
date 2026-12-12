@@ -295,6 +295,7 @@ def main() -> None:
     if RECIPES:
         recipes(viewer, secret)
     phase7(viewer, secret)
+    totp_exemption()
 
     call("POST", "/api/auth/logout")
     call("GET", "/api/dashboard", expect=401)
@@ -1458,6 +1459,42 @@ SSH_ORIGINAL_COMMAND='exec 999' /usr/local/sbin/homelab-hub-helper 2>&1 || true"
     actions = [e["action"] for e in call("GET", "/api/audit")["entries"]]
     assert {"recipe.create", "recipe.start", "recipe.run", "recipe.failed", "recipe.cancel", "proxmox.command_access"} <= set(actions)
     step("recipes: SSH key survives key rotation, host key can be re-pinned, everything is audited")
+
+
+def totp_exemption() -> None:
+    """An admin can turn off the 2FA requirement for a viewer or editor, never for an admin."""
+    me = call("GET", "/api/auth/me")
+    assert me["totp_required"] is True, me
+    call("PATCH", f"/api/users/{me['id']}", {"totp_required": False}, expect=400)
+    call("POST", "/api/users", {"username": "boss", "password": PASSWORD, "role": "admin", "totp_required": False}, expect=400)
+
+    family = call("POST", "/api/users", {"username": "family", "password": PASSWORD, "role": "viewer", "totp_required": False},
+                  expect=201)
+    assert family["totp_required"] is False and family["totp_enabled"] is False, family
+    assert any(u["username"] == "family" and u["totp_required"] is False for u in call("GET", "/api/users"))
+    fam = new_opener()
+    r = call("POST", "/api/auth/login", {"username": "family", "password": PASSWORD}, via=fam)
+    assert r["next"] == "done", r
+    assert call("GET", "/api/auth/status", via=fam)["stage"] == "full"
+    call("GET", "/api/dashboard", via=fam)
+    call("GET", "/api/users", via=fam, expect=403)  # still just a viewer
+    step("2FA exemption: exempt viewer signs in with only a password; admins can't be exempted")
+
+    call("PATCH", f"/api/users/{family['id']}", {"role": "admin"}, expect=400)
+    assert call("PATCH", f"/api/users/{family['id']}", {"role": "editor"})["totp_required"] is False
+    actions = [(a["action"], a["target"]) for a in call("GET", "/api/audit?action=user.totp")["entries"]]
+    assert ("user.totp_exempted", "family") in actions, actions
+    logins = call("GET", "/api/audit?action=auth.login")["entries"]
+    assert any(a["action"] == "auth.login" and (a.get("detail") or {}).get("second_step") == "exempt" for a in logins), logins[:3]
+
+    back = call("PATCH", f"/api/users/{family['id']}", {"totp_required": True})
+    assert back["totp_required"] is True, back
+    call("GET", "/api/dashboard", via=fam, expect=401)  # sessions without a code end
+    assert call("POST", "/api/auth/login", {"username": "family", "password": PASSWORD}, via=fam)["next"] == "enroll"
+    call("GET", "/api/dashboard", via=fam, expect=401)
+    assert ("user.totp_required", "family") in [(a["action"], a["target"]) for a in call("GET", "/api/audit?action=user.totp")["entries"]]
+    call("DELETE", f"/api/users/{family['id']}", expect=204)
+    step("2FA required again: audited, their sessions end, next sign-in asks for enrolment")
 
 
 def new_opener():

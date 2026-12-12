@@ -25,6 +25,7 @@ class UserCreate(BaseModel):
     display_name: str | None = None
     password: str = Field(min_length=10, max_length=256)
     role: str = "viewer"
+    totp_required: bool = True
 
 
 class UserUpdate(BaseModel):
@@ -33,11 +34,24 @@ class UserUpdate(BaseModel):
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=10, max_length=256)
     reset_totp: bool = False
+    # False lets this viewer or editor sign in with just their password. Admins always need 2FA.
+    totp_required: bool | None = None
 
 
 def _check_role(role: str | None) -> None:
     if role is not None and role not in ROLES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"role must be one of {ROLES}")
+
+
+def _check_totp_exemption(role: str, totp_required: bool) -> None:
+    """Admins hold the recovery key, backups and user management, so they always need 2FA."""
+    if not totp_required and role == "admin":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "admins always need 2FA; make them a viewer or editor first")
+
+
+def _audit_totp_requirement(db: Session, admin: User, user: User, request: Request) -> None:
+    action = "user.totp_required" if user.totp_required else "user.totp_exempted"
+    audit(db, admin, action, user.username, {"totp_required": user.totp_required}, request)
 
 
 @router.get("/users")
@@ -55,6 +69,7 @@ def user_directory(db: Session = Depends(get_db), _: User = Depends(get_current_
 @router.post("/users", status_code=201)
 def create_user(body: UserCreate, request: Request, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))):
     _check_role(body.role)
+    _check_totp_exemption(body.role, body.totp_required)
     if db.scalar(select(User).where(func.lower(User.username) == body.username.lower())):
         raise HTTPException(status.HTTP_409_CONFLICT, "username taken")
     user = User(
@@ -62,10 +77,13 @@ def create_user(body: UserCreate, request: Request, db: Session = Depends(get_db
         display_name=body.display_name,
         password_hash=hash_password(body.password),
         role=body.role,
+        totp_required=body.totp_required,
     )
     db.add(user)
     db.commit()
     audit(db, admin, "user.create", user.username, {"role": user.role}, request)
+    if not user.totp_required:
+        _audit_totp_requirement(db, admin, user, request)
     return user_out(user)
 
 
@@ -80,6 +98,8 @@ def update_user(
     demoting_self = user.id == admin.id and (body.role not in (None, "admin") or body.is_active is False)
     if demoting_self:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "you cannot demote or disable yourself")
+    _check_totp_exemption(body.role or user.role, user.totp_required if body.totp_required is None else body.totp_required)
+    totp_changed = body.totp_required is not None and body.totp_required != user.totp_required
     if body.display_name is not None:
         user.display_name = body.display_name
     if body.role is not None:
@@ -95,11 +115,21 @@ def update_user(
         user.totp_secret_enc = None
         user.totp_last_counter = None
         user.session_version += 1
-    if body.is_active is not None or body.password or body.reset_totp:
+    requiring_again = totp_changed and body.totp_required
+    if totp_changed:
+        user.totp_required = body.totp_required
+    if requiring_again:
+        # Sessions they started without a code end; next sign-in asks for one (or enrolment).
+        user.session_version += 1
+    if body.is_active is not None or body.password or body.reset_totp or requiring_again:
         sessions.end_all(db, user.id)
     db.commit()
-    changed = body.model_dump(exclude_none=True, exclude={"password"}) | {"password_reset": bool(body.password)}
-    audit(db, admin, "user.update", user.username, changed, request)
+    # The 2FA requirement gets its own audit entry (and security alert) so it stands out.
+    if totp_changed:
+        _audit_totp_requirement(db, admin, user, request)
+    if body.model_dump(exclude_unset=True, exclude={"totp_required"}):
+        changed = body.model_dump(exclude_none=True, exclude={"password", "totp_required"}) | {"password_reset": bool(body.password)}
+        audit(db, admin, "user.update", user.username, changed, request)
     return user_out(user)
 
 

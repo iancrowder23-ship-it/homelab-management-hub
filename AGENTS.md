@@ -9,7 +9,7 @@ These are standing requirements. Read README.md for setup and docs/ARCHITECTURE.
 ## Product
 - Runs in Docker Compose inside a Proxmox LXC. `docker-compose.yml` must work on its own with `docker compose up -d` (prebuilt GHCR images, no `.env`, no source checkout). `docker-compose.build.yml` builds from source; CI (`.github/workflows/ci.yml`) must stay green.
 - Strictly local / Tailscale access. Never add public exposure, tunnels or third-party auth.
-- Multi-user, and every account must use TOTP 2FA (Google / Microsoft Authenticator compatible).
+- Multi-user, and every account must use TOTP 2FA (Google / Microsoft Authenticator compatible). The one exception: an admin may turn the requirement off for a single viewer or editor account (`users.totp_required`). Admin accounts can never be exempt.
 - Built-in encrypted vault for passwords, TOTP seeds and notes.
 - Homepage-style dashboard, fully customisable in the UI (not only config files).
 - Proxmox day-to-day control: resources, start/stop, console. Skip clustering and advanced storage.

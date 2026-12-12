@@ -3,8 +3,8 @@
 A self-hosted portal for a Proxmox homelab: a Homepage-style dashboard, a "site" per service
 (docs, encrypted vault, monitors, live widgets), and day-to-day Proxmox control (resources,
 power actions, backups, storage and task views, text and graphical consoles), alerting and
-encrypted backups of the hub itself. Multi-user with mandatory TOTP 2FA. Built to live **inside your
-tailnet only**.
+encrypted backups of the hub itself. Multi-user with TOTP 2FA (required by default; admins
+can waive it for viewers and editors). Built to live **inside your tailnet only**.
 
 **How it works:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for every component, data flow, API route and design decision.
 **What's new:** see [CHANGELOG.md](CHANGELOG.md). **What's next:** see [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -382,7 +382,9 @@ from the Tunnels tab) to get an alert when a tunnel drops.
 ## Security model
 
 - Reachable only over Tailscale (bind `HUB_BIND` to the tailnet IP); never expose it publicly.
-- Every account must enrol TOTP before it can do anything. Codes cannot be replayed.
+- Every account must enrol TOTP before it can do anything, unless an admin turns the
+  requirement off for a viewer or editor (Settings → Users → Require 2FA). Admins always need
+  it. Codes cannot be replayed.
 - Passwords: Argon2id. Sessions: signed, HttpOnly, SameSite=Lax cookies; changing a password
   or resetting 2FA invalidates other sessions.
 - State-changing API calls require an `X-Requested-With` header (CSRF guard).
