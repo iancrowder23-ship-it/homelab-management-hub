@@ -352,12 +352,34 @@ export interface HomepagePlan {
   created?: Record<"groups" | "services" | "widgets" | "monitors" | "bookmarks", number>;
 }
 
+export interface ServiceRef {
+  id: number;
+  name: string;
+  slug: string;
+  icon: string | null;
+}
+
 export interface Doc {
   id: number;
-  service_id: number;
+  /** Null for a library doc: it reaches services only through its tags. */
+  service_id: number | null;
   title: string;
   content: string;
+  tags: string[];
   updated_at: string;
+  /** On a service's Docs tab: the tags that put this doc there (empty for the service's own). */
+  via: string[];
+  service?: ServiceRef | null;
+  /** The other services this doc shows on through its tags. */
+  reaches?: (ServiceRef & { via: string[] })[];
+}
+
+/** GET /tags: a tag in use and how much carries it (vault only for editors). */
+export interface TagCount {
+  tag: string;
+  services: number;
+  docs: number;
+  vault?: number;
 }
 
 export interface VaultItem {
@@ -370,8 +392,12 @@ export interface VaultItem {
   url: string | null;
   notes: string | null;
   issuer?: string | null;
+  tags: string[];
   pinned: boolean;
   updated_at: string;
+  /** On a service's Vault tab: the tags that put another service's (or a shared) item there. */
+  via?: string[];
+  service?: ServiceRef | null;
 }
 
 export interface FieldDef {
@@ -520,7 +546,7 @@ export interface SearchHit {
   kind: "service" | "doc" | "vault" | "guest" | "bookmark";
   title: string;
   subtitle?: string | null;
-  slug?: string;
+  slug?: string | null;
   icon?: string | null;
   url?: string | null;
   doc_id?: number;
@@ -675,7 +701,9 @@ export interface GrafanaDashboardDetail {
 
 /** GET /vault: an item with the service it belongs to (null when shared). */
 export interface VaultRow extends VaultItem {
-  service: { id: number; name: string; slug: string; icon: string | null } | null;
+  service: ServiceRef | null;
+  /** Docs this item is linked to (GET /vault only). */
+  docs?: { id: number; title: string }[];
 }
 
 export interface PveSnapshot {

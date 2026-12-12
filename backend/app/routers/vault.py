@@ -8,15 +8,16 @@ the current code, never the seed, unless revealed.
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit
 from ..crypto import decrypt_json, encrypt_json
 from ..db import get_db
 from ..deps import require_role
-from ..models import Service, User, VaultItem
+from ..models import Doc, DocVaultLink, Service, User, VaultItem
 from ..security import current_totp, parse_totp_input
+from ..tags import clean, shared
 
 router = APIRouter(tags=["vault"])
 
@@ -33,6 +34,8 @@ class VaultIn(BaseModel):
     # password: the password; totp: base32 secret or otpauth:// URI; note: the note body.
     # On update, omit (null) to keep the existing secret.
     secret: str | None = None
+    # Shows the item on every service with one of these tags too. Omit (null) on update to keep.
+    tags: list[str] | None = None
 
 
 def _payload(item: VaultItem) -> dict:
@@ -49,6 +52,7 @@ def item_out(item: VaultItem) -> dict:
         "username": p.get("username"),
         "url": p.get("url"),
         "notes": p.get("notes") if item.type != "note" else None,
+        "tags": item.tags or [],
         "pinned": item.pinned,
         "updated_at": item.updated_at,
     }
@@ -98,11 +102,26 @@ def _get(db: Session, item_id: int) -> VaultItem:
 
 @router.get("/services/{service_id}/vault")
 def list_items(service_id: int, pinned: bool = False, db: Session = Depends(get_db), _: User = Depends(require_role("editor"))):
+    """The service's own items, then (unless ``pinned``) every other item sharing one of its tags,
+    with ``via`` (the matching tags) and the service it belongs to."""
     q = select(VaultItem).where(VaultItem.service_id == service_id).order_by(VaultItem.name)
     if pinned:
         q = q.where(VaultItem.pinned)
-    items = db.scalars(q)
-    return [item_out(i) for i in items]
+    out = [item_out(i) | {"via": []} for i in db.scalars(q)]
+    s = db.get(Service, service_id)
+    if pinned or not s or not s.tags:
+        return out
+    others = db.execute(select(VaultItem, Service).outerjoin(Service, Service.id == VaultItem.service_id)
+                        .where(or_(VaultItem.service_id.is_(None), VaultItem.service_id != service_id))
+                        .where(func.jsonb_array_length(VaultItem.tags) > 0).order_by(VaultItem.name))
+    for item, owner in others:
+        if via := shared(item.tags, s.tags):
+            out.append(item_out(item) | {"via": via, "service": _svc(owner)})
+    return out
+
+
+def _svc(s: Service | None) -> dict | None:
+    return {"id": s.id, "name": s.name, "slug": s.slug, "icon": s.icon} if s else None
 
 
 @router.get("/vault")
@@ -110,6 +129,7 @@ def list_all(
     q: str | None = None,
     type: str | None = Query(default=None, pattern=r"^(password|totp|note)$"),
     service: str | None = Query(default=None, description='a service id, or "shared" for items without one'),
+    tag: str | None = None,
     db: Session = Depends(get_db),
     _: User = Depends(require_role("editor")),
 ):
@@ -117,6 +137,10 @@ def list_all(
     stmt = select(VaultItem, Service).outerjoin(Service).order_by(Service.name.nulls_first(), VaultItem.name)
     if type:
         stmt = stmt.where(VaultItem.type == type)
+    docs: dict[int, list[dict]] = {}
+    for item_id, doc_id, title in db.execute(select(DocVaultLink.vault_item_id, Doc.id, Doc.title)
+                                             .join(Doc, Doc.id == DocVaultLink.doc_id).order_by(func.lower(Doc.title))):
+        docs.setdefault(item_id, []).append({"id": doc_id, "title": title})
     if service == "shared":
         stmt = stmt.where(VaultItem.service_id.is_(None))
     elif service and service.isdigit():
@@ -124,9 +148,12 @@ def list_all(
     out = []
     needle = (q or "").strip().lower()
     for item, svc in db.execute(stmt):
-        row = item_out(item) | {"service": {"id": svc.id, "name": svc.name, "slug": svc.slug, "icon": svc.icon} if svc else None}
+        if tag and not shared([tag], item.tags):
+            continue
+        row = item_out(item) | {"service": _svc(svc), "docs": docs.get(item.id, [])}
         # Usernames and URLs are encrypted, so the text filter runs after decryption.
-        hay = " ".join(str(x or "") for x in (row["name"], row["username"], row["url"], svc.name if svc else "shared")).lower()
+        hay = " ".join(str(x or "") for x in (row["name"], row["username"], row["url"], svc.name if svc else "shared",
+                                               *row["tags"])).lower()
         if not needle or needle in hay:
             out.append(row)
     return out
@@ -141,7 +168,7 @@ def create_any(body: SharedVaultIn, request: Request, db: Session = Depends(get_
     """Add an item from the Vault page: shared (no service_id) or for a service."""
     if body.service_id is not None and not db.get(Service, body.service_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "service not found")
-    item = VaultItem(service_id=body.service_id, type=body.type, name=body.name,
+    item = VaultItem(service_id=body.service_id, type=body.type, name=body.name, tags=clean(body.tags),
                      encrypted_value=encrypt_json(_build_payload(body, None), PURPOSE), created_by=user.id)
     db.add(item)
     db.commit()
@@ -178,6 +205,7 @@ def create_item(
         service_id=service_id,
         type=body.type,
         name=body.name,
+        tags=clean(body.tags),
         encrypted_value=encrypt_json(_build_payload(body, None), PURPOSE),
         created_by=user.id,
     )
@@ -192,6 +220,8 @@ def update_item(item_id: int, body: VaultIn, request: Request, db: Session = Dep
     item = _get(db, item_id)
     item.encrypted_value = encrypt_json(_build_payload(body, _payload(item)), PURPOSE)
     item.type, item.name = body.type, body.name
+    if body.tags is not None:
+        item.tags = clean(body.tags)
     db.commit()
     db.refresh(item)
     audit(db, user, "vault.update", _label(item), request=request, service_id=item.service_id)

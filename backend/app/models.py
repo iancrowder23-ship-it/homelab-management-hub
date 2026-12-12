@@ -280,16 +280,28 @@ class Doc(Base):
     __tablename__ = "docs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    service_id: Mapped[int] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
+    # The service the doc was written for; null for a library doc that only reaches services
+    # through its tags. A service's Docs tab shows its own docs plus every doc sharing a tag.
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("services.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
+    tags: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
-    service: Mapped[Service] = relationship(back_populates="docs")
+    service: Mapped[Service | None] = relationship(back_populates="docs")
+
+
+class DocVaultLink(Base):
+    """A vault item linked to a doc (the logins a runbook needs). Shown to editors only."""
+
+    __tablename__ = "doc_vault_links"
+
+    doc_id: Mapped[int] = mapped_column(ForeignKey("docs.id", ondelete="CASCADE"), primary_key=True)
+    vault_item_id: Mapped[int] = mapped_column(ForeignKey("vault_items.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class DocVersion(Base):
@@ -330,6 +342,8 @@ class VaultItem(Base):
     name: Mapped[str] = mapped_column(String(255))
     # Encrypted JSON: {"username": ..., "secret": ..., "url": ..., "notes": ...}
     encrypted_value: Mapped[str] = mapped_column(Text)
+    # Like a doc's tags: the item also shows on the Vault tab of every service with one of them.
+    tags: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     # Shown (name and username only) on the service's Overview, with a copy button.
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

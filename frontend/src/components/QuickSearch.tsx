@@ -30,8 +30,9 @@ interface Item {
 
 const PAGES = [
   { title: "Services", path: "/services", icon: <LayoutGrid size={18} /> },
+  { title: "Documents", path: "/documents", icon: <FileText size={18} /> },
+  { title: "Passwords", path: "/vault", icon: <KeyRound size={18} />, editor: true },
   { title: "Status", path: "/status", icon: <Activity size={18} /> },
-  { title: "Vault", path: "/vault", icon: <KeyRound size={18} />, editor: true },
   { title: "Proxmox", path: "/proxmox", icon: <Server size={18} /> },
   { title: "Settings", path: "/settings", icon: <Settings size={18} /> },
 ];
@@ -134,10 +135,12 @@ export default function QuickSearch({ onClose, initialQuery = "" }: { onClose: (
       const name = h.kind === "service" ? h.title : (h.subtitle ?? "").split(" · ")[0];
       return {
         ...h,
-        where: h.kind === "doc" ? `${name} › Docs` : h.kind === "vault" ? `${name} › Vault` : "Services",
+        where: h.kind === "doc" ? (h.slug ? `${name} › Docs` : "Documents") : h.kind === "vault" ? `${name} › Vault` : "Services",
         go:
           h.kind === "doc"
-            ? `${servicePath(h.slug!, "docs")}?doc=${h.doc_id}`
+            ? h.slug
+              ? `${servicePath(h.slug, "docs")}?doc=${h.doc_id}`
+              : `/documents?doc=${h.doc_id}`
             : h.kind === "vault"
               ? h.slug
                 ? servicePath(h.slug, "vault")

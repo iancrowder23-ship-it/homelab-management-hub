@@ -303,9 +303,11 @@ from the Tunnels tab) to get an alert when a tunnel drops.
 - **Service sites** (`/services/<slug>`): overview with widgets, monitors and the linked Proxmox
   guest; **Docs** (markdown runbooks, `Cmd+S`/`Ctrl+S` to save); **Vault** (passwords, TOTP codes, secure
   notes; editors and admins only, reveals are audited).
-- **Vault page** (editors and admins): every credential across services in one list, filtered
-  by text, type and service, plus **shared** items that belong to no service (Wi-Fi, router,
-  ISP, domain registrar).
+- **Documents** page: every doc apart from the services. Tag a doc (`docker`, `media`…) and it
+  shows on every service with that tag; link the passwords it needs and copy them from the doc.
+- **Passwords** page (the vault; editors and admins): every credential across services in one
+  list, filtered by text, type, service and tag, plus **shared** items that belong to no
+  service (Wi-Fi, router, ISP, domain registrar). Tagged items show on every matching service.
 - **Network** page: an inventory of every service's IP, ports and MAC with duplicate addresses
   and port clashes flagged (and filled in from Proxmox and UniFi on request), every
   certificate and domain sorted by days left, and a dependency map. A service with a MAC gets

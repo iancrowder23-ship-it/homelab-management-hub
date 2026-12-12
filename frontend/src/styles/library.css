@@ -1,0 +1,89 @@
+/* Documents and Passwords: tags shared with services, the tag box, linked passwords. */
+
+.tag-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pill.tag {
+  text-decoration: none;
+}
+a.pill.tag:hover {
+  color: var(--text);
+  background: var(--fill-2);
+}
+.pill.tag.on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+}
+
+/* Chips and a text box that look like one input. */
+.tag-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+}
+.tag-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.tag-input input {
+  flex: 1 1 80px;
+  min-width: 80px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 4px 2px;
+  min-height: 0;
+}
+.tag-input input:focus {
+  box-shadow: none;
+  outline: none;
+}
+.tag-input .pill.tag {
+  padding-right: 2px;
+}
+.tag-input .pill button.icon.xs {
+  min-height: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+}
+
+.doc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.doc-list-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0 2px;
+  padding-left: 10px;
+}
+.doc-list button .col {
+  gap: 1px;
+}
+.linked-passwords li {
+  min-height: 40px;
+}
+.linked-passwords li button {
+  margin-left: 0;
+}
+.tag-filter button.chip {
+  gap: 5px;
+}
+@media (pointer: coarse) {
+  .tag-filter button.chip {
+    min-height: 44px;
+  }
+}

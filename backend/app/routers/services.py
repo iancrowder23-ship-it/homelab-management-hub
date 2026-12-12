@@ -5,14 +5,14 @@ from datetime import date
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, object_session, selectinload
 
 from .. import logos
 from ..audit import audit
 from ..db import SessionLocal, get_db
 from ..deps import get_current_user, require_role
-from ..models import Bookmark, Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
+from ..models import Bookmark, Doc, Monitor, Service, ServiceDependency, ServiceGroup, User, Widget
 from .hub_metrics import firing_alerts
 from .widgets import widget_out
 
@@ -442,6 +442,9 @@ def delete_service(service_id: int, request: Request, db: Session = Depends(get_
     if not s:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     slug = s.slug
+    # Tagged docs still reach other services, so they move to the library instead of going too.
+    db.execute(update(Doc).where(Doc.service_id == s.id, func.jsonb_array_length(Doc.tags) > 0).values(service_id=None))
+    db.expire(s, ["docs"])
     db.delete(s)
     db.commit()
     audit(db, user, "service.delete", slug, request=request)

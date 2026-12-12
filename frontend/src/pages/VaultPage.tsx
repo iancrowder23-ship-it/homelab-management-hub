@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Copy, Eye, EyeOff, KeyRound, Pencil, Plus, ShieldAlert, ShieldCheck, StickyNote, Upload } from "lucide-react";
+import { Copy, Eye, EyeOff, FileText, KeyRound, Pencil, Plus, ShieldAlert, ShieldCheck, StickyNote, Upload } from "lucide-react";
 import { api, canEdit, servicePath, type VaultRow } from "../lib/api";
 import { useAuth } from "../auth";
 import { useServices } from "../lib/services";
 import { ServiceIcon, errMsg } from "../components/common";
 import { TotpCode, VaultEditor, copyText } from "../components/VaultPanel";
 import { HygieneDialog, ImportDialog } from "../components/VaultTools";
+import { TagFilter, TagPills } from "../components/Tags";
 import { EmptyState, useToast, ErrorState, Skeleton } from "../ui";
 import { usePageTitle } from "../lib/title";
 
@@ -16,9 +17,10 @@ const icon = (t: string) =>
   t === "password" ? <KeyRound size={17} /> : t === "totp" ? <ShieldCheck size={17} /> : <StickyNote size={17} />;
 
 /**
- * Every credential in one place: each service's items plus "shared" ones that belong to no
+ * Passwords (the vault): every credential in one place: each service's items plus "shared" ones that belong to no
  * service (Wi-Fi, router, ISP, domain registrar). Same rules as a service's Vault tab: the list
- * never holds secrets, and every reveal or copy is audited.
+ * never holds secrets, and every reveal or copy is audited. Tags put an item on the Vault tab of
+ * every service with the same tag, and items can be linked to documents.
  */
 export default function VaultPage() {
   const { user } = useAuth();
@@ -27,6 +29,7 @@ export default function VaultPage() {
   const [q, setQ] = useState("");
   const [type, setType] = useState<TypeFilter>("");
   const [owner, setOwner] = useState(""); // "" all, "shared", or a service id
+  const [tag, setTag] = useState("");
   const [revealed, setRevealed] = useState<Record<number, string>>({});
   const [modal, setModal] = useState<{ item?: VaultRow } | null>(null);
   const [tool, setTool] = useState<"hygiene" | "import" | null>(null);
@@ -44,14 +47,14 @@ export default function VaultPage() {
   useEffect(() => {
     if (canEdit(user)) load();
   }, [user]);
-  usePageTitle("Vault");
+  usePageTitle("Passwords");
 
   const services = useMemo(() => [...(data?.services ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [data]);
 
   if (!canEdit(user)) {
     return (
       <div className="glass panel">
-        <EmptyState icon={<KeyRound />}>The vault is only available to editors and admins.</EmptyState>
+        <EmptyState icon={<KeyRound />}>Passwords are only available to editors and admins.</EmptyState>
       </div>
     );
   }
@@ -62,7 +65,12 @@ export default function VaultPage() {
     (r) =>
       (!type || r.type === type) &&
       (!owner || (owner === "shared" ? r.service === null : String(r.service?.id) === owner)) &&
-      (!needle || `${r.name} ${r.username ?? ""} ${r.url ?? ""} ${r.service?.name ?? "shared"}`.toLowerCase().includes(needle)),
+      (!tag || r.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) &&
+      (!needle ||
+        `${r.name} ${r.username ?? ""} ${r.url ?? ""} ${r.service?.name ?? "shared"} ${r.tags.join(" ")}`.toLowerCase().includes(needle)),
+  );
+  const allTags = [...new Map((rows ?? []).flatMap((r) => r.tags).map((t) => [t.toLowerCase(), t])).values()].sort((a, b) =>
+    a.localeCompare(b),
   );
   const sharedCount = (rows ?? []).filter((r) => !r.service).length;
 
@@ -88,7 +96,7 @@ export default function VaultPage() {
   return (
     <div>
       <div className="page-head">
-        <h1>Vault</h1>
+        <h1>Passwords</h1>
         {rows && (
           <span className="pill">
             {rows.length} items · {sharedCount} shared
@@ -111,8 +119,8 @@ export default function VaultPage() {
         <input
           type="search"
           className="w-240"
-          placeholder="Search the vault…"
-          aria-label="Filter the vault"
+          placeholder="Search passwords…"
+          aria-label="Filter passwords"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -132,6 +140,11 @@ export default function VaultPage() {
           ))}
         </select>
       </div>
+      {allTags.length > 0 && (
+        <div className="mb-12">
+          <TagFilter tags={allTags} value={tag} onChange={setTag} />
+        </div>
+      )}
 
       <div className="glass panel scroll-x">
         <div className="faint fs-sm mb-8">Encrypted at rest · reveals and copies are audited</div>
@@ -139,7 +152,8 @@ export default function VaultPage() {
         {!rows && !error && <Skeleton lines={5} />}
         {rows && rows.length === 0 && (
           <EmptyState icon={<KeyRound />}>
-            Nothing in the vault yet. Add shared items here (Wi-Fi, router, ISP, domain registrar), or a service's logins on its Vault tab.
+            Nothing here yet. Add shared items here (Wi-Fi, router, ISP, domain registrar), tag them so they show on matching services, or
+            add a service's logins on its Vault tab.
           </EmptyState>
         )}
         {rows && rows.length > 0 && shown.length === 0 && (
@@ -151,13 +165,14 @@ export default function VaultPage() {
                   setQ("");
                   setType("");
                   setOwner("");
+                  setTag("");
                 }}
               >
                 Clear filters
               </button>
             }
           >
-            No vault items match these filters.
+            Nothing matches these filters.
           </EmptyState>
         )}
         {shown.length > 0 && (
@@ -180,7 +195,10 @@ export default function VaultPage() {
                     </span>
                   </td>
                   <td>
-                    <div className="strong">{it.name}</div>
+                    <div className="row gap-6 wrap">
+                      <span className="strong">{it.name}</span>
+                      <TagPills tags={it.tags} />
+                    </div>
                     <div className="faint fs-sm">
                       {it.username && (
                         <>
@@ -207,6 +225,17 @@ export default function VaultPage() {
                         </>
                       )}
                     </div>
+                    {!!it.docs?.length && (
+                      <div className="fs-sm row gap-6 wrap mt-4">
+                        <FileText size={13} aria-hidden className="faint" />
+                        {it.docs.map((d, i) => (
+                          <span key={d.id}>
+                            {i > 0 && ", "}
+                            <Link to={`/documents?doc=${d.id}`}>{d.title}</Link>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {revealed[it.id] !== undefined && <code className="block mt-4 pre-wrap">{revealed[it.id]}</code>}
                   </td>
                   <td className="subtle">{TYPE_LABEL[it.type]}</td>

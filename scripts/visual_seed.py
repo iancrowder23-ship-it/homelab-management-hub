@@ -82,6 +82,12 @@ def main() -> None:
     call("POST", f"/api/services/{made['Jellyfin']['id']}/vault",
          {"type": "password", "name": "Admin login", "username": "admin", "secret": "not-a-real-password"}, expect=201)
     call("POST", f"/api/services/{made['Pi-hole']['id']}/vault", {"type": "totp", "name": "Pi-hole 2FA", "secret": pyotp.random_base32()}, expect=201)
+    # A library doc and a shared password tagged "media": both show on every media service too.
+    media_doc = call("POST", "/api/documents", {"title": "Media stack", "tags": ["media"],
+                                                 "content": "# Media stack\n\nShared notes for every media service."}, expect=201)
+    nas = call("POST", "/api/vault", {"type": "password", "name": "NAS media share", "username": "media",
+                                      "secret": "not-a-real-password-2", "tags": ["media"]}, expect=201)
+    call("PUT", f"/api/docs/{media_doc['id']}/vault", {"vault_ids": [nas["id"]]})
     for cat, name, url in [("Homelab", "Proxmox docs", "https://pve.proxmox.com/wiki/Main_Page"),
                            ("Homelab", "Tailscale admin", "https://login.tailscale.com/admin"),
                            ("Daily", "Weather", "https://weather.gov")]:
