@@ -172,7 +172,7 @@ def main() -> None:
     step("preferences: pinned, collapsed groups, view and sort saved per user; bad values rejected")
 
     # New app routes, and the old ones that now redirect in the app, all serve the SPA.
-    for path in ("/services", "/services/smoke-test", "/services/smoke-test/docs?doc=1", "/status", "/vault",
+    for path in ("/services", "/services/smoke-test", "/services/smoke-test/docs?doc=1", "/status", "/vault", "/documents",
                  "/proxmox?view=storage", "/s/smoke-test?tab=vault", "/monitors"):
         assert b'<div id="root">' in call("GET", path, csrf=False), path
     step("app routes /services, /status, /vault and old /s/… and /monitors links are served")
@@ -289,6 +289,7 @@ def main() -> None:
     more_add_ons(viewer, secret)
     logos(viewer)
     backgrounds(viewer)
+    tags_library(viewer)
     if CLOUDFLARE:
         cloudflare(viewer, secret)
     if RECIPES:
@@ -1107,6 +1108,95 @@ def backgrounds(viewer) -> None:
     call("PUT", "/api/settings/appearance", {"wallpaper_dark": ""})
     step("backgrounds: shared and personal uploads, SVG refused, private to their owner, fit settings validated, deletes fall back")
 
+
+
+def tags_library(viewer) -> None:
+    """Documents and passwords of their own, reaching services through shared tags."""
+    a = call("POST", "/api/services", {"name": "Tag Alpha", "tags": ["Docker", "media"]}, expect=201)
+    b = call("POST", "/api/services", {"name": "Tag Beta", "tags": ["docker"]}, expect=201)
+    c = call("POST", "/api/services", {"name": "Tag Gamma", "tags": ["dns"]}, expect=201)
+
+    # A library doc (no service) tagged docker shows on both docker services, not on the third.
+    doc = call("POST", "/api/documents", {"title": "Docker basics", "content": "# Docker", "tags": [" docker ", "DOCKER", "Compose"]},
+               expect=201)
+    assert doc["service_id"] is None and doc["tags"] == ["docker", "Compose"], doc
+    assert {s["id"] for s in doc["reaches"]} == {a["id"], b["id"]}, doc["reaches"]
+    call("POST", "/api/documents", {"title": "x", "tags": ["y" * 41]}, expect=422)
+    call("POST", "/api/documents", {"title": "x"}, via=viewer, expect=403)
+    own = call("POST", f"/api/services/{a['id']}/docs", {"title": "Alpha runbook", "content": "hi"}, expect=201)
+    on_a = call("GET", f"/api/services/{a['id']}/docs", via=viewer)
+    assert [d["title"] for d in on_a] == ["Alpha runbook", "Docker basics"], on_a
+    assert on_a[0]["via"] == [] and on_a[1]["via"] == ["docker"], on_a
+    assert [d["title"] for d in call("GET", f"/api/services/{c['id']}/docs")] == []
+    # Tagging a service later attaches the doc there too; untagging takes it away.
+    call("PUT", f"/api/services/{c['id']}", {"name": "Tag Gamma", "tags": ["dns", "Docker"]})
+    assert [d["title"] for d in call("GET", f"/api/services/{c['id']}/docs")] == ["Docker basics"]
+    call("PUT", f"/api/services/{c['id']}", {"name": "Tag Gamma", "tags": ["dns"]})
+    assert call("GET", f"/api/services/{c['id']}/docs") == []
+
+    # The Documents page: every doc, filters by tag / service / text.
+    titles = {d["title"] for d in call("GET", "/api/documents", via=viewer)}
+    assert {"Docker basics", "Alpha runbook"} <= titles, titles
+    assert [d["title"] for d in call("GET", "/api/documents?tag=compose")] == ["Docker basics"]
+    assert [d["title"] for d in call("GET", "/api/documents?service=none&q=docker")] == ["Docker basics"]
+    assert [d["title"] for d in call("GET", f"/api/documents?service={a['id']}")] == ["Alpha runbook"]
+    got = call("GET", f"/api/docs/{own['id']}", via=viewer)
+    assert got["service"]["id"] == a["id"] and got["reaches"] == [], got
+
+    # Moving a doc between a service and the library, and changing tags, keeps the text.
+    moved = call("PUT", f"/api/docs/{own['id']}", {"title": "Alpha runbook", "content": "hi", "service_id": None, "tags": ["dns"]})
+    assert moved["service_id"] is None and [s["id"] for s in moved["reaches"]] == [c["id"]], moved
+    kept = call("PUT", f"/api/docs/{own['id']}", {"title": "Alpha runbook", "content": "hi again"})
+    assert kept["service_id"] is None and kept["tags"] == ["dns"], kept  # left out = unchanged
+    call("PUT", f"/api/docs/{own['id']}", {"title": "Alpha runbook", "content": "hi", "service_id": 999999}, expect=404)
+    assert call("GET", "/api/docs/resolve?to=docker%20basics")["doc_id"] == doc["id"]  # [[Doc]] links
+
+    # Passwords: tags put a vault item on matching services' Vault tabs; pinning stays per service.
+    pw = call("POST", "/api/vault", {"type": "password", "name": "Registry login", "username": "ci", "secret": "s3cret-registry-pw",
+                                     "tags": ["Docker"]}, expect=201)
+    assert pw["service_id"] is None and pw["tags"] == ["Docker"], pw
+    mine = call("POST", f"/api/services/{c['id']}/vault", {"type": "password", "name": "Gamma admin", "secret": "x" * 16}, expect=201)
+    on_b = call("GET", f"/api/services/{b['id']}/vault")
+    assert [(i["name"], i["via"]) for i in on_b] == [("Registry login", ["Docker"])] and "secret" not in on_b[0], on_b
+    assert call("GET", f"/api/services/{b['id']}/vault?pinned=true") == []
+    call("GET", f"/api/services/{b['id']}/vault", via=viewer, expect=403)
+    assert [i["name"] for i in call("GET", "/api/vault?tag=docker")] == ["Registry login"]
+    upd = call("PUT", f"/api/vault/{mine['id']}", {"type": "password", "name": "Gamma admin", "tags": ["dns"]})
+    assert upd["tags"] == ["dns"], upd
+    upd = call("PUT", f"/api/vault/{mine['id']}", {"type": "password", "name": "Gamma admin"})
+    assert upd["tags"] == ["dns"], upd  # left out = unchanged
+
+    # Linking passwords to a doc: editors see them (metadata only), viewers get 403.
+    linked = call("PUT", f"/api/docs/{doc['id']}/vault", {"vault_ids": [pw["id"], mine["id"]]})
+    assert [i["name"] for i in linked] == ["Gamma admin", "Registry login"] and "secret" not in linked[0], linked
+    call("PUT", f"/api/docs/{doc['id']}/vault", {"vault_ids": [999999]}, expect=404)
+    call("GET", f"/api/docs/{doc['id']}/vault", via=viewer, expect=403)
+    call("PUT", f"/api/docs/{doc['id']}/vault", {"vault_ids": []}, via=viewer, expect=403)
+    row = next(i for i in call("GET", "/api/vault") if i["id"] == pw["id"])
+    assert row["docs"] == [{"id": doc["id"], "title": "Docker basics"}], row
+
+    # Tags in use, with counts; viewers don't see vault counts.
+    tags = {t["tag"].lower(): t for t in call("GET", "/api/tags")}
+    assert tags["docker"]["services"] == 2 and tags["docker"]["docs"] == 1 and tags["docker"]["vault"] == 1, tags["docker"]
+    assert "vault" not in call("GET", "/api/tags", via=viewer)[0]
+    hits = call("GET", "/api/search?q=Docker%20basics")
+    assert any(h["kind"] == "doc" and h["slug"] is None and h["doc_id"] == doc["id"] for h in hits), hits
+
+    # Deleting a service keeps its tagged docs (they move to the library), drops untagged ones.
+    tagged = call("POST", f"/api/services/{b['id']}/docs", {"title": "Beta notes", "tags": ["media"]}, expect=201)
+    plain = call("POST", f"/api/services/{b['id']}/docs", {"title": "Beta scratch"}, expect=201)
+    call("DELETE", f"/api/services/{b['id']}", expect=204)
+    assert call("GET", f"/api/docs/{tagged['id']}")["service_id"] is None
+    call("GET", f"/api/docs/{plain['id']}", expect=404)
+
+    call("DELETE", f"/api/vault/{pw['id']}", expect=204)
+    assert [i["name"] for i in call("GET", f"/api/docs/{doc['id']}/vault")] == ["Gamma admin"]  # link goes with the item
+    for d in (doc, own, tagged):
+        call("DELETE", f"/api/docs/{d['id']}", expect=204)
+    call("DELETE", f"/api/vault/{mine['id']}", expect=204)
+    for s in (a, c):
+        call("DELETE", f"/api/services/{s['id']}", expect=204)
+    step("tags: library docs and passwords reach every service with a matching tag; docs link passwords")
 
 def cloudflare(viewer, secret: str) -> None:
     """The Cloudflare integration against scripts/cloudflare-test's mock API."""

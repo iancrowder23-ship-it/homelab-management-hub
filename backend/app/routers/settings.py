@@ -95,9 +95,10 @@ def search(q: str, db: Session = Depends(get_db), user: User = Depends(get_curre
     ):
         out.append({"kind": "service", "title": s.name, "subtitle": s.url or s.host or s.ip, "slug": s.slug, "icon": s.icon, "url": s.url})
     for d, s in db.execute(
-        select(Doc, Service).join(Service).where(or_(Doc.title.ilike(like), Doc.content.ilike(like))).limit(15)
+        select(Doc, Service).outerjoin(Service).where(or_(Doc.title.ilike(like), Doc.content.ilike(like))).limit(15)
     ):
-        out.append({"kind": "doc", "title": d.title, "subtitle": s.name, "slug": s.slug, "doc_id": d.id})
+        out.append({"kind": "doc", "title": d.title, "subtitle": s.name if s else "Documents", "slug": s.slug if s else None,
+                    "doc_id": d.id})
     for b in db.scalars(
         select(Bookmark).where(or_(Bookmark.name.ilike(like), Bookmark.url.ilike(like), Bookmark.category.ilike(like))).limit(10)
     ):

@@ -3,6 +3,27 @@
 Images are published to GHCR on every push to `main`, tagged `latest` and with the short
 commit SHA. See the README's **Updating** section for how to upgrade a running hub.
 
+## 2026-12-12 — Documents and Passwords with tags
+
+### Added
+- **Documents** in the sidebar: every doc in one place, apart from the services. Write a doc
+  once, tag it (for example `docker`), and it shows on the Docs tab of every service tagged
+  `docker`, under *From tags*. Tag or untag a service and its docs follow. Filter by tag,
+  service or text; `g d` jumps there. A doc can still be written for one service, and can be
+  moved between a service and the library.
+- **Passwords** (the Vault page, renamed in the sidebar) get tags too: a password tagged
+  `docker` shows on the Vault tab of every docker service, marked *via docker*. Filter by tag.
+- **Link passwords to a document**: the logins a runbook needs show under it, with reveal and
+  copy (audited as always). Editors only; viewers still can't see the vault.
+- `[[Doc title]]` links to a library document.
+
+### Changed
+- Existing docs and passwords stay where they are and work as before. Deleting a service now
+  keeps its tagged docs (they move to the library); untagged ones are deleted as before.
+
+### Upgrade
+- Database migration `0012` runs by itself on start.
+
 ## 2026-12-11 — Phase 7: filling the gaps
 
 ### Added

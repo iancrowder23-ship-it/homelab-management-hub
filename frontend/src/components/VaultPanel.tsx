@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Copy, Dices, Eye, EyeOff, KeyRound, Pencil, Pin, Plus, ShieldCheck, StickyNote } from "lucide-react";
-import { api, type VaultItem } from "../lib/api";
+import { api, servicePath, type VaultItem } from "../lib/api";
+import { TagInput, TagPills } from "./Tags";
 import { errMsg } from "./common";
 import { generatePassword } from "../lib/password";
 import { Dialog, EmptyState, useConfirm, useToast } from "../ui";
@@ -85,6 +87,7 @@ export function VaultEditor({
     notes: item?.notes ?? "",
     secret: "",
   });
+  const [tags, setTags] = useState<string[]>(item?.tags ?? []);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
   const [genLength, setGenLength] = useState(24);
@@ -92,7 +95,14 @@ export function VaultEditor({
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
 
   const save = async () => {
-    const body = { ...f, username: f.username || null, url: f.url || null, notes: f.notes || null, secret: f.secret || (item ? null : "") };
+    const body = {
+      ...f,
+      tags,
+      username: f.username || null,
+      url: f.url || null,
+      notes: f.notes || null,
+      secret: f.secret || (item ? null : ""),
+    };
     try {
       if (item) {
         await api.put(`/vault/${item.id}`, body);
@@ -213,6 +223,11 @@ export function VaultEditor({
               </span>
             )}
           </label>
+          <label className="field full">
+            Tags
+            <TagInput value={tags} onChange={setTags} />
+            <span className="faint fs-xs">Also shows on the Vault tab of every service with one of these tags.</span>
+          </label>
           {f.type !== "note" && (
             <label className="field full">
               Notes
@@ -278,7 +293,11 @@ export default function VaultPanel({ serviceId }: { serviceId: number }) {
           <Plus /> Add
         </button>
       </div>
-      {items && items.length === 0 && <EmptyState icon={<KeyRound />}>No secrets stored for this service.</EmptyState>}
+      {items && items.length === 0 && (
+        <EmptyState icon={<KeyRound />}>
+          No secrets stored for this service. Passwords tagged with one of its tags show up here too.
+        </EmptyState>
+      )}
       {items && items.length > 0 && (
         <table className="list">
           <tbody>
@@ -286,7 +305,16 @@ export default function VaultPanel({ serviceId }: { serviceId: number }) {
               <tr key={it.id}>
                 <td className="subtle w-28">{icon(it.type)}</td>
                 <td>
-                  <div className="strong">{it.name}</div>
+                  <div className="row gap-6 wrap">
+                    <span className="strong">{it.name}</span>
+                    {!!it.via?.length && (
+                      <span className="pill" title={`Shown here because it's tagged ${it.via.join(", ")}`}>
+                        via {it.via.join(", ")} ·{" "}
+                        {it.service ? <Link to={servicePath(it.service.slug, "vault")}>{it.service.name}</Link> : "Shared"}
+                      </span>
+                    )}
+                    {!it.via?.length && <TagPills tags={it.tags} />}
+                  </div>
                   <div className="faint fs-sm">
                     {it.username && (
                       <>
@@ -336,15 +364,17 @@ export default function VaultPanel({ serviceId }: { serviceId: number }) {
                       </button>
                     </>
                   )}
-                  <button
-                    className={`ghost icon pin ${it.pinned ? "on" : ""}`}
-                    aria-pressed={it.pinned}
-                    aria-label={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
-                    data-tip={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
-                    onClick={() => api.patch(`/vault/${it.id}/pin`, { pinned: !it.pinned }).then(load).catch(toast.error)}
-                  >
-                    <Pin />
-                  </button>
+                  {!it.via?.length && (
+                    <button
+                      className={`ghost icon pin ${it.pinned ? "on" : ""}`}
+                      aria-pressed={it.pinned}
+                      aria-label={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
+                      data-tip={it.pinned ? "Unpin from Overview" : "Pin to Overview (name and username only)"}
+                      onClick={() => api.patch(`/vault/${it.id}/pin`, { pinned: !it.pinned }).then(load).catch(toast.error)}
+                    >
+                      <Pin />
+                    </button>
+                  )}
                   <button className="ghost icon" aria-label="Edit" data-tip="Edit" onClick={() => setModal({ item: it })}>
                     <Pencil />
                   </button>

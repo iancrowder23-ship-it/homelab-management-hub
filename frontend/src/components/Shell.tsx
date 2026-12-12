@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import {
   Activity,
   Cloud,
+  FileText,
   Keyboard,
   KeyRound,
   LayoutGrid,
@@ -78,6 +79,7 @@ function ShellInner({
   useShortcut("/", () => setSearchOpen(true));
   useShortcut("?", () => setHelpOpen((o) => !o));
   useShortcut("g s", () => nav("/services"));
+  useShortcut("g d", () => nav("/documents"));
   useShortcut("g t", () => nav("/status"));
   useShortcut("g p", () => nav("/proxmox"));
   useShortcut("g n", () => nav("/network"));
@@ -127,8 +129,9 @@ function ShellInner({
         </button>
         <nav className="nav-list" aria-label="Sections">
           {link("/services", <LayoutGrid />, "Services")}
+          {link("/documents", <FileText />, "Documents")}
+          {canEdit(user) && link("/vault", <KeyRound />, "Passwords")}
           {link("/status", <Activity />, "Status")}
-          {canEdit(user) && link("/vault", <KeyRound />, "Vault")}
           {link("/proxmox", <Server />, "Proxmox")}
           {link("/network", <Network />, "Network")}
           {canEdit(user) && link("/updates", <PackageCheck />, "Updates")}

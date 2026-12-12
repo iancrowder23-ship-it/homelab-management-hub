@@ -367,8 +367,10 @@ Code: [`app/models.py`](../backend/app/models.py); migration
 [`0003_service_sites.py`](../backend/alembic/versions/0003_service_sites.py),
 [`0004_grafana.py`](../backend/alembic/versions/0004_grafana.py),
 [`0005_finishing.py`](../backend/alembic/versions/0005_finishing.py),
-[`0006_bookmarks.py`](../backend/alembic/versions/0006_bookmarks.py) and
-[`0007_add_ons.py`](../backend/alembic/versions/0007_add_ons.py).
+[`0006_bookmarks.py`](../backend/alembic/versions/0006_bookmarks.py),
+[`0007_add_ons.py`](../backend/alembic/versions/0007_add_ons.py) and later ones up to
+[`0012_tags_library.py`](../backend/alembic/versions/0012_tags_library.py) (doc and vault tags,
+library docs, doc ↔ vault links).
 
 ```
 users ─┐
@@ -378,7 +380,7 @@ users ─< passkeys
 service_groups ─< services ─┬─< docs ─┬─< doc_versions
                     │       │         └─< doc_attachments
                     │       ├─< service_dependencies >── services (depends_on_id)
-                    │       ├─< vault_items
+                    │       ├─< vault_items ─< doc_vault_links >── docs
 proxmox_connections ┘       ├─< widgets      (service_id NULL = dashboard header widget)
  (optional link)            └─< monitors ─< monitor_results
                                  (service_id NULL = standalone monitor)
@@ -397,7 +399,8 @@ recipes ─< recipe_runs (one row per guest per run; the newest 500 kept)
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
 | `services` | name, slug (unique), icon, icon_auto, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), mac, wol_broadcast, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |
-| `docs` | service_id, title, content (markdown), position, updated_by | cascade-deleted with the service |
+| `docs` | service_id (nullable), title, content (markdown), tags (JSONB), position, updated_by | `service_id` NULL = library doc. Deleting the service deletes its untagged docs; tagged ones move to the library |
+| `doc_vault_links` | doc_id, vault_item_id (composite key) | vault items linked to a doc; both sides cascade-delete |
 | `doc_versions` | doc_id, title, content, created_by, created_at | the text before each change; newest 50 kept per doc |
 | `doc_attachments` | doc_id, filename, content_type, size, data (bytea), created_by | 5 MB per file, 25 MB per doc; base64 in backups |
 | `passkeys` | user_id, name, credential_id (base64url, unique), public_key, sign_count, transports (JSONB), last_used_at | WebAuthn credentials; an extra second step, never a replacement for TOTP |
@@ -691,7 +694,25 @@ with host networking.
 Code: [`routers/docs.py`](../backend/app/routers/docs.py),
 [`components/DocsPanel.tsx`](../frontend/src/components/DocsPanel.tsx).
 
-Markdown pages per service (runbooks). The editor is a side-by-side textarea + live
+Markdown pages (runbooks). A doc is either written for one service (`service_id`) or lives in
+the **library** (`service_id` null). The **Documents page** (`/documents`, everyone) lists every
+doc, filtered by text, tag and service.
+
+- **Tags** ([`app/tags.py`](../backend/app/tags.py)): a doc tagged `docker` shows on the Docs
+  tab of every service tagged `docker`, under *From tags*, with `via` (the matching tags).
+  Matching ignores case and spaces and is worked out at read time, so tagging or untagging a
+  service attaches or detaches docs at once. The same tags apply to vault items (§10).
+  `GET /tags` lists every tag in use with counts of services, docs and (editors) vault items.
+- **API:** `GET /documents?tag=&service=(id|none)&q=`, `POST /documents` (optional
+  `service_id`, `tags`), `GET /docs/{id}`, `GET /services/{id}/docs` (own docs, then tagged
+  ones). `PUT /docs/{id}` takes `tags` and `service_id` too; left out = unchanged. Doc rows
+  carry `service` and `reaches` (the other services the doc shows on). The list isn't under
+  `/docs` because `/api/docs` is the interactive API documentation.
+- **Linked passwords:** `GET`/`PUT /docs/{id}/vault` (editors only, `{vault_ids}`) link vault
+  items to a doc. They show under the doc with reveal and copy (audited like any reveal);
+  viewers can read the doc but never see the links. The Vault page lists each item's docs.
+
+The editor is a side-by-side textarea + live
 preview, `Cmd+S`/`Ctrl+S` saves (`E` starts editing). The first page is pre-filled with a runbook template
 (access, restart, update, backups, known issues). Rendering uses `react-markdown` +
 `remark-gfm` (tables, task lists); raw HTML is **not** rendered, so a doc can't inject
@@ -701,8 +722,9 @@ scripts. Docs are searchable (title and content).
   (`doc_versions`, newest 50 per doc). The History dialog diffs a version against the next one
   ([`lib/diff.ts`](../frontend/src/lib/diff.ts), a line LCS) and editors can restore it; the
   current text is saved as a version first, so a restore can be undone.
-- **Links:** `[[Service]]` and `[[Service/Doc]]` become links to `/go/doc?to=…`, which calls
-  `GET /docs/resolve` (names are matched case-insensitively, slugs work too) and opens the page.
+- **Links:** `[[Service]]`, `[[Service/Doc]]` and `[[Doc]]` become links to `/go/doc?to=…`,
+  which calls `GET /docs/resolve` (names are matched case-insensitively, slugs work too) and
+  opens the page. `[[Doc]]` (no service of that name) finds a doc by title, library first.
 - **Attachments:** uploaded as base64 JSON, at most 5 MB each and 25 MB per doc, kept in the
   database so backups cover them. Downloads are always `application/octet-stream` with
   `Content-Disposition: attachment` and `nosniff`, so an uploaded HTML file can't run in the
@@ -718,8 +740,15 @@ Code: [`routers/vault.py`](../backend/app/routers/vault.py),
 [`pages/VaultPage.tsx`](../frontend/src/pages/VaultPage.tsx).
 
 Items belong to a service (its Vault tab) or are **shared** (`service_id` null: Wi-Fi,
-router, ISP, domain registrar). The **Vault page** (`/vault`, editors+) lists every item
-with its service, filtered by text, type and service, and adds shared items.
+router, ISP, domain registrar). The **Vault page** (`/vault`, called *Passwords* in the
+sidebar, editors+) lists every item with its service, tags and linked docs, filtered by text,
+type, service and tag, and adds shared items.
+
+Items have **tags** like docs (§9): an item tagged `docker` also shows on the Vault tab of every
+service tagged `docker`, with `via` and the service it belongs to. `GET /services/{id}/vault`
+returns the service's own items first, then tagged ones; `?pinned=true` returns only the
+service's own pinned items, and only own items can be pinned. `tags` on create/update (left out
+on update = unchanged); `GET /vault?tag=` filters.
 
 **Item types**
 

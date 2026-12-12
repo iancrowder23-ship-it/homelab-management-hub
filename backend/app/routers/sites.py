@@ -147,6 +147,7 @@ TITLES = {
     "doc.create": "Doc created",
     "doc.update": "Doc edited",
     "doc.delete": "Doc deleted",
+    "doc.vault_links": "Doc linked passwords changed",
     "monitor.down": "Monitor down",
     "monitor.warn": "Monitor warning",
     "monitor.up": "Monitor recovered",

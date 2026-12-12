@@ -10,6 +10,7 @@ const PAGES: [string, string][] = [
   ["service-monitors", "/services/home-assistant/monitors"],
   ["status", "/status"],
   ["vault", "/vault"],
+  ["documents", "/documents"],
   ["proxmox", "/proxmox"],
   ["network", "/network/inventory"],
   ["certificates", "/network/certificates"],

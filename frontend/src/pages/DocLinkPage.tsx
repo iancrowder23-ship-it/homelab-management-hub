@@ -16,8 +16,12 @@ export default function DocLinkPage() {
   useEffect(() => {
     setError(null);
     api
-      .get<{ slug: string; doc_id: number | null }>(`/docs/resolve?to=${encodeURIComponent(to)}`)
-      .then((r) => setTarget(r.doc_id ? `${servicePath(r.slug, "docs")}?doc=${r.doc_id}` : servicePath(r.slug)))
+      .get<{ slug: string | null; doc_id: number | null }>(`/docs/resolve?to=${encodeURIComponent(to)}`)
+      .then((r) =>
+        setTarget(
+          !r.slug ? `/documents?doc=${r.doc_id}` : r.doc_id ? `${servicePath(r.slug, "docs")}?doc=${r.doc_id}` : servicePath(r.slug),
+        ),
+      )
       .catch((e) => setError(errMsg(e)));
   }, [to, attempt]);
   if (target) return <Navigate to={target} replace />;
