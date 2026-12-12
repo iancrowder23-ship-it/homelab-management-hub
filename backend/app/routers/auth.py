@@ -1,7 +1,8 @@
 """Sign-in flow: password -> TOTP (or TOTP enrolment on first sign-in) -> full session.
 
-Every account must have 2FA. A user without it gets an "enroll" session that can only
-reach the enrolment endpoints below.
+Every account must have 2FA, unless an admin turned the requirement off for that viewer or
+editor (users.totp_required). A user who needs it but hasn't set it up gets an "enroll"
+session that can only reach the enrolment endpoints below.
 """
 
 import random
@@ -92,6 +93,7 @@ def user_out(user: User) -> dict:
         "display_name": user.display_name,
         "role": user.role,
         "totp_enabled": user.totp_enabled,
+        "totp_required": user.totp_required,
         "is_active": user.is_active,
         "preferences": user.preferences or {},
         "created_at": user.created_at,
@@ -165,6 +167,14 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if not verify_password(user.password_hash, body.password) or not user.is_active:
         audit(db, user, "auth.login_failed", request=request)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid username or password")
+    if not user.totp_required and user.role != "admin":
+        # An admin exempted this account from 2FA: the password is the whole sign-in.
+        # (The role check is belt and braces; users.py never lets an admin be exempt.)
+        user.last_login_at = datetime.now(UTC)
+        db.commit()
+        audit(db, user, "auth.login", detail={"second_step": "exempt"}, request=request)
+        _set_session(request, response, user, "full", db)
+        return {"next": "done", "passkey": False}
     stage = "mfa" if user.totp_enabled else "enroll"
     _set_session(request, response, user, stage)
     # A passkey can stand in for the code once 2FA is set up (routers/passkeys.py).

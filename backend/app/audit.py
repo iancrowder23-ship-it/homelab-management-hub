@@ -13,6 +13,8 @@ SECURITY_EVENTS = {
     "user.create": "User created",
     "user.update": "User changed",
     "user.delete": "User deleted",
+    "user.totp_exempted": "2FA requirement turned off for a user",
+    "user.totp_required": "2FA requirement turned back on for a user",
     "proxmox.connection_create": "Proxmox connection added",
     "proxmox.connection_update": "Proxmox connection changed",
     "proxmox.connection_delete": "Proxmox connection removed",

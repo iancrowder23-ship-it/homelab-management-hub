@@ -36,7 +36,8 @@ health checks, live stats, metrics and the Proxmox guest it runs on. Around the 
 day-to-day Proxmox control, alerting and the hub's own backups.
 
 - **Who uses it:** a handful of trusted people. Admins and editors run the lab; viewers (family,
-  a wall display) just look. Everyone signs in with TOTP.
+  a wall display) just look. Everyone signs in with TOTP, unless an admin turns it off
+  for a viewer or editor (decision 9).
 - **Where:** your tailnet or LAN only. Never on the public internet.
 - **Devices:** the desktop is for control. A phone is for checking status and opening links.
 - **Feel:** a clean macOS-style app with liquid-glass accents. It should feel built on purpose,
@@ -564,6 +565,7 @@ Where a row only has a suggestion, check with the owner before building it.
 | 6 | How do recipes run commands in containers? | SSH to the node / SSH into each container / a hub agent on the host / the Proxmox console | **Decided:** SSH to the node with the hub's own key, locked by `command=` to a small helper (pct exec and fixed config changes only); VMs use the QEMU guest agent | Recipes |
 | 7 | Which items from the gaps list get built? | everything / a pick | **Decided:** the six top picks; from monitoring only incident notes and notification controls (no game-server, DNS or UPS checks, no self-healing); everything under Proxmox, Services, Vault, Security and Phone; **no** LDAP / FreeIPA sign-in | 7 |
 | 8 | How does a wall display sign in without breaking "every account uses TOTP"? | a viewer account / a token URL / pairing | **Decided:** pairing. The display shows a code; an admin approves it with their password and a fresh 2FA code. The display is not an account: it gets a revocable cookie that only reads names and states | 7 |
+| 9 | Can an admin turn off 2FA for one account? | no (every account uses TOTP) / yes, per account | **Decided (2026-12-12):** yes, per account, for viewers and editors only. Admins always need 2FA. Audited and sent to security alerts | After 7 |
 
 ## After the roadmap: recipes
 

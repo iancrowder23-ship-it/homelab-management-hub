@@ -37,6 +37,9 @@ class User(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Last accepted TOTP time-step, so a code cannot be replayed.
     totp_last_counter: Mapped[int | None] = mapped_column(BigInteger)
+    # False = an admin exempted this account: sign-in skips the code step and enrolment.
+    # Admins always need 2FA, so it is only ever false for viewers and editors.
+    totp_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     role: Mapped[str] = mapped_column(String(16), default="viewer", server_default="viewer")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # Bumped on password change / 2FA reset to invalidate existing sessions.

@@ -209,9 +209,26 @@ POST /auth/totp/setup → QR
 POST /auth/totp/enable → full
 ```
 
-**2FA is mandatory.** There is no code path that issues a `full` session to an account
-without confirmed TOTP. *Why:* the hub holds root-level power over your lab; a password
-alone is not enough even inside a tailnet.
+**2FA is mandatory, except where an admin turns it off for one viewer or editor.** The only
+code path that issues a `full` session without confirmed TOTP is `POST /auth/login` for an
+account with `users.totp_required = false`: it returns `{"next": "done"}` and signs them straight
+in (audited as `auth.login` with `{"second_step": "exempt"}`). *Why mandatory by default:* the
+hub holds root-level power over your lab; a password alone is not enough even inside a tailnet.
+*Why the exception (owner's call, 2026-12-12):* family members on a viewer account found the
+authenticator a barrier for a dashboard they only look at.
+
+- Set with `PATCH /users/{id}` (or `POST /users`) `{"totp_required": false}`, admin only.
+  Audited as `user.totp_exempted` / `user.totp_required`, both sent to "security" channels.
+- **Admins can never be exempt:** they hold the recovery key, backups, user management and
+  every step-up check (`reauthenticate` needs a TOTP code). The API refuses
+  `totp_required: false` for an admin, and refuses promoting an exempt user to admin unless the
+  same request sets `totp_required: true`. The login check also tests the role.
+- Turning the requirement off keeps any TOTP they already enrolled (it is just not asked
+  for), so turning it back on doesn't force a new QR scan. Turning it back on bumps
+  `session_version` and ends their sessions, so their next sign-in asks for a code, or for
+  enrolment if they never set one up.
+- An exempt account without TOTP can't add passkeys (adding one needs a code, and a passkey
+  only ever replaces the code).
 
 ### TOTP details
 
@@ -395,7 +412,7 @@ recipes ─< recipe_runs (one row per guest per run; the newest 500 kept)
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, role, is_active, session_version, preferences (JSONB) | |
+| `users` | username (unique), password_hash, totp_secret_enc, totp_enabled, totp_last_counter, totp_required, role, is_active, session_version, preferences (JSONB) | |
 | `service_groups` | name, icon, position, collapsed, columns | `columns` = cards per row (1–8) |
 | `services` | name, slug (unique), icon, icon_auto, url, links (JSONB), description, ip, host, ports (JSONB), commands (JSONB), notes, tags (JSONB), position, show_on_dashboard, proxmox_connection_id/node/kind/vmid, maintenance_since/until/reason, owner_id, version, last_updated_on, update_notes, grafana (JSONB), mac, wol_broadcast, created_by | deleting a group sets `group_id` NULL; `url` mirrors the first link |
 | `service_dependencies` | service_id, depends_on_id (composite key), kind (`runs_on`/`depends_on`) | both sides cascade-delete; a service can't depend on itself |

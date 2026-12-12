@@ -104,6 +104,8 @@ export interface User {
   display_name: string | null;
   role: Role;
   totp_enabled: boolean;
+  /** False when an admin turned off 2FA for this viewer or editor: password-only sign-in. */
+  totp_required: boolean;
   is_active: boolean;
   preferences: Preferences;
   created_at: string;

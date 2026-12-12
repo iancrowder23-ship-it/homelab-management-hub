@@ -66,32 +66,43 @@ export default function AccountSettings() {
               </button>
             </div>
           </div>
-          <div className="stack">
-            <h3>Move 2FA to a new phone</h3>
-            <div className="subtle fs-ui">Confirm with your password and a current code; you'll scan a new QR code next.</div>
-            <label className="field">
-              Password
-              <input type="password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} />
-            </label>
-            <label className="field">
-              Current code
-              <input
-                inputMode="numeric"
-                maxLength={6}
-                value={reset.code}
-                onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })}
-              />
-            </label>
-            <div>
-              <button onClick={resetTotp} disabled={!reset.password || reset.code.length !== 6}>
-                Re-enrol 2FA
-              </button>
+          {user && !user.totp_enabled ? (
+            <div className="stack">
+              <h3>Two-factor authentication</h3>
+              <div className="subtle fs-ui">
+                An admin turned off the 2FA requirement for your account, so you sign in with just your password. Ask them to turn it back
+                on if you want the extra protection.
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="stack">
+              <h3>Move 2FA to a new phone</h3>
+              <div className="subtle fs-ui">Confirm with your password and a current code; you'll scan a new QR code next.</div>
+              <label className="field">
+                Password
+                <input type="password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} />
+              </label>
+              <label className="field">
+                Current code
+                <input
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={reset.code}
+                  onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })}
+                />
+              </label>
+              <div>
+                <button onClick={resetTotp} disabled={!reset.password || reset.code.length !== 6}>
+                  Re-enrol 2FA
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         {msg && <div className="subtle mt-12">{msg}</div>}
         {error && <div className="error-text mt-12">{error}</div>}
-        <PasskeysSection />
+        {/* Adding a passkey needs a current 2FA code, and it only ever replaces that code. */}
+        {user?.totp_enabled && <PasskeysSection />}
         <SessionsSection />
         {isAdmin(user) && <RecoveryKeySection />}
       </div>

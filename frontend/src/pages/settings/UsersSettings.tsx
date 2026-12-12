@@ -13,9 +13,12 @@ function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => vo
     role: (user?.role ?? "viewer") as Role,
     password: "",
     is_active: user?.is_active ?? true,
+    totp_required: user?.totp_required ?? true,
   });
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+  // Admins always need 2FA; making someone an admin turns the requirement back on.
+  const setRole = (role: Role) => setF((x) => ({ ...x, role, totp_required: role === "admin" ? true : x.totp_required }));
 
   const save = async () => {
     try {
@@ -25,8 +28,16 @@ function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => vo
           role: f.role,
           is_active: f.is_active,
           password: f.password || null,
+          totp_required: f.totp_required,
         });
-      else await api.post("/users", { username: f.username, display_name: f.display_name || null, role: f.role, password: f.password });
+      else
+        await api.post("/users", {
+          username: f.username,
+          display_name: f.display_name || null,
+          role: f.role,
+          password: f.password,
+          totp_required: f.totp_required,
+        });
       onSaved();
     } catch (e) {
       setError(errMsg(e));
@@ -37,7 +48,9 @@ function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => vo
       !user ||
       !(await confirm({
         title: `Reset 2FA for ${user.username}?`,
-        message: "They set it up again at their next sign-in.",
+        message: user.totp_required
+          ? "They set it up again at their next sign-in."
+          : "Their authenticator is removed. 2FA isn't required for them, so they won't be asked to set it up again.",
         confirmLabel: "Reset 2FA",
       }))
     )
@@ -73,7 +86,7 @@ function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => vo
           </label>
           <label className="field">
             Role
-            <select value={f.role} onChange={(e) => set("role", e.target.value)}>
+            <select value={f.role} onChange={(e) => setRole(e.target.value as Role)}>
               <option value="viewer">Viewer — dashboard, docs, status</option>
               <option value="editor">Editor — + edit services, vault, power actions</option>
               <option value="admin">Admin — + users, Proxmox, consoles, settings</option>
@@ -88,8 +101,25 @@ function UserEditor({ user, onClose, onSaved }: { user?: User; onClose: () => vo
               <input type="checkbox" checked={f.is_active} onChange={(e) => set("is_active", e.target.checked)} /> Active
             </label>
           )}
+          <label className="check full">
+            <input
+              type="checkbox"
+              checked={f.totp_required}
+              disabled={f.role === "admin"}
+              onChange={(e) => set("totp_required", e.target.checked)}
+            />{" "}
+            Require 2FA
+          </label>
         </div>
-        <div className="faint fs-sm">New users set up their authenticator app at first sign-in.</div>
+        <div className="faint fs-sm">
+          {f.role === "admin"
+            ? "Admins always need 2FA."
+            : f.totp_required
+              ? user
+                ? "They sign in with their password and a code from their authenticator app."
+                : "New users set up their authenticator app at first sign-in."
+              : "They sign in with just their password: no code and no authenticator setup. Anyone who learns the password gets in, so keep this for low-risk accounts."}
+        </div>
         {error && <div className="error-text">{error}</div>}
         <div className="row">
           {user && (
@@ -145,7 +175,15 @@ export default function UsersSettings() {
                   <td>
                     <span className="pill">{u.role}</span>
                   </td>
-                  <td>{u.totp_enabled ? "On" : <span className="faint">Pending</span>}</td>
+                  <td>
+                    {!u.totp_required ? (
+                      <span className="faint">Not required</span>
+                    ) : u.totp_enabled ? (
+                      "On"
+                    ) : (
+                      <span className="faint">Pending</span>
+                    )}
+                  </td>
                   <td className="subtle">
                     <TimeAgo iso={u.last_login_at} />
                   </td>
